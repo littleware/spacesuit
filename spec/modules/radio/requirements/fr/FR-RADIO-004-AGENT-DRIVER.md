@@ -17,6 +17,17 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 
 # FR-RADIO-004-AGENT-DRIVER: Drive Codex through an accepted official app-server surface
 
+## Full conversation continuity (2026-11-16)
+
+Given a registered task used from Desktop, CLI, Remote or Slack, when a user
+message or assistant reply becomes available, then its original supported text
+SHALL appear with the correct speaker in the same Slack thread. This includes
+commentary and every final answer, independent of notification policy. Recover
+available native history after attachment/reconnect; preserve order and distinct
+message identities, and suppress proven Radio-input echoes. Internal compaction
+SHALL NOT be advertised as an agent answer or a successful reply-ready result.
+
+
 ## Requirement statement
 
 Radio SHALL use a native Rust app-server client in the installation-scoped

@@ -17,6 +17,19 @@ active work, terminal delivery, repeated recovery, crossed targets and refusal
 to transfer other waiting work to changed authority. Replay the local Slack
 completion and record the exact candidate and remaining unproved Mac behavior.
 
+## T004 full conversation delivery (2026-11-16)
+
+- Validate the owner-authorized amendment in the same source checkout.
+- Implement native user/assistant message normalization, ordered durable delivery,
+  exact input-echo suppression, lossless text splitting and recovery under the
+  updated driver/provider contracts. Keep lifecycle authority unchanged.
+- Prove Desktop/CLI/Remote-source input, every commentary/final reply, reconnect,
+  duplicates, identical text with distinct IDs, crossed identity rejection,
+  failed delivery ordering, old-state reads and compaction-only completion.
+- Review, merge, build/install merged source and compare native and Slack text
+  in a real synthetic conversation. Report actual platform observations.
+
+
 ### T001 - Ratify boundaries contracts and eligible package
 - Depends on: []
 - Impacts:
@@ -197,7 +210,7 @@ native qualification. This does not accept the broader T006/T007 gate cells.
   retain only concise redacted outcomes. No new public interface, store,
   service, dependency, per-project revision map or token registry is added.
 
-#### T004 routine progress presentation amendment (2026-09-06)
+#### T004 routine progress presentation amendment (2026-09-06; superseded for completed messages on 2026-11-16)
 
 - Amend only FR-RADIO-011, SPEC-RADIO-002/003, TC-ACC-RADIO-001/003 and the
   existing WP-021 spec/plan/tasks. Run focused schema/trace checks while

@@ -8,15 +8,31 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 9.0.0
+version: 10.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 8.x
+breaking_change_from: 9.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-AGENT-DRIVER-001: Radio normalized Codex app-server control and event stream
+
+## Version 10: completed conversation messages
+
+Add DriverConversationMessage: exact threadRef, turnRef, itemRef, nonnegative
+partIndex, role (user/assistant), finalResponse boolean, original bounded text
+and optional native clientMessageId. The driver supplies these through its
+conversation-message drain alongside existing turn-control events. Completed
+items and authenticated read/resume history feed the same normalization. Skip
+incomplete streaming snapshot tails and internal/tool/compaction items. Split
+long text losslessly. Existing terminal events still settle control and files;
+message-capable consumers obtain successful response text only from these items.
+
+Deploy the native driver and controller together; existing envelopes retain
+serialization and digest identity. Old drivers lack full conversation delivery
+and are not qualified for this behavior. No environment-session change is needed.
+
 
 ## Associated contract files
 

@@ -8,15 +8,23 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-27'
-version: 11.0.0
+version: 12.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 10.x
+breaking_change_from: 11.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
+
+## Version 12 shared-bundle review
+
+The shared Codex schema adds DriverConversationMessage for the Radio driver's
+completed-message drain. Session/runtime records, bundle ID and their wire
+versions do not change. Deploy Radio consumers together as described in
+IFC-RADIO-AGENT-DRIVER-001 version 10; no runtime or environment-session migration.
+
 
 ## Connected-client compatibility correction
 

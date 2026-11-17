@@ -182,8 +182,9 @@ provider adapters require separate rate/capability qualification.
    diagnostics may show an exact ID needed for named cancellation. `status`
    itself presents the exact Codex status for the selected thread and does not
    substitute provider or Hub health.
-   Render routine progress through the bounded Mission Control projection
-   without staging new thread replies. Deliver final results in the attached
+   Render token deltas through the bounded Mission Control projection. Deliver
+   each completed user and assistant message, including commentary, in its
+   exact attached thread, with speaker attribution and original text. Deliver final results in the attached
    thread, preserve presentation and Radio job IDs across retry, and preserve
    a command ID only after one exists. Respect `429 Retry-After` and provider
    limits. If a final

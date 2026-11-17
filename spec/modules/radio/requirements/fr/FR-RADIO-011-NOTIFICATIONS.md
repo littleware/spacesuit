@@ -24,9 +24,9 @@ Each registered project SHALL have an owner-controlled notification policy of
 be `needs-attention-and-completion`. Needs-attention events are a pending owner
 question, eligible inner approval, blocked state, failure, or degraded state
 that prevents progress. Completion is a documented terminal successful turn
-or task state. Routine progress SHALL update Mission Control without staging
-a new provider conversation message, even without an owner mention. The
-existing bounded task projection SHALL remain the progress surface. Final
+or task state. Token deltas and internal activity SHALL update Mission Control. Completed
+user-facing assistant messages, including commentary, SHALL also appear in the
+attached conversation. Notification policy SHALL NOT suppress conversation text. Final
 responses, pending questions, eligible approvals, failures and explicit
 owner-requested results SHALL retain their normal durable delivery and policy
 selection. Previously staged progress deliveries SHALL retain their original
@@ -77,7 +77,7 @@ Given three projects select off needs-attention and needs-attention-and-completi
 When equivalent progress question approval blocked failure and completion events occur
 Then each project emits only the notification-eligible Slack messages selected by its own policy
 And routine progress updates App Home without notification spam
-And repeated progress stages no new provider conversation message under any policy
+And token deltas create no repeated posts while completed assistant messages appear under every policy
 And the final response and actionable requests retain their normal durable delivery
 And no project inherits another project's policy or target
 ```

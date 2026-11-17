@@ -8,15 +8,31 @@ module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 10.0.0
+version: 11.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 9.x
+breaking_change_from: 10.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-PROVIDER-001: Radio messaging-provider adapter
+
+## Version 11: complete conversation presentation
+
+Add conversation-message with messageId, sequence (positive integer), role
+(user/assistant), finalResponse and bounded original text. It uses the existing
+outbound envelope, exact conversation, encrypted spool and receipt path. Render
+speaker attribution separately from original content. Preserve all text and
+order through mechanical native-limit splitting; inert source text cannot
+create owner mentions or controls. Notification policy controls mentions only.
+Sequence orders replay within a binding. Existing records and digests remain
+readable without rewrites. Deploy all Hub consumers together; older readers
+reject this new closed variant rather than silently dropping it. The journal's
+optional message-ID/digest map is empty for old state; first native recovery
+fills missing history. Previously posted unkeyed finals may repeat once on
+upgrade; keyed output retains stable identity across reconnect and restart.
+
 
 ## Connected-client compatibility correction
 

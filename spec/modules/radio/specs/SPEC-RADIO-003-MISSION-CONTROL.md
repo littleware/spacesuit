@@ -384,11 +384,10 @@ flow again. A one-time registration check is not a lifetime authentication claim
     policy-selected question, approval, failure, waiting decision, or completion
     event creates a notification-eligible presentation. Policy is independently
     configurable per project. Existing durable provider delivery, deduplication,
-    coalescing, and retry rules apply. Routine progress updates the existing
-    bounded driver task snapshot and coalesced Home view; the Radio controller
-    validates and accepts its exact current event without staging a new
-    conversation presentation. Do not buffer progress text for later thread
-    posts. Preserve terminal answers and actionable/owner-requested output,
+    coalescing, and retry rules apply. Token deltas update the existing bounded driver task snapshot and coalesced
+    Home view. Independently, completed user and assistant message items are
+    delivered in order to the exact conversation. Notification selection does
+    not suppress their content. Preserve terminal answers and actionable/owner-requested output,
     along with active-turn controls. Previously durable progress envelopes keep
     their original delivery identity, expiry and retry behavior. No new status
     card, text cache, store or public interface is introduced.
@@ -408,7 +407,8 @@ flow again. A one-time registration check is not a lifetime authentication claim
     invalidates every remaining Radio interaction for it. Radio-local writer fencing still
     protects Hub commands, events, and interactions, but Spacesuit neither
     enumerates nor evicts official clients and cannot exclude them or prevent a
-    later reconnect. No surface creates a mirrored Spacesuit transcript.
+    later reconnect. Codex remains the authoritative transcript; provider delivery creates no
+    separate Spacesuit transcript store.
 15. Full local environment removal, unlike retained stop, cascades after exact
     runtime cleanup through its Controller registration, Hub route/thread/
     attachment/outbox/lifecycle records and bounded per-route artifacts, and

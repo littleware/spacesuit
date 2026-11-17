@@ -26,6 +26,20 @@ related_adrs: [ADR-004, ADR-012, ADR-013, ADR-017, ADR-022, ADR-023]
 
 # SPEC-RADIO-001-CORE: Radio Hub routing, authority, delivery, and recovery core
 
+## Native conversation delivery (2026-11-16)
+
+Consume the driver's normalized completed conversation items independently of
+turn-control events. Require the exact bound native thread. Hash native thread,
+turn, item and lossless text-part identities for stable provider delivery IDs.
+The existing journal retains only those IDs/content digests; the existing
+outbox retains pending bodies. Commit delivery checkpoints with staged output,
+recover orphan metadata, and order retries by the saved message sequence.
+Native client IDs matching Radio jobs suppress only those input echoes.
+Successful terminal control settles work independently of text delivery;
+compaction is not a reply. Preserve failures, actionable requests, result files,
+existing quotas and closed authority boundaries.
+
+
 ## Overview
 
 This specification defines the provider-neutral Radio state machines in the
