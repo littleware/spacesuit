@@ -35,6 +35,16 @@ enum Work<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     ListenerFailed(io::Error),
 }
 
+impl<R: RuntimeResources> Work<R> {
+    fn resets_recovery_quiet_period(&self) -> bool {
+        // Native clients observe connections repeatedly while they work. Reads
+        // keep queue priority without starving retained-service/security checks.
+        !matches!(self, Self::Admin(request, _) if matches!(
+            request.as_ref(), ControllerAdminRequest::EnvironmentConnection { .. }
+        ))
+    }
+}
+
 enum AdminReply<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     Complete(Box<ControllerAdminResponse<R>>),
     Waiting {
@@ -575,9 +585,12 @@ pub(super) fn serve<R: RuntimeResources>(
         // The acceptors and health/quota path never wait for this loop or provider.
         match requests.recv_timeout(wait) {
             Ok(work) => {
+                let resets_recovery = work.resets_recovery_quiet_period();
                 owner.handle(work)?;
-                service_schedule.reset(Instant::now());
-                protection_schedule.reset(Instant::now());
+                if resets_recovery {
+                    service_schedule.reset(Instant::now());
+                    protection_schedule.reset(Instant::now());
+                }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());

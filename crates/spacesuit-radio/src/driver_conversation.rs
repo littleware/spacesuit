@@ -28,7 +28,7 @@ impl NativeCodexDriver {
             return Ok(());
         };
         let mut history = Vec::new();
-        for turn in turns {
+        for (turn_index, turn) in turns.iter().enumerate() {
             if collaboration::peer_only_snapshot(turn) {
                 continue;
             }
@@ -38,7 +38,9 @@ impl NativeCodexDriver {
             let Some(items) = turn.get("items").and_then(Value::as_array) else {
                 continue;
             };
-            if turn.get("status").and_then(Value::as_str) != Some("inProgress") {
+            let in_progress = turn_index + 1 == turns.len()
+                && turn.get("status").and_then(Value::as_str) == Some("inProgress");
+            if !in_progress {
                 self.pending_conversation_messages
                     .retain(|pending| pending.turn != turn_id);
             }
@@ -46,7 +48,7 @@ impl NativeCodexDriver {
             for (index, item) in items.iter().enumerate() {
                 // A read can observe the last message while tokens are still arriving.
                 // Only a completed item or a later item/terminal snapshot seals it.
-                let incomplete = turn.get("status").and_then(Value::as_str) == Some("inProgress")
+                let incomplete = in_progress
                     && item.get("type").and_then(Value::as_str) == Some("agentMessage")
                     && match item.get("completedAtMs") {
                         Some(value) => value.is_null(),

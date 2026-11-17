@@ -38,6 +38,59 @@ fn id(value: &str) -> Id {
     Id::new(value).unwrap()
 }
 
+// TC-CON-HOST-CONTROL-002: connected clients cannot starve background recovery.
+#[test]
+fn repeated_connection_observations_preserve_recovery_and_security_due_times() {
+    let start = Instant::now();
+    let mut service = QuietInterval::new(start, SERVICE_RECOVERY_IDLE_INTERVAL);
+    let mut protection = QuietInterval::new(start, PROTECTION_IDLE_INTERVAL);
+    let (reply, _) = mpsc::sync_channel(1);
+    let read = Work::Admin(
+        Box::new(ControllerAdminRequest::EnvironmentConnection {
+            project_id: id("project-1"),
+            environment_id: id("environment-1"),
+        }),
+        reply.clone(),
+    );
+    let step = PROTECTION_IDLE_INTERVAL / 2;
+    let mut elapsed = step;
+    while elapsed <= SERVICE_RECOVERY_IDLE_INTERVAL {
+        assert!(!read.resets_recovery_quiet_period());
+        if read.resets_recovery_quiet_period() {
+            service.reset(start + elapsed);
+            protection.reset(start + elapsed);
+        }
+        elapsed += step;
+    }
+    assert!(
+        service
+            .wait(start + SERVICE_RECOVERY_IDLE_INTERVAL, false)
+            .is_zero()
+    );
+    assert!(
+        protection
+            .wait(start + PROTECTION_IDLE_INTERVAL, false)
+            .is_zero()
+    );
+    let mutation = Work::Admin(
+        Box::new(ControllerAdminRequest::UnregisterProject {
+            project_id: id("project-1"),
+        }),
+        reply,
+    );
+    assert!(mutation.resets_recovery_quiet_period());
+    let completed = start + SERVICE_RECOVERY_IDLE_INTERVAL;
+    if mutation.resets_recovery_quiet_period() {
+        service.reset(completed);
+        protection.reset(completed);
+    }
+    assert_eq!(
+        service.wait(completed, false),
+        SERVICE_RECOVERY_IDLE_INTERVAL
+    );
+    assert_eq!(protection.wait(completed, false), PROTECTION_IDLE_INTERVAL);
+}
+
 fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
     let service = open_service(RuntimeConfiguration {
         state_root: directory.0.clone(),
