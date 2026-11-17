@@ -1446,7 +1446,7 @@ impl NativeCodexDriver {
         let retained_event_stream = retained_turn
             .as_ref()
             .map(|active| (active.command_id.clone(), active.target.clone()));
-        let proven_recovery = recovery_command_id.is_none()
+        let mut proven_recovery = recovery_command_id.is_none()
             || retained_turn
                 .as_ref()
                 .is_some_and(|active| active.radio_owned);
@@ -1468,11 +1468,18 @@ impl NativeCodexDriver {
                     .is_some_and(|retained| &retained.target != target)
             }) {
                 self.buffered_events.clear();
-                return Err(driver_error(
-                    RadioErrorCode::DriverConflict,
-                    false,
-                    "active Codex turn changed before restart recovery",
-                ));
+                if retained_turn.as_ref().is_some_and(|turn| turn.radio_owned) {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "active Codex turn changed before restart recovery",
+                    ));
+                }
+                // The external client may have advanced while disconnected.
+                // Forget its old observation and controls, never transfer a job.
+                self.active = None;
+                self.pending.clear();
+                proven_recovery = false;
             }
             if observed.is_some() && self.active.is_none() {
                 let observed_generation = thread_generation.checked_add(1).ok_or_else(|| {
@@ -2332,19 +2339,14 @@ impl NativeCodexDriver {
                     "thread response omitted its turn list",
                 )
             })?;
-        let mut active_turns = turns
-            .iter()
+        // Full native history puts the current turn last. Earlier persisted
+        // entries can retain inProgress after a disconnect; they are history,
+        // not evidence of another live turn. Runtime status remains authoritative.
+        let active_turn = turns
+            .last()
             .filter(|turn| turn.get("status").and_then(Value::as_str) == Some("inProgress"));
-        let active_turn = active_turns.next();
-        if active_turns.next().is_some() {
-            return Err(driver_error(
-                RadioErrorCode::DriverSession,
-                false,
-                "thread response contains multiple in-progress turns",
-            ));
-        }
         match (status.is_active(), active_turn) {
-            (false, None) => Ok(None),
+            (false, _) => Ok(None),
             (true, Some(turn)) => {
                 let turn_ref = opaque_at(
                     turn,
@@ -2354,7 +2356,7 @@ impl NativeCodexDriver {
                 Ok(Some(TurnTarget::new(turn_ref, thread_generation)?))
             }
             _ => Err(driver_error(
-                RadioErrorCode::DriverSession,
+                RadioErrorCode::DriverConflict,
                 false,
                 "thread runtime status and in-progress turn disagree",
             )),
@@ -9625,7 +9627,106 @@ mod tests {
     }
 
     #[test]
-    fn restart_recovery_rejects_multiple_active_turns_before_resume() {
+    fn restart_recovery_follows_current_native_turn_despite_stale_history() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let older = "019c1234-1234-7000-8000-abcdefabcdef";
+        let current = "019c1234-1234-7000-8000-fedcbafedcba";
+        let history = json!({
+            "id":thread,"status":{"type":"active","activeFlags":[]},
+            "turns":[
+                {"id":older,"status":"inProgress","items":[
+                    {"type":"userMessage","id":"old-input","content":[{"type":"text","text":"Earlier input"}]},
+                    {"type":"agentMessage","id":"old-reply","completedAtMs":null,"text":"Earlier reply"}
+                ]},
+                {"id":current,"status":"inProgress","items":[
+                    {"type":"userMessage","id":"current-input","content":[{"type":"text","text":"Current input"}]},
+                    {"type":"agentMessage","id":"streaming-reply","completedAtMs":null,"text":"Still streaming"}
+                ]}
+            ]
+        });
+        for retain_old_observation in [false, true] {
+            let inbound = vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":history}}),
+                json!({"id":"spacesuit-radio-2","result":{
+                    "thread":history,"model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                }}),
+                json!({"id":"spacesuit-radio-3","result":{"thread":history}}),
+            ];
+            let (mut driver, state, _) = driver(inbound);
+            let thread_ref = OpaqueRef::new(thread).unwrap();
+            let retained = TurnTarget::new(OpaqueRef::new(older).unwrap(), 1).unwrap();
+            assert_eq!(
+                driver
+                    .restore_after_app_server_restart(
+                        Some(&thread_ref),
+                        1,
+                        None,
+                        retain_old_observation.then_some(&retained),
+                    )
+                    .unwrap(),
+                !retain_old_observation,
+            );
+            assert!(matches!(
+                driver.poll_event().unwrap().unwrap().event,
+                DriverEvent::ActiveTurnObserved { turn }
+                    if turn == TurnTarget::new(OpaqueRef::new(current).unwrap(), 2).unwrap()
+            ));
+            assert!(driver.poll_event().unwrap().is_none());
+            assert!(driver.pending.is_empty());
+            let messages = driver.take_conversation_messages();
+            let text = messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>();
+            assert!(text.contains(&"Earlier input"));
+            assert!(text.contains(&"Earlier reply"));
+            assert!(text.contains(&"Current input"));
+            assert!(!text.contains(&"Still streaming"));
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .map(|value| value["method"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                vec!["thread/read", "thread/resume", "thread/read"]
+            );
+        }
+    }
+
+    #[test]
+    fn inactive_runtime_does_not_revive_historical_in_progress_turns() {
+        let (driver, _, _) = driver(Vec::new());
+        assert!(
+            driver
+                .observed_active_turn(
+                    &json!({"thread":{
+                        "status":{"type":"idle"},
+                        "turns":[{"id":"historical-turn","status":"inProgress"}]
+                    }}),
+                    1
+                )
+                .unwrap()
+                .is_none()
+        );
+        let error = driver
+            .observed_active_turn(
+                &json!({"thread":{
+                    "status":{"type":"active","activeFlags":[]},
+                    "turns":[{"id":"historical-turn","status":"inProgress"},
+                             {"id":"latest-turn","status":"completed"}]
+                }}),
+                1,
+            )
+            .unwrap_err();
+        // An unproven turn is a task conflict, not an environment transport failure.
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
+    }
+
+    #[test]
+    fn restart_recovery_refuses_to_transfer_an_owned_command_to_a_later_turn() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let first_turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let second_turn = "019c1234-1234-7000-8000-fedcbafedcba";
@@ -9647,7 +9748,7 @@ mod tests {
                 Some(&owned),
             )
             .unwrap_err();
-        assert_eq!(error.code, RadioErrorCode::DriverSession);
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
         assert_eq!(
             state
                 .lock()

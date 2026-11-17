@@ -17,6 +17,20 @@ rollout_strategy: replacement-before-release
 
 ## T004 full conversation correction (2026-11-16)
 
+The installed reconnect check also exposed two bounded recovery defects. Native
+connection observations must not postpone retained-service detection indefinitely;
+keep the existing timing parameters, request priority and mutation fences. Codex
+history can retain earlier `inProgress` entries while the current live turn is
+last in its full-history response. Observe that latest turn using native runtime
+status and confirm it across resume; do not transfer a Radio-owned command to
+another turn. Replace an obsolete external observation without replay, interrupt
+or carrying its pending controls forward. Historical message delivery must not
+depend on obsolete activity markers. Cover both defects in the existing driver
+and Controller scheduling tests and repeat installed Hub replacement/continuation.
+Expected additional footprint: existing driver/history handling and Controller
+owner-loop request classification, colocated tests and their direct test intent.
+No new interface, dependency, process, store or changed timer is required.
+
 The owner authorized contract, implementation, tests, PR merge and installation.
 Use the existing accepted WP-021 gates. First pass full trusted validation of
 this amendment, then implement and qualify the message path.

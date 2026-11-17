@@ -94,9 +94,16 @@ Feature: Lightweight detection with independent security and fresh recovery proo
     Given a detector completes with success failure or stale-result discard at time C
     When time reaches C + D - delta
     Then no new detection attempt has started
-    When an administration or control request completes at time Q before C + D
+    When a non-observational administration or control request completes at time Q before C + D
     Then the next detection is due at Q + D and queued requests still take priority
     And security and maintenance ticks do not postpone that detection deadline
+
+  Scenario: Native connection observations cannot starve retained-service recovery
+    Given connection reads recur more frequently than the detection quiet interval
+    When each EnvironmentConnection read completes between scheduled observations
+    Then detection and security observation keep their original due times
+    And queued reads retain priority and exact process ownership and mutation checks
+    And an actual lifecycle request still resets both quiet periods
 
   Scenario: Selection rotates without a burst or a per-environment minute guarantee
     Given N continuously eligible environments and zero-duration attempts with no owner work

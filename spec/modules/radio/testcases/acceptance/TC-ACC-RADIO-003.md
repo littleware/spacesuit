@@ -43,6 +43,14 @@ or Reply ready notification. Preserve all original native task/root identities.
 Record actual Desktop, Slack and physical Remote observations separately from
 shared-surface automated coverage; missing physical interaction remains unproved.
 
+Include retained history with an older `inProgress` turn and a later current
+turn. Native runtime status and the latest full-history turn determine current
+observation; old activity markers must not disable the environment or block
+message delivery. Confirm the current target across resume, discard obsolete
+external controls, and refuse to transfer an owned Radio command to a different
+turn. Repeat Hub replacement while native clients poll their connections;
+recovery must restore the same roots without requiring another local launch.
+
 
 ## Preconditions
 

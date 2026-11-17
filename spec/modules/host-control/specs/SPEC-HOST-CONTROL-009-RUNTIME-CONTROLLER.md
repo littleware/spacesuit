@@ -88,7 +88,10 @@ security_observation_quiet_seconds: 5
 Within the existing Controller loop, schedule the first ordinary service detector
 after its quiet interval from startup. After completion, failure or stale-result
 discard, wait a new full interval. Administration/control work resets that quiet
-deadline and queued owner requests take priority. Security/maintenance ticks do
+deadline, except observational `EnvironmentConnection` reads; repeated native
+client connection checks must not indefinitely postpone detection or security
+observation. Those reads retain current process, ownership and mutation checks.
+Queued owner requests still take priority. Security/maintenance ticks do
 not reset it. Select at most one environment with the existing rotating selection
 per attempt; keep at most one service-detection/full-validation worker in flight.
 No immediate retry follows failed inspection. Already admitted journal work keeps
