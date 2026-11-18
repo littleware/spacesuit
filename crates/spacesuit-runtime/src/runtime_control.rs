@@ -1955,12 +1955,10 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
     fn maintain_live_codex(
         &mut self,
         mut environment: RuntimeEnvironmentState<R>,
-        recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
         activation: &crate::codex_live_update::Activation,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-        use crate::codex_live_update::UpdateNotice;
-        use crate::codex_update::{CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate};
+        use crate::codex_update::PreparedCodexUpdate;
         if request.operation != RuntimeControllerOperation::UpdateCodex
             || environment.resources.defers_runtime_activation()
             || activation.package.current.primary_container_id
@@ -2083,37 +2081,94 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                 Some("restoring Codex and its existing client routes".to_owned());
             self.save_live_environment(&environment)?;
         }
+        self.finish_codex_restoration(environment, request, &activation.threads)
+    }
+
+    /// Complete only the previously recorded package transition. The same
+    /// checks apply when an older Controller lost its maintenance input.
+    fn finish_codex_restoration(
+        &mut self,
+        mut environment: RuntimeEnvironmentState<R>,
+        request: &RuntimeControllerRequest,
+        threads: &[String],
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        use crate::codex_live_update::UpdateNotice;
+        use crate::codex_update::{CodexUpdateDisposition, CodexUpdateResult};
+        let package = environment
+            .codex_live
+            .prepared
+            .clone()
+            .ok_or_else(uncertain_failure)?;
+        let prior = &environment
+            .codex_live
+            .drain
+            .as_ref()
+            .ok_or_else(uncertain_failure)?
+            .process;
         let runtime = environment
             .codex_live
             .restoring
             .clone()
             .ok_or_else(uncertain_failure)?;
-        let generation = activation
-            .process
+        if !environment.readiness.matches_process(
+            &environment.resources,
+            prior,
+            environment.readiness.app_server_process_generation,
+        ) || package.current.primary_container_id != prior.primary_container_id
+            || package.current.runtime_digest != prior.runtime_digest
+            || (runtime != package.requested() && runtime != package.current)
+        {
+            return Err(uncertain_failure());
+        }
+        let generation = prior
             .process_generation
             .checked_add(1)
             .ok_or_else(uncertain_failure)?;
+        let (installed, listener) = self
+            .provider
+            .inspect_app_server_runtime(
+                &environment.resources,
+                &environment.readiness.app_server_instance_id,
+            )
+            .map_err(|_| uncertain_failure())?;
         environment.readiness.app_server_runtime_digest = runtime.runtime_digest.clone();
-        environment.readiness = self.restore_registered_readiness(
-            request,
-            &environment.resources,
-            &environment.readiness,
-            recorded.environment_generation,
-            generation,
-        )?;
+        if installed != runtime
+            || listener.as_ref().is_some_and(|process| {
+                !environment
+                    .readiness
+                    .matches_process(&environment.resources, process, generation)
+            })
+        {
+            return Err(uncertain_failure());
+        }
+        environment.readiness = self
+            .restore_registered_readiness(
+                request,
+                &environment.resources,
+                &environment.readiness,
+                environment.environment_generation,
+                generation,
+            )
+            .map_err(|_| uncertain_failure())?;
         // Persist the provider's current package/process observation together
         // with readiness, so a later launch or restart cannot reuse the old one.
-        environment.resources = self.inspect(request, environment.resources.clone())?;
+        environment.resources = self
+            .inspect(request, environment.resources.clone())
+            .map_err(|_| uncertain_failure())?;
         if environment.readiness.radio_authorized_public_key.is_some() {
+            let plan = self
+                .environment_plan(&environment.resources)
+                .map_err(|_| uncertain_failure())?;
             refresh_hub_environment(
                 self.provider.as_mut(),
                 &environment.resources,
-                recorded.environment_generation,
+                environment.environment_generation,
                 &environment.readiness,
+                plan.fingerprint(),
             )
             .map_err(|_| uncertain_failure())?;
         }
-        let updated = runtime == activation.package.requested();
+        let updated = runtime == package.requested();
         environment.verified_runtime = Some(runtime.clone());
         environment.last_launch_codex_update = Some(CodexUpdateResult {
             disposition: if updated {
@@ -2121,7 +2176,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             } else {
                 CodexUpdateDisposition::Deferred
             },
-            previous_release: activation.package.current.release.clone(),
+            previous_release: package.current.release.clone(),
             release: runtime.release.clone(),
             reason: (!updated).then(|| {
                 "the update policy changed before publication; the prior package was restored"
@@ -2136,9 +2191,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             (!updated).then(|| "the update policy changed before publication".to_owned());
         if updated {
             environment.codex_live.notice = Some(UpdateNotice {
-                previous_release: activation.package.current.release.clone(),
+                previous_release: package.current.release,
                 release: runtime.release,
-                threads: activation.threads.clone(),
+                threads: threads.to_vec(),
             });
         }
         self.save_live_environment(&environment)?;
@@ -2742,6 +2797,16 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                     .target_app_server_process_generation,
             )
             .map_err(|_| uncertain_failure())?;
+        if pending.recovery_only && readiness.radio_authorized_public_key.is_some() {
+            refresh_hub_environment(
+                self.provider.as_mut(),
+                &resources,
+                pending.environment_generation,
+                &readiness,
+                &realization.plan_fingerprint,
+            )
+            .map_err(|_| uncertain_failure())?;
+        }
         self.finish_pending(resources, readiness)
     }
 }
@@ -3286,15 +3351,64 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         } else {
             None
         };
-        if let Some(MaintenanceInput::CodexLiveUpdate(input)) = &input {
-            if input.request != *request {
+        if let Some(input) = input
+            .as_ref()
+            .filter(|input| input.live_request().is_some())
+        {
+            if input.live_request() != Some(request)
+                || request.operation != RuntimeControllerOperation::UpdateCodex
+            {
                 return Err(definitive_failure());
             }
-            let resources = self.inspect(request, environment.resources.clone())?;
+            let interrupted = environment.codex_live.drain.is_some();
+            let resources = self
+                .inspect(request, environment.resources.clone())
+                .map_err(|mut failure| {
+                    failure.may_have_mutated |= interrupted;
+                    failure
+                })?;
             if !resources.running() || !realization.accepts_resources(&resources) {
-                return Err(definitive_failure());
+                return Err(if interrupted {
+                    uncertain_failure()
+                } else {
+                    definitive_failure()
+                });
             }
-            return self.maintain_live_codex(environment, recorded, request, &input.activation);
+            if let MaintenanceInput::CodexLiveUpdate(input) = input {
+                let result = self.maintain_live_codex(environment, request, &input.activation);
+                return result.map_err(|mut failure| {
+                    failure.may_have_mutated |= self.state.environments[&request.environment_id]
+                        .codex_live
+                        .drain
+                        .is_some();
+                    failure
+                });
+            }
+            let MaintenanceInput::CodexRestore {
+                runtime,
+                process_generation,
+                ..
+            } = input
+            else {
+                unreachable!()
+            };
+            if !interrupted
+                && environment.verified_runtime.as_ref() == Some(runtime)
+                && environment.readiness.app_server_process_generation == *process_generation
+                && environment.readiness.app_server_runtime_digest == runtime.runtime_digest
+            {
+                return Ok(observation(&environment, *process_generation));
+            }
+            if environment.codex_live.restoring.as_ref() != Some(runtime)
+                || environment
+                    .readiness
+                    .app_server_process_generation
+                    .checked_add(1)
+                    != Some(*process_generation)
+            {
+                return Err(uncertain_failure());
+            }
+            return self.finish_codex_restoration(environment, request, &[]);
         }
         let path = self
             .store
@@ -3351,6 +3465,7 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
                         &resources,
                         recorded.environment_generation,
                         &environment.readiness,
+                        &realization.plan_fingerprint,
                     )
                     .map_err(|_| uncertain_failure())?;
                 }
@@ -3559,6 +3674,7 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
                 &resources,
                 recorded.environment_generation,
                 &readiness,
+                &realization.plan_fingerprint,
             )
             .map_err(|_| uncertain_failure())?;
         }
@@ -3589,11 +3705,26 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
 enum MaintenanceInput {
     CodexUpdate(crate::codex_update::PreparedCodexUpdate),
     CodexLiveUpdate(Box<CodexLiveMaintenance>),
+    CodexRestore {
+        request: RuntimeControllerRequest,
+        runtime: crate::CodexRuntimeIdentity,
+        process_generation: u64,
+    },
     Authentication(Option<AuthenticationSnapshot>),
     Generated {
         configuration_digest: Digest,
         files: Vec<spacesuit_core::projections::ProjectionFile>,
     },
+}
+
+impl MaintenanceInput {
+    fn live_request(&self) -> Option<&RuntimeControllerRequest> {
+        match self {
+            Self::CodexLiveUpdate(input) => Some(&input.request),
+            Self::CodexRestore { request, .. } => Some(request),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -3757,43 +3888,64 @@ fn remove_hub_environment<P: RuntimeProvider + ?Sized>(
     Ok(())
 }
 
+/// Read the same project, plan, session and private endpoint before comparing
+/// generations. Only verified owner work may publish the returned route.
+fn retained_hub_route<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
+    generation: u64,
+    readiness: &EnvironmentReadinessRegistration,
+    plan: &Digest,
+) -> Result<(serde_json::Value, bool), HostControlError> {
+    let route = owned_hub_route(
+        provider,
+        resources.project_id(),
+        resources.environment_id(),
+        generation,
+    )?
+    .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let endpoint = resources.radio_ssh_endpoint()?;
+    if route["appServerInstanceId"].as_str() != Some(readiness.app_server_instance_id.as_str())
+        || route["planFingerprint"].as_str() != Some(plan.as_str())
+        || route["session"]["host"].as_str() != Some(endpoint.host.as_str())
+        || route["session"]["port"].as_u64() != Some(u64::from(endpoint.port))
+        || route["session"]["user"].as_str() != Some(endpoint.runtime_user.as_str())
+        || route["sessionName"]
+            .as_str()
+            .is_some_and(|name| name != resources.environment_instance_id().as_str())
+        || route["routeGeneration"]
+            .as_u64()
+            .is_none_or(|value| value == 0)
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let process = route["appServerProcessGeneration"]
+        .as_u64()
+        .filter(|value| *value > 0 && *value <= readiness.app_server_process_generation)
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let stale = route["environmentGeneration"].as_u64() != Some(generation)
+        || process != readiness.app_server_process_generation
+        || route["sessionName"].is_null();
+    Ok((route, stale))
+}
+
 fn refresh_hub_environment<P: RuntimeProvider + ?Sized>(
     provider: &mut P,
     resources: &P::ResourceSet,
     generation: u64,
     readiness: &EnvironmentReadinessRegistration,
+    plan: &Digest,
 ) -> Result<(), HostControlError> {
-    let result = hub_admin(
-        provider,
-        "get-environment",
-        &serde_json::json!({"environmentId": resources.environment_id()}),
-    )?;
-    let mut route = result["result"]["route"].clone();
-    if result["ok"] != true
-        || result["result"]["kind"] != "environment-route"
-        || route["projectId"].as_str() != Some(resources.project_id().as_str())
-        || route["environmentId"].as_str() != Some(resources.environment_id().as_str())
-        || route["environmentGeneration"].as_u64() != Some(generation)
-        || route["appServerInstanceId"].as_str() != Some(readiness.app_server_instance_id.as_str())
-    {
-        return Err(HostControlError::provider_contract_mismatch());
-    }
+    let (mut route, stale) = retained_hub_route(provider, resources, generation, readiness, plan)?;
     let previous = route["routeGeneration"]
         .as_u64()
         .ok_or_else(HostControlError::provider_contract_mismatch)?;
-    let process = route["appServerProcessGeneration"]
-        .as_u64()
-        .ok_or_else(HostControlError::provider_contract_mismatch)?;
-    if process > readiness.app_server_process_generation {
-        return Err(HostControlError::provider_contract_mismatch());
-    }
-    if process != readiness.app_server_process_generation
-        || route["sessionName"].as_str() != Some(resources.environment_instance_id().as_str())
-    {
+    if stale {
         route["routeGeneration"] = previous
             .checked_add(1)
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .into();
+        route["environmentGeneration"] = generation.into();
         route["appServerProcessGeneration"] = readiness.app_server_process_generation.into();
     }
     route["sessionName"] = serde_json::json!(resources.environment_instance_id());
@@ -3807,7 +3959,7 @@ fn refresh_hub_environment<P: RuntimeProvider + ?Sized>(
         || result["result"]["action"] != "register-environment"
     {
         return Err(HostControlError::backend_rejected(
-            "Hub authentication refresh attachment failed",
+            "Hub route registration did not complete",
         ));
     }
     Ok(())
@@ -3859,6 +4011,7 @@ pub struct RuntimeControllerService<R: RuntimeResources = DockerResourceSet> {
 
 struct RecoveryEnvironment<R: RuntimeResources> {
     target: R::Target,
+    plan: Digest,
     profile: RegisteredEnvironmentProfile,
     recorded: RuntimeEnvironmentRecord,
     environment: RuntimeEnvironmentState<R>,
@@ -4001,6 +4154,10 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         let Some(environment) = self.backend.state.environments.get(id).cloned() else {
             return Ok(());
         };
+        if environment.codex_live.drain.is_some() {
+            self.live_worker.reset(id);
+            return Ok(());
+        }
         let project = self.prepared_project(environment.resources.project_id())?;
         if environment.resources.primary_ownership().clone()
             != event.work.resources.primary_ownership().clone()
@@ -4156,8 +4313,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if let Some(key) = self.controller.pending_maintenance_input().cloned() {
             let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, &key))?;
-            if let MaintenanceInput::CodexLiveUpdate(ref pending) = input {
-                let request = pending.request.clone();
+            if let Some(request) = input.live_request().cloned() {
                 let digest = maintenance_input_digest(&input)?;
                 self.controller
                     .maintain(request, digest, &mut self.backend)?;
@@ -4191,6 +4347,51 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 && environment.resources.requires_native_lifecycle()
         {
             self.live_worker.reset(&id);
+            return Ok(());
+        }
+        if let Some(runtime) = &environment.codex_live.restoring
+            && environment.codex_live.drain.is_some()
+        {
+            // Older builds could close the journal after starting the new listener.
+            // Reconcile the recorded physical result under its own idempotent request.
+            let registered = self
+                .controller
+                .environment(&id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let generation = environment
+                .readiness
+                .app_server_process_generation
+                .checked_add(1)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let binding = Digest::of_json(&serde_json::json!([
+                &id,
+                registered.environment_generation,
+                &environment.realization_digest,
+                environment.resources.compute_instance_id(),
+                runtime,
+                generation
+            ]))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            let request = RuntimeControllerRequest {
+                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                operation: RuntimeControllerOperation::UpdateCodex,
+                runtime_id: registered.runtime_id.clone(),
+                project_id: Some(registered.project_id.clone()),
+                environment_id: id,
+                profile_generation: Some(registered.profile_generation),
+                expected_environment_generation: Some(registered.environment_generation),
+                creation_idempotency_key: None,
+                idempotency_key: Id::new(format!("codex-restore-{}", &binding.as_str()[7..39]))?,
+                retain_state: None,
+            };
+            self.maintain_with_input(
+                request.clone(),
+                MaintenanceInput::CodexRestore {
+                    request,
+                    runtime: runtime.clone(),
+                    process_generation: generation,
+                },
+            )?;
             return Ok(());
         }
         let project = match self.prepared_project(environment.resources.project_id()) {
@@ -7611,7 +7812,34 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                             retryable: false,
                             may_have_mutated: false,
                         })
-                        .and_then(|request| provider.retained_services_need_recovery(request));
+                        .and_then(|request| {
+                            if provider.retained_services_need_recovery(request)? {
+                                return Ok(true);
+                            }
+                            if captured
+                                .environment
+                                .readiness
+                                .radio_authorized_public_key
+                                .is_none()
+                                || !captured.recorded.running
+                                || captured.environment.resources.requires_native_lifecycle()
+                            {
+                                return Ok(false);
+                            }
+                            retained_hub_route(
+                                provider.as_mut(),
+                                &captured.environment.resources,
+                                captured.environment.environment_generation,
+                                &captured.environment.readiness,
+                                &captured.plan,
+                            )
+                            .map(|(_, stale)| stale)
+                            .map_err(|failure| ProviderFailure {
+                                diagnostic: None,
+                                retryable: failure.retryable,
+                                may_have_mutated: false,
+                            })
+                        });
                     RecoveryStage::Detection(captured, result)
                 });
                 let _ = send.send(RecoverySurvey {
@@ -7637,7 +7865,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if let Some(key) = self.controller.pending_maintenance_input() {
             let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, key))?;
-            if matches!(input, MaintenanceInput::CodexLiveUpdate(_)) {
+            if input.live_request().is_some() {
                 return Ok((None, None));
             }
         }
@@ -7676,9 +7904,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .profile(&capability.profile_id)
                 .cloned()
                 .ok_or_else(|| HostControlError::backend_failure(false))?;
-            self.backend
+            let plan = self
+                .backend
                 .realization(&profile)
-                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+                .plan_fingerprint;
             let environment = self
                 .backend
                 .state
@@ -7695,6 +7925,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
             let captured = RecoveryEnvironment {
                 target: self.backend.state.target.clone(),
+                plan,
                 profile,
                 recorded,
                 environment,
@@ -7902,6 +8133,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
         let RecoveryEnvironment {
             profile,
+            plan,
             recorded,
             mut environment,
             request,
@@ -8023,7 +8255,9 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         } else {
             None
         };
-        if survey.hub_attachment_required && process.as_ref().is_some_and(Option::is_some) {
+        if environment.readiness.radio_authorized_public_key.is_some()
+            && process.as_ref().is_some_and(Option::is_some)
+        {
             // Radio may have fenced the unreachable route before this recovery
             // restored the Hub's network attachment. The current native process
             // was verified above; restore the exact route without restarting it.
@@ -8032,6 +8266,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 &environment.resources,
                 environment.environment_generation,
                 &environment.readiness,
+                &plan,
             )?;
         }
         if !environment.resources.running()
@@ -10333,10 +10568,18 @@ mod tests {
                     state.calls.push("register-hub-route");
                     let route = state.hub_route.as_ref().unwrap();
                     assert_eq!(body["expectedRouteGeneration"], route["routeGeneration"]);
-                    assert_eq!(&body["route"], route);
                     if state.reject_hub_registration {
                         return Ok(serde_json::json!({"ok":false}));
                     }
+                    if &body["route"] != route {
+                        assert_eq!(
+                            body["route"]["routeGeneration"].as_u64(),
+                            route["routeGeneration"]
+                                .as_u64()
+                                .and_then(|previous| previous.checked_add(1))
+                        );
+                    }
+                    state.hub_route = Some(body["route"].clone());
                     state.hub_unavailable = false;
                     Ok(serde_json::json!({"ok":true,"result":{"kind":"accepted","action":action}}))
                 }
@@ -14296,6 +14539,18 @@ agents:
         }
         let fake = Arc::new(Mutex::new(FakeDockerState {
             environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
+            hub_route: radio.then(|| {
+                let endpoint = resources.radio_ssh_endpoint().unwrap();
+                serde_json::json!({
+                    "projectId": resources.project_id(), "environmentId": resources.environment_id,
+                    "environmentGeneration": 1, "routeGeneration": 1,
+                    "sessionName":resources.environment_instance_id(),
+                    "appServerInstanceId":readiness.app_server_instance_id,
+                    "appServerProcessGeneration":3,
+                    "planFingerprint":realization(&target(), &resources).plan_fingerprint,
+                    "session":{"host":endpoint.host,"port":endpoint.port,"user":endpoint.runtime_user,"credentialRef":"ssh-recovery"}
+                })
+            }),
             ..FakeDockerState::default()
         }));
         let mut service = open_recovery_service(&root, &fake);
@@ -14950,7 +15205,18 @@ agents:
         Arc<Mutex<FakeDockerState>>,
         crate::codex_live_update::Activity,
     ) {
-        let (root, mut service, fake) = recovery_fixture(false);
+        live_codex_fixture_with_radio(false)
+    }
+
+    fn live_codex_fixture_with_radio(
+        radio: bool,
+    ) -> (
+        PathBuf,
+        RuntimeControllerService,
+        Arc<Mutex<FakeDockerState>>,
+        crate::codex_live_update::Activity,
+    ) {
+        let (root, mut service, fake) = recovery_fixture(radio);
         register_native_project(&mut service, &root);
         codex_policy(&mut service, true, "between-turns");
         let release = stage_codex_test_package(&mut service, &fake);
@@ -16485,6 +16751,194 @@ agents:
         fs::remove_dir_all(root).unwrap();
     }
 
+    // TC-CON-HOST-CONTROL-002: the listener can already be live when route
+    // registration is refused or an earlier installation left its route behind.
+    #[test]
+    fn reboot_retries_the_same_listener_and_repairs_a_lagging_radio_route() {
+        let (root, mut service, fake) = recovery_fixture(true);
+        let prior = {
+            let mut state = fake.lock().unwrap();
+            state.environments.values_mut().next().unwrap().running = true;
+            state.reject_hub_registration = true;
+            state.hub_route.clone().unwrap()
+        };
+        let receipt = service
+            .recover_next_environment(&mut None)
+            .unwrap()
+            .unwrap();
+        assert_ne!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+        assert!(service.backend.state.pending.is_some());
+        assert_eq!(fake.lock().unwrap().hub_route.as_ref(), Some(&prior));
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        fake.lock().unwrap().reject_hub_registration = false;
+        let receipt = service
+            .recover_next_environment(&mut None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+        let current = fake.lock().unwrap().hub_route.clone().unwrap();
+        assert_eq!(current["environmentGeneration"], 2);
+        assert_eq!(current["appServerProcessGeneration"], 4);
+        assert_eq!(current["session"], prior["session"]);
+        // A physical network attachment is already present in this case.
+        fake.lock().unwrap().hub_route = Some(prior.clone());
+        service.recover_next_environment(&mut None).unwrap();
+        assert_eq!(fake.lock().unwrap().hub_route.as_ref(), Some(&current));
+
+        for (field, invalid) in [
+            ("projectId", serde_json::json!("different")),
+            (
+                "planFingerprint",
+                serde_json::json!(Digest::of_text("different")),
+            ),
+            ("appServerInstanceId", serde_json::json!("different")),
+            ("environmentGeneration", serde_json::json!(3)),
+            ("appServerProcessGeneration", serde_json::json!(5)),
+        ] {
+            let mut crossed = prior.clone();
+            crossed[field] = invalid;
+            fake.lock().unwrap().hub_route = Some(crossed.clone());
+            assert!(
+                service.recover_next_environment(&mut None).is_err(),
+                "{field}"
+            );
+            assert_eq!(fake.lock().unwrap().hub_route.as_ref(), Some(&crossed));
+        }
+        let state = fake.lock().unwrap();
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .filter(|call| **call == "start-app")
+                .count(),
+            1
+        );
+        assert!(!state.calls.contains(&"stop"));
+        drop(state);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-CON-HOST-CONTROL-002 / TC-ACC-RADIO-003. Exercise the physical
+    // update, reopen the stores, and continue the prior chat route.
+    #[test]
+    fn interrupted_codex_restoration_recovers_with_or_without_the_old_request() {
+        for closed in [false, true] {
+            let (root, mut service, fake, activity) = live_codex_fixture_with_radio(true);
+            fake.lock().unwrap().reject_hub_registration = true;
+            let now = std::time::Instant::now();
+            for seconds in 0..=60 {
+                idle_event(
+                    &mut service,
+                    &activity,
+                    now + std::time::Duration::from_secs(seconds),
+                );
+            }
+            let key = service
+                .controller
+                .pending_maintenance_input()
+                .unwrap()
+                .clone();
+            if closed {
+                // Reproduce the persisted shape of an old terminal failure:
+                // the receipt stays failed and its private input is gone.
+                let path = maintenance_input_path(&service.backend.store.root, &key);
+                let input: MaintenanceInput = crate::project::read(&path).unwrap();
+                fs::remove_file(path).unwrap();
+                let receipt = service
+                    .controller
+                    .maintain(
+                        input.live_request().unwrap().clone(),
+                        maintenance_input_digest(&input).unwrap(),
+                        &mut service.backend,
+                    )
+                    .unwrap();
+                assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+                assert!(service.controller.pending_maintenance_input().is_none());
+            }
+            drop(service);
+            let mut service = open_recovery_service(&root, &fake);
+            let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+            let installed = fake.lock().unwrap().codex_runtime.clone().unwrap();
+            let listener = fake
+                .lock()
+                .unwrap()
+                .app_servers
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            let id = listener.app_server_instance_id.clone();
+            {
+                let mut state = fake.lock().unwrap();
+                state.reject_hub_registration = false;
+                state.codex_runtime.as_mut().unwrap().runtime_digest =
+                    Digest::of_text("other-package");
+            }
+            service.tick_codex_environments(&cache, now).unwrap();
+            assert!(service.controller.pending_maintenance_input().is_some());
+            {
+                let mut state = fake.lock().unwrap();
+                state.codex_runtime = Some(installed);
+                state
+                    .app_servers
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .app_server_instance_id = Id::new("other-listener").unwrap();
+            }
+            service.tick_codex_environments(&cache, now).unwrap();
+            assert!(service.controller.pending_maintenance_input().is_some());
+            fake.lock()
+                .unwrap()
+                .app_servers
+                .values_mut()
+                .next()
+                .unwrap()
+                .app_server_instance_id = id;
+            service.tick_codex_environments(&cache, now).unwrap();
+            assert!(service.controller.pending_maintenance_input().is_none());
+            let env = service.backend.state.environments.values().next().unwrap();
+            assert!(env.codex_live.drain.is_none() && env.codex_live.restoring.is_none());
+            assert_eq!(
+                env.readiness.app_server_process_generation,
+                listener.process_generation
+            );
+            let connection = service
+                .environment_connection(
+                    &Id::new("project-1").unwrap(),
+                    &Id::new("env-project-1").unwrap(),
+                )
+                .unwrap();
+            assert_eq!(connection.process, listener);
+            let state = fake.lock().unwrap();
+            assert_eq!(
+                state.hub_route.as_ref().unwrap()["appServerProcessGeneration"],
+                listener.process_generation
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "publish-prepared-codex")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "start-app")
+                    .count(),
+                1
+            );
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn service_recovery_preserves_compute_and_reuses_healthy_radio_and_remote_only_clients() {
         for radio in [true, false] {
@@ -16526,12 +16980,12 @@ agents:
             // A recreated Hub has lost its endpoints while compute and Codex
             // remain healthy. Reattachment must not restart either of them.
             if radio {
-                let project = service.prepared_project(retained.project_id()).unwrap();
-                let connection = service
-                    .environment_connection(retained.project_id(), &retained.environment_id)
-                    .unwrap();
                 let mut state = fake.lock().unwrap();
-                state.hub_route = Some(current_hub_route(&project, &connection));
+                let route = state.hub_route.as_ref().unwrap();
+                assert_eq!(route["environmentGeneration"], 2);
+                assert_eq!(route["appServerProcessGeneration"], 4);
+                assert_eq!(route["routeGeneration"], 2);
+                assert_eq!(route["session"]["credentialRef"], "ssh-recovery");
                 state.hub_attachment_missing = true;
                 state.hub_unavailable = true;
             }
