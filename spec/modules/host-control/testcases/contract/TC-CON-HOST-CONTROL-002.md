@@ -112,6 +112,24 @@ Feature: Lightweight detection with independent security and fresh recovery proo
     And no second service worker starts while the selected attempt remains blocked
     And queued owner requests and independent health and quota reads still complete
 
+  Scenario: Retained reboot restores the existing Radio session
+    Given owned running compute returned with its Codex listener absent
+    And its existing Radio route describes the previous serving process
+    When automatic service repair restores the listener and private SSH
+    Then the original Hub route is rebound before the Controller reports completion
+    And a temporary Hub failure retries without starting a second listener
+    And a previously completed restart with a lagging route is also detected
+    And a crossed or future route is refused
+
+  Scenario: A published update survives interrupted route restoration
+    Given an admitted update recorded its drained process and restoring package
+    And its replacement listener exists while the Hub still targets an older process
+    When the Controller reopens with the maintenance request pending or already closed
+    Then it verifies the installed package on the same compute and restores the routes
+    And doctor and connection queries use the confirmed replacement process
+    And no update publication, extra listener, replayed command or duplicate notice occurs
+    And a conflicting installed package or listener cannot be adopted
+
   Scenario: A healthy sample is a no-op hint
     Given owned compute with the expected app-server and required attachment
     When lightweight detection completes and the owner accepts its unchanged binding

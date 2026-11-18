@@ -15,6 +15,16 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T004 retained reboot continuation (2026-11-17)
+
+The owner authorized automatic reconnection, its tests and installed verification.
+Use the accepted WP-021 gates and existing Controller recovery, maintenance
+journal and Hub route registration. Cover the gap between service restoration
+and route publication, including restoration already stranded by an older build.
+The implementation belongs in the runtime owner and its existing tests.
+Validate the amended contract before implementation, then exercise the original
+Desktop and Slack chat on the installed build after recovery.
+
 ## T004 full conversation correction (2026-11-16)
 
 The installed reconnect check also exposed two bounded recovery defects. Native
