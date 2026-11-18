@@ -75,6 +75,27 @@ compute stops remain stopped. The owner's 2026-10-27 correction removes the
 former process-only counter requirement; prove the restored service and useful
 client commands instead of enforcing that bookkeeping distinction.
 
+When the host restarts, the local service repair also rebinds the existing
+Radio route before completing its journal entry. The Controller derives the
+private endpoint and session from the current owned resources. The existing
+Hub route must belong to that project, environment, plan and app-server
+instance. Use the Hub's observed route revision for compare-and-set. A lagging
+route can advance to the confirmed environment and process. Conflicting
+identities, a future route or refused registration leave recovery incomplete.
+The ordinary read-only detector may inspect the registered Radio route to
+detect an earlier incomplete rebind even when the listener and network are
+healthy. Full validation and the owner still precede route changes.
+
+After a Codex update has durably recorded its drain and restoring package,
+a transient inspection or route failure retains the admitted restoration.
+If an older Controller already closed the original request, finish the recorded
+restoration under the existing maintenance journal. Verify the original
+process binding, exact installed package and current owned resources before
+restoring SSH and Radio. Reuse the expected replacement listener when present.
+An unrelated listener or package fails verification. Retrying a completed
+physical step preserves the serving process, chat history and prior receipts.
+Recovery never submits an agent turn or republishes a package.
+
 ### Cadence and independent security monitoring
 
 These are the canonical timing parameters; deterministic tests consume them and

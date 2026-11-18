@@ -68,6 +68,13 @@ runtime identity, pending work or lifecycle state SHALL invalidate both detectio
 and validation results. Each effect SHALL recheck its current target, package and
 authority through the existing journal. Recovery SHALL preserve healthy services.
 
+For a registered Radio environment, automatic recovery after host or backend
+restart SHALL restore the existing chat routes to the verified serving Codex
+process. A retained restart is complete only after its private SSH service and
+Hub route agree with the Controller. A previously recorded, interrupted Codex
+restoration SHALL finish from the verified installed package and owned compute.
+Existing task identities, Slack roots and completed conversation items survive.
+
 ## Scenarios / acceptance criteria
 
 ```gherkin

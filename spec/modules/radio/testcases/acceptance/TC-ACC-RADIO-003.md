@@ -52,6 +52,13 @@ turn. Repeat Hub replacement while native clients poll their connections;
 recovery must restore the same roots without requiring another local launch.
 
 
+After a host reboot, allow the Controller to recover without a project launch.
+Verify doctor and reuse an existing Desktop chat and its original Slack root.
+Send in Desktop, reply from Slack, and compare both inputs and assistant replies
+in order in native history and Slack. Verify each appears once and the original
+attachments survive. Include an installed environment with interrupted Codex
+update restoration and a lagging Hub route.
+
 ## Preconditions
 
 - WP-021's declared hard dependencies and entry gates are accepted, and the
