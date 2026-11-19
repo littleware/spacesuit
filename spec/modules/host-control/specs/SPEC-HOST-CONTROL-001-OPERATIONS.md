@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-19'
+updated: '2026-11-19'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -292,6 +292,9 @@ scopes must remain intact or the destructive request is rejected.
    failures return immediately. SSH settings preparation and opportunistic
    registration cleanup retain nonblocking attempts: OpenSSH may hold a file that
    the lifecycle lock holder is waiting to remove.
+   Intact runtime-setting lookups and listings share the settings lock.
+   Writers and interrupted-replacement recovery hold it exclusively. Recheck
+   the current records after releasing a reader lock to acquire exclusive access.
 8. Keep reusable worker-pool orchestration absent while `SCOPE-036` is
    deferred; ordinary independent top-level environments do not share or reuse
    one another's owned runtime state.

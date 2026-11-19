@@ -20,6 +20,8 @@ use super::{
 /// Maximum serialized size of an owned persisted contract record.
 pub const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
+const SETTINGS_CONTENTION: &str = "runtime settings are being changed by another operation";
+
 /// The one host-owned operations state root. Environment records are replaced
 /// through a recoverable staging/backup sequence while the file is locked.
 pub struct OperationsStore {
@@ -190,25 +192,15 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(Vec::new());
         }
-        let _lock = locked_file(
-            &directory.join("settings.lock"),
-            "runtime settings are being changed by another operation",
-        )?;
+        let (_lock, paths) = lock_runtime_settings_for_read(&directory, || {
+            runtime_setting_paths(&directory, "runtime-")
+        })?;
         let mut runtimes = Vec::<NamedRuntime<T>>::new();
-        for entry in fs::read_dir(&directory)
-            .map_err(|error| HostControlError::io("runtime listing", &error))?
-        {
-            let path = entry
-                .map_err(|error| HostControlError::io("runtime listing", &error))?
-                .path();
-            if path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_none_or(|name| !name.starts_with("runtime-") || !name.ends_with(".json"))
-            {
+        for path in paths {
+            if !regular_file_exists(&path)? {
+                // Recovery discarded an orphaned staging file.
                 continue;
             }
-            recover_interrupted_replace(&path)?;
             let runtime: NamedRuntime<T> =
                 serde_json::from_slice(&read_bounded_file(&path, "runtime listing")?).map_err(
                     |_| HostControlError::invalid("runtime setting is corrupt or unsupported"),
@@ -262,10 +254,7 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(());
         }
-        let _lock = locked_file(
-            &directory.join("settings.lock"),
-            "runtime settings are being changed by another operation",
-        )?;
+        let _lock = locked_file(&directory.join("settings.lock"), SETTINGS_CONTENTION)?;
         let installation_path = self.runtime_setting_path("installation", &expected.name);
         let runtime_path = self.runtime_setting_path("runtime", &expected.name);
         let mut selected = Vec::new();
@@ -290,20 +279,11 @@ impl OperationsStore {
                 selected.push(path);
             }
         }
-        for entry in fs::read_dir(&directory)
-            .map_err(|error| HostControlError::io("runtime selection listing", &error))?
-        {
-            let path = entry
-                .map_err(|error| HostControlError::io("runtime selection listing", &error))?
-                .path();
-            if path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_none_or(|name| !name.starts_with("project-") || !name.ends_with(".json"))
-            {
+        for path in runtime_setting_paths(&directory, "project-")? {
+            recover_interrupted_replace(&path)?;
+            if !regular_file_exists(&path)? {
                 continue;
             }
-            recover_interrupted_replace(&path)?;
             let binding: ProjectRuntimeBinding =
                 serde_json::from_slice(&read_bounded_file(&path, "project runtime selection")?)
                     .map_err(|_| {
@@ -373,12 +353,9 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(None);
         }
-        let _lock = locked_file(
-            &directory.join("settings.lock"),
-            "runtime settings are being changed by another operation",
-        )?;
-        recover_interrupted_replace(&path)?;
-        if !path.exists() {
+        let (_lock, _) =
+            lock_runtime_settings_for_read(directory, || Ok(std::slice::from_ref(&path)))?;
+        if !regular_file_exists(&path)? {
             return Ok(None);
         }
         serde_json::from_slice(&read_bounded_file(&path, "runtime setting read")?)
@@ -396,10 +373,7 @@ impl OperationsStore {
         let directory = path.parent().expect("runtime setting has a parent");
         ensure_directory(&self.root)?;
         ensure_directory(directory)?;
-        let _lock = locked_file(
-            &directory.join("settings.lock"),
-            "runtime settings are being changed by another operation",
-        )?;
+        let _lock = locked_file(&directory.join("settings.lock"), SETTINGS_CONTENTION)?;
         recover_interrupted_replace(&path)?;
         let bytes = serde_json::to_vec(setting)
             .map_err(|_| HostControlError::invalid("runtime setting could not be serialized"))?;
@@ -920,7 +894,77 @@ fn inspect_optional_directory(path: &Path) -> Result<(), HostControlError> {
     }
 }
 
+// A crash can leave a setting visible only through its backup or staging file.
+fn runtime_setting_paths(directory: &Path, prefix: &str) -> Result<Vec<PathBuf>, HostControlError> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(directory)
+        .map_err(|error| HostControlError::io("runtime settings listing", &error))?
+    {
+        let entry =
+            entry.map_err(|error| HostControlError::io("runtime settings listing", &error))?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let record = name
+            .strip_suffix(".previous")
+            .or_else(|| name.strip_suffix(".new"))
+            .unwrap_or(name);
+        let Some(hash) = record
+            .strip_prefix(prefix)
+            .and_then(|filename| filename.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if Digest::try_from(format!("sha256:{hash}")).is_err() {
+            if record == name {
+                return Err(HostControlError::invalid(
+                    "runtime setting filename is invalid",
+                ));
+            }
+            // A replacement written by this store always has a digest in its name.
+            continue;
+        }
+        paths.push(directory.join(record));
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
+fn lock_runtime_settings_for_read<P: AsRef<[PathBuf]>>(
+    directory: &Path,
+    select_paths: impl Fn() -> Result<P, HostControlError>,
+) -> Result<(OperationLock, P), HostControlError> {
+    let lock_path = directory.join("settings.lock");
+    let reader = lock_file_with(&lock_path, SETTINGS_CONTENTION, File::try_lock_shared)?;
+    let paths = select_paths()?;
+    for path in paths.as_ref() {
+        if regular_file_exists(&path.with_extension("json.new"))?
+            || regular_file_exists(&path.with_extension("json.previous"))?
+        {
+            // A writer may finish or change the selection between acquisitions.
+            drop(reader);
+            let writer = locked_file(&lock_path, SETTINGS_CONTENTION)?;
+            let current = select_paths()?;
+            for path in current.as_ref() {
+                recover_interrupted_replace(path)?;
+            }
+            return Ok((writer, current));
+        }
+    }
+    Ok((reader, paths))
+}
+
 fn locked_file(path: &Path, contention: &'static str) -> Result<OperationLock, HostControlError> {
+    lock_file_with(path, contention, File::try_lock)
+}
+
+fn lock_file_with(
+    path: &Path,
+    contention: &'static str,
+    try_lock: fn(&File) -> Result<(), std::fs::TryLockError>,
+) -> Result<OperationLock, HostControlError> {
     reject_existing_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -929,7 +973,7 @@ fn locked_file(path: &Path, contention: &'static str) -> Result<OperationLock, H
         .write(true)
         .open(path)
         .map_err(|error| HostControlError::io("state lock open", &error))?;
-    file.try_lock().map_err(|error| match error {
+    try_lock(&file).map_err(|error| match error {
         std::fs::TryLockError::WouldBlock => HostControlError::invalid(contention),
         std::fs::TryLockError::Error(error) => {
             HostControlError::io("state lock acquisition", &error)
@@ -1024,12 +1068,16 @@ fn ensure_directory(path: &Path) -> Result<(), HostControlError> {
 }
 
 fn reject_existing_non_file(path: &Path) -> Result<(), HostControlError> {
+    regular_file_exists(path).map(|_| ())
+}
+
+fn regular_file_exists(path: &Path) -> Result<bool, HostControlError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
             HostControlError::invalid("operations state file is not a regular file"),
         ),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(HostControlError::io("operations state inspection", &error)),
     }
 }
@@ -1105,20 +1153,111 @@ mod tests {
         assert!(super::locked_file(&path, "busy").is_ok());
     }
 
+    #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Target(Digest);
+    impl crate::backend::RuntimeTarget for Target {
+        fn provider(&self) -> crate::backend::ProviderKind {
+            crate::backend::ProviderKind::Kubernetes
+        }
+        fn fingerprint(&self) -> &Digest {
+            &self.0
+        }
+    }
+
+    fn test_runtime() -> crate::operations::NamedRuntime<Target> {
+        crate::operations::NamedRuntime {
+            name: Id::new("local").unwrap(),
+            runtime_id: Id::new("selected").unwrap(),
+            target: Target(Digest::of_text("target")),
+        }
+    }
+
+    #[test]
+    fn runtime_readers_share_committed_settings_and_exclude_writers() {
+        // TC-ACC-HOST-CONTROL-001: exercise lookup and enumeration with a live reader.
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let runtime = test_runtime();
+        store.write_runtime(&runtime).unwrap();
+        let settings_lock = store.root.join("runtime-settings/settings.lock");
+        let reader = fs::File::open(&settings_lock).unwrap();
+        reader.try_lock_shared().unwrap();
+        assert_eq!(
+            store.read_runtime(&runtime.name).unwrap().as_ref(),
+            Some(&runtime)
+        );
+        assert_eq!(
+            store.runtimes::<Target>().unwrap().as_slice(),
+            std::slice::from_ref(&runtime)
+        );
+        assert!(store.write_runtime(&runtime).is_err());
+        drop(reader);
+        let writer = super::locked_file(&settings_lock, "busy").unwrap();
+        assert!(store.read_runtime::<Target>(&runtime.name).is_err());
+        assert!(store.runtimes::<Target>().is_err());
+        drop(writer);
+        store.write_runtime(&runtime).unwrap();
+    }
+
+    #[test]
+    fn runtime_readers_recover_interrupted_replacements_only_with_exclusive_access() {
+        // TC-ACC-HOST-CONTROL-001: recover a missing published file during a listing or a lookup.
+        for listing in [true, false] {
+            let directory = TestDirectory::new();
+            let store = OperationsStore::open(directory.path().join("state")).unwrap();
+            let runtime = test_runtime();
+            store.write_runtime(&runtime).unwrap();
+            let path = store.runtime_setting_path("runtime", &runtime.name);
+            let backup = path.with_extension("json.previous");
+            let stage = path.with_extension("json.new");
+            fs::rename(&path, &backup).unwrap();
+            fs::write(&stage, b"unpublished").unwrap();
+            let reader = fs::File::open(path.with_file_name("settings.lock")).unwrap();
+            reader.try_lock_shared().unwrap();
+            assert!(store.read_runtime::<Target>(&runtime.name).is_err());
+            assert!(store.runtimes::<Target>().is_err());
+            assert!(!path.exists() && backup.is_file() && stage.is_file());
+            drop(reader);
+            if listing {
+                assert_eq!(
+                    store.runtimes::<Target>().unwrap().as_slice(),
+                    std::slice::from_ref(&runtime)
+                );
+            } else {
+                assert_eq!(
+                    store.read_runtime(&runtime.name).unwrap().as_ref(),
+                    Some(&runtime)
+                );
+            }
+            assert!(path.is_file() && !backup.exists() && !stage.exists());
+        }
+    }
+
+    #[test]
+    fn runtime_listing_discards_only_staging_files_owned_by_the_store() {
+        // TC-ACC-HOST-CONTROL-001: recovery only touches generated record paths.
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let runtime = test_runtime();
+        store.write_runtime(&runtime).unwrap();
+        let path = store.runtime_setting_path("runtime", &runtime.name);
+        let stage = path.with_extension("json.new");
+        fs::rename(&path, &stage).unwrap();
+        let unrelated = path.with_file_name("runtime-notes.json.new");
+        fs::write(&unrelated, b"notes").unwrap();
+
+        assert!(store.runtimes::<Target>().unwrap().is_empty());
+        assert!(!path.exists() && !stage.exists());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"notes");
+        let reader = fs::File::open(path.with_file_name("settings.lock")).unwrap();
+        reader.try_lock_shared().unwrap();
+        assert!(store.runtimes::<Target>().unwrap().is_empty());
+    }
+
     #[test]
     fn completed_runtime_forgetting_preserves_other_selections_and_refuses_changed_records() {
         // K27: local cleanup shares the original installation identity, remains
         // resumable after absence, and must not discard another runtime's data.
-        #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-        struct Target(Digest);
-        impl crate::backend::RuntimeTarget for Target {
-            fn provider(&self) -> crate::backend::ProviderKind {
-                crate::backend::ProviderKind::Kubernetes
-            }
-            fn fingerprint(&self) -> &Digest {
-                &self.0
-            }
-        }
         let directory = TestDirectory::new();
         let store = OperationsStore::open(directory.path().join("state")).unwrap();
         let selected = crate::operations::NamedRuntime {
@@ -1170,6 +1309,15 @@ mod tests {
         store
             .write_runtime_installation(&selected.name, &installation)
             .unwrap();
+        // A project binding may have only its backup at the time of removal.
+        for binding in [&owned_project, &foreign_project] {
+            let path = store.runtime_setting_path("project", &binding.project_id);
+            fs::rename(&path, path.with_extension("json.previous")).unwrap();
+        }
+        let reader = fs::File::open(store.root.join("runtime-settings/settings.lock")).unwrap();
+        reader.try_lock_shared().unwrap();
+        assert!(store.forget_runtime(&selected, &installation).is_err());
+        drop(reader);
         store.forget_runtime(&selected, &installation).unwrap();
         store.forget_runtime(&selected, &installation).unwrap();
         assert!(

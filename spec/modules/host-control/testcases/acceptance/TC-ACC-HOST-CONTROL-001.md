@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-18'
+updated: '2026-11-19'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -316,6 +316,13 @@ automated_by: []
     `ssh -G` may perform finite preparation for the selected alias, while an
     unrelated host does not. Preparation failure cannot fall back to a saved
     endpoint. Wrong pins must fail, not disable host-key checks.
+    Hold a reader while reading and listing intact settings. Verify writes
+    and interrupted replacement recovery require exclusive access, including
+    recovery during enumeration. Race SSH settings lookups on a healthy alias
+    and check every result names its verified endpoint. With Desktop still
+    running, fork an earlier turn into a new worktree and verify the child
+    history ends at that turn before executing a command in its own checkout
+    in the original environment. Record a failed Desktop fork separately.
     Stop and then remove the disposable compute and prove reconnect fails
     without starting or recreating it. Reject an altered immutable compute
     identity even when its display name matches.
