@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-11-19'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -249,6 +249,12 @@ escape its percent expansions. Reject malformed, unsupported, mismatched,
 relative-root, or oversized selectors before activation. The owner permits this
 preparation during configuration lookup such as `ssh -G`; unrelated host lookups
 must not activate it. Read-only Spacesuit commands remain read-only.
+
+For the November 19 amendment, use the existing settings lock in shared mode
+for ordinary lookup and enumeration. If replacement files require recovery,
+release shared access, obtain exclusive access and inspect the current files
+again. Keep SSH preparation nonblocking. Run the store regression tests, the
+local workspace checks and the installed Desktop fork in the owning testcase.
 
 Prepare current saved project configuration, verify the selected project, and
 read the exact environment's ownership record under the environment-set lock.

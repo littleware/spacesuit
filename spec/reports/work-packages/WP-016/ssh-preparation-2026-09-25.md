@@ -91,3 +91,48 @@ cleanup. They are ignored and are not included in this report or commit.
 
 Normal Windows installation still requires release of the previously installed
 executable by the pre-existing SSH connection. That connection was not terminated.
+
+## Concurrent runtime-settings reads on macOS, 2026-11-19
+
+The installed CLI was built at `08132179417b54f370342970417975947c50a103` from
+base `20c656f63ef1e7b55e1c38d9697e29b85e3aae97`. Lookup and enumeration share
+the settings lock on committed records. Publication, removal and recovery take
+exclusive access. A reader that encounters replacement files releases its lock
+and checks the records again after acquiring exclusive access.
+
+- `cargo test --offline --locked -p spacesuit-core --lib runtime_readers`
+  passed both overlap and interrupted-replacement tests.
+- Workspace formatting and Clippy passed. The full workspace test run passed
+  1,700 tests with 32 existing opt-in tests ignored. Trusted specification tooling validation
+  passed on the implementation commit.
+- Built with `cargo build --offline --locked --release -p spacesuit-cli` and
+  switched the host CLI to that build with Desktop and the remote compute
+  running. All 72 `ssh -G` probes in 12 batches of six resolved the selected
+  alias to its verified live endpoint and identity. An authenticated
+  `git -C /workspace rev-parse --show-toplevel` over SSH returned `/workspace`.
+- **Native Desktop fork failed.** Retry on the pending operation and a fresh
+  **Fork chat from here → Create a new worktree** from an earlier message in a
+  second window both reported `Codex app-server is not available` during
+  workspace preparation. The Desktop process and remote container retained
+  their original start times. Remote chat history had no new child, and
+  `git -C /workspace worktree list --porcelain` still listed only the original
+  checkout. Child history and execution in a separate checkout remain unverified.
+
+Desktop build 27194 caches the worktree service by SSH host ID. Its settings
+lookup retains the app-server connection present when the service was created.
+The client continued to use the disposed connection after the installed CLI
+passed concurrent discovery. Recovery of this open client requires Desktop
+to bind its worktree operations to the current connection.
+
+Review at `8f70247d2d61cc7de90f855a6656da3abc44c1b9` covered two additional
+crash-recovery cases. Before correction, a listing deleted an unrelated
+staging file, and a subsequent read restored a project binding after removal
+had reported success. Regression tests now verify that recovery recognizes
+generated filenames, removal finds backup-only bindings, and another
+runtime's binding survives.
+
+- `cargo fmt --all -- --check` and
+  `cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings` passed.
+- `cargo test --offline --locked --workspace --all-features` passed 1,701
+  tests with 32 existing opt-in tests ignored. Trusted specification tooling validation
+  passed at the reviewed implementation revision.

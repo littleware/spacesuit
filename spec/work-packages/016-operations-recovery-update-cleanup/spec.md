@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-11-19'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -263,6 +263,10 @@ connection; Spacesuit neither forwards its bytes nor stays alive with it. The
 owner explicitly permits the same preparation during SSH settings inspection,
 including `ssh -G`. This does not authorize mutations from read-only Spacesuit
 commands. Preparation failure must prevent use of a stale saved endpoint.
+
+The November 19 owner amendment covers simultaneous settings lookups for a
+healthy SSH alias. Reads of intact runtime settings may overlap. Publication,
+removal and recovery of interrupted replacements require exclusive access.
 
 The selected project root, project identity, named session and environment ID
 retain their encoded selector in the owned SSH configuration. Preparation uses

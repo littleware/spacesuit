@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-11-19'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -162,6 +162,9 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   1. Validate the bounded existing-boundary implementation contract before changing the connection path.
   2. Run finite preparation before direct OpenSSH, with safe selector encoding, current launch/controller reuse, stable host-key identity, nonrecursive authenticated readiness, and an ownership-bound endpoint include. Refresh existing aliases through native launch.
   3. Prove real SSH recovery after a disposable container restart with unchanged alias, exact retained state, and one app-server; cover concurrency, invalid selectors, strict pin failure, stale port, preparation failure, settings inspection, unrelated hosts, and owned include cleanup. Keep SSH usable after preparation exits and while replacing the native executable. Reuse T012's headless recovery proof without a native client.
+     For the November 19 correction, verify overlapping settings reads and
+     exclusive writes and recovery, then exercise the selected-message
+     worktree fork in the running Desktop client.
   4. Complete package acceptance and trusted validation, record concise evidence, review and merge the authorized pull request, and preserve the two active user containers.
 - Definition of done:
   - Codex Desktop/native SSH preparation recovers services and current endpoint through existing local lifecycle checks and exits before direct SSH transport. Settings inspection may prepare the selected environment. Runtime operation and server-side recovery do not depend on Codex Desktop or a native Spacesuit client; the accepted strong-network controller exception is unchanged.
