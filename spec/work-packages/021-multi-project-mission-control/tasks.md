@@ -17,6 +17,15 @@ active work, terminal delivery, repeated recovery, crossed targets and refusal
 to transfer other waiting work to changed authority. Replay the local Slack
 completion and record the exact candidate and remaining unproved Mac behavior.
 
+## T004 Slack progress preference (2026-11-19)
+
+1. Validate this amendment in the implementation checkout.
+2. Add the registered owner's independent Slack progress selection and apply it
+   to live and recovered conversations using the existing delivery checkpoint.
+3. Verify both registration defaults, saved choices, owner and stale controls,
+   project isolation, reconnect without backlog, complete long answers and
+   preservation of already staged output. Run the Radio and workspace checks.
+
 ## T004 full conversation delivery (2026-11-16)
 
 - Validate the owner-authorized amendment in the same source checkout.

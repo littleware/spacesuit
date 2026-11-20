@@ -25,6 +25,17 @@ The implementation belongs in the runtime owner and its existing tests.
 Validate the amended contract before implementation, then exercise the original
 Desktop and Slack chat on the installed build after recovery.
 
+## T004 Slack progress preference (2026-11-19)
+
+Use the existing Hub project state, signed App Home project selections, control
+revision and per-binding journal. Apply the saved choice before staging a newly
+observed message, including during recovery. Classify the complete native item
+before deciding on its parts. Checkpoint every skipped part with its original
+identity and digest. Already staged deliveries finish under their original
+identities. The owner authorized this WP-021 amendment and its implementation
+under the accepted entry gates after trusted validation. The change is confined
+to existing Radio state, project controls, conversation delivery and their tests.
+
 ## T004 full conversation correction (2026-11-16)
 
 The installed reconnect check also exposed two bounded recovery defects. Native

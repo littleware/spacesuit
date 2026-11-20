@@ -27,9 +27,23 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 # TC-ACC-RADIO-003: Operate the multi-project Mission Control journey
 
+## Project Slack progress selection
+
+Compare a newly registered project with a retained pre-upgrade project. Open
+each project in App Home and verify the respective Off and On defaults. Change
+one selection during a task and reopen the view after restart. Reject an
+unauthorized or stale selection and preserve the other project and mention
+policy. With progress off, observe a native prompt, commentary, a multipart
+final answer, and an actionable request. Verify the untagged prompt, complete
+final with its policy-selected mention, and normal actionable controls in Slack.
+Native history retains the commentary. Enable progress and reconnect. Only new
+commentary should appear. Include a previously queued delivery and a changed
+item digest to exercise retry and integrity checks.
+
 ## Full conversation regression (2026-11-16)
 
-Compare exact user and assistant text in native history and the real Slack
+Enable Slack progress for this full-conversation case. Compare exact user
+and assistant text in native history and the real Slack
 thread, not only task discovery, status or final completion. Include Desktop,
 CLI and Remote-originated input, multiple commentary messages, multiple final
 messages, Unicode/Markdown and a message exceeding one normalized text part.

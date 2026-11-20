@@ -35,6 +35,10 @@ The existing journal retains only those IDs/content digests; the existing
 outbox retains pending bodies. Commit delivery checkpoints with staged output,
 recover orphan metadata, and order retries by the saved message sequence.
 Native client IDs matching Radio jobs suppress only those input echoes.
+An entire assistant commentary item first observed with Slack progress off
+receives its ordinary durable part checkpoints without enqueuing a provider
+post. All parts of a final answer are delivered. The existing digest and
+sequence rules also apply to hidden parts on replay.
 Successful terminal control settles work independently of text delivery;
 compaction is not a reply. Preserve failures, actionable requests, result files,
 existing quotas and closed authority boundaries.

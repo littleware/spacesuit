@@ -22,7 +22,8 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 Given a registered task used from Desktop, CLI, Remote or Slack, when a user
 message or assistant reply becomes available, then its original supported text
 SHALL appear with the correct speaker in the same Slack thread. This includes
-commentary and every final answer, independent of notification policy. Recover
+every final answer and commentary selected by the project Slack progress preference.
+Native history includes all commentary. Recover
 available native history after attachment/reconnect; preserve order and distinct
 message identities, and suppress proven Radio-input echoes. Internal compaction
 SHALL NOT be advertised as an agent answer or a successful reply-ready result.
