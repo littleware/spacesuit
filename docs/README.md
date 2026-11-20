@@ -18,6 +18,7 @@ losing work or widening access silently.
 - [How Spacesuit works](concepts/how-it-works.md)
 - [Radio](concepts/radio.md)
 - [Common workflows](guides/common-workflows.md)
+- [Get fewer Slack alerts and see which messages mention you](guides/radio-and-slack.md#choose-your-slack-notifications)
 - [Product scope](project/product-scope.md)
 
 ## Understand the system

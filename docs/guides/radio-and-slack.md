@@ -1,5 +1,53 @@
 # Radio and Slack
 
+Open a task's thread in your project's Slack channel to follow Codex, answer a
+question, or read the final answer from your phone or computer.
+
+## Choose your Slack notifications
+
+**For a quieter phone**, you can keep updates visible in Slack and get a
+mention when Codex needs you or finishes a task.
+
+1. **Choose what alerts you.** On your phone, open the project's Slack
+   channel. Tap the channel name, then **Settings & Details → Notifications →
+   Just mentions**. On Slack desktop, open **Edit notifications** at the top
+   of the channel and choose **Just mentions**. This is your personal setting
+   for that channel.
+2. **Choose when Codex mentions you.** In Slack, open the Spacesuit app's
+   **Home → Projects**, then open your project. Under **Notifications**, choose
+   **Attention and completion** for mentions on questions, approvals, problems
+   that need you, and final answers. Choose **Needs attention** to skip the
+   final-answer mention, or **Off** to turn off these mentions.
+3. **Choose what appears in the thread.** On the same project screen, turn
+   **Show Codex progress in Slack** on to see short updates while Codex works.
+   Turn it off for a shorter thread. Codex Desktop shows those updates either
+   way. Both settings on this screen apply to the whole project.
+
+With **Attention and completion** and progress **On**, a task might look like
+this. `@you` stands for a mention of the project owner.
+
+| Example message | What happens in Slack |
+| --- | --- |
+| You type “Run the tests” in Codex Desktop. | Spacesuit posts a copy without mentioning you. With **All new posts**, Slack can alert you about that copy. |
+| Codex posts “I’m running the tests.” | The update appears without a mention. Turning progress **Off** hides future updates like this. |
+| Codex asks “`@you` Which test suite should I run?” | You get a mention so you can answer. |
+| Codex replies “`@you` All tests passed.” | You get a mention on the final answer. |
+
+New projects start with progress **Off**. Projects registered before this
+switch was added start with it **On**. You can change it during a task.
+Previously skipped updates stay hidden. Codex’s own reasoning summaries
+stay in Codex.
+
+**Still getting alerts for ordinary replies?** Slack can also notify you
+about threads you follow. For one noisy task, open the menu on the first
+message and choose **Turn off notifications for replies**. For all followed
+threads, see **Preferences → Notifications → Also notify you about**. If
+your phone uses a separate mobile notification setting, check that it also
+says **Just mentions**. [Slack channel settings](https://slack.com/help/articles/360056534254-Manage-notifications-for-specific-channels-and-direct-messages)
+and [Slack thread settings](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions).
+
+## Connection model
+
 Slack is the first Radio transport. You use the ordinary Slack client on your
 phone, tablet, Mac, Windows PC, or the web. A small workspace-local Slack app
 is the integration identity that lets the installation-scoped Radio Hub
@@ -10,8 +58,6 @@ addressability, thread presentation, attachments, and native notifications
 across devices. Spacesuit does not host an endpoint between Slack and your
 machine. Native Codex tasks own ordinary conversation history; optional agent
 discussions retain their history in Slack.
-
-## Connection model
 
 The Radio Hub container initiates both connections from the supported
 Spacesuit host:
@@ -166,22 +212,6 @@ spacesuit radio set-project-notifications \
   --project-id <project-id> \
   --policy needs-attention-and-completion
 ```
-
-In Slack, open the Spacesuit Radio app’s **Home**, choose **Projects**, then
-open the project. **Show Codex progress in Slack** controls the assistant’s
-in-turn commentary. New projects start with it off. Projects registered before
-the switch was introduced start with it on. Changing it takes effect during
-work. Desktop keeps the commentary, and Slack keeps your prompts and complete
-final answers. Previously skipped updates stay hidden when you turn it on.
-
-For phone alerts on final answers and requests for your input, keep the project
-on **Attention and completion**. In the Slack project channel, tap the channel
-name, then **Settings & Details → Notifications → Just mentions**. Slack also
-has a separate preference for replies to followed threads. To quiet a single
-task, open its root message’s menu and turn off reply notifications. The
-workspace-wide option is under **Notifications → Also notify you about**.
-[Slack channel notifications](https://slack.com/help/articles/360056534254-Manage-notifications-for-specific-channels-and-direct-messages)
-and [thread notifications](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions).
 
 There is no per-thread pairing or binding exchange. An authorized top-level
 message in the registered project channel is durably attached to a new Codex
@@ -574,11 +604,9 @@ scope and key lifecycle are listed in [state and files](../reference/state-and-f
 
 ## Notifications, disconnects, and offline work
 
-In **Home → Projects**, open a project and choose **Off**, **Needs attention**,
-or **Attention and completion** under Notifications. The last option is the
-default. Changes apply to that project and preserve running tasks and pending
-requests. Questions and approvals still appear in **Needs you** when alerts
-are off.
+Projects default to **Attention and completion**. Questions and approvals
+still appear in **Needs you** when project mentions are off.
+[Choose your Slack notifications](#choose-your-slack-notifications).
 
 Question messages and their notification previews show the actual question.
 Multiple questions are labeled with their count; long previews are visibly

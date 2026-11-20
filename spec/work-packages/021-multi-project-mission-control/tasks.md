@@ -25,6 +25,10 @@ completion and record the exact candidate and remaining unproved Mac behavior.
 3. Verify both registration defaults, saved choices, owner and stale controls,
    project isolation, reconnect without backlog, complete long answers and
    preservation of already staged output. Run the Radio and workspace checks.
+4. Show a Desktop prompt, progress update, question and final answer in the
+   Slack handbook. Explain which ones mention the owner, where to change
+   project and channel settings, and how to quiet a followed thread. Verify
+   the handbook links and the examples at phone and desktop widths.
 
 ## T004 full conversation delivery (2026-11-16)
 
