@@ -386,7 +386,11 @@ flow again. A one-time registration check is not a lifetime authentication claim
     configurable per project. Existing durable provider delivery, deduplication,
     coalescing, and retry rules apply. Token deltas update the existing bounded driver task snapshot and coalesced
     Home view. Independently, completed user and assistant message items are
-    delivered in order to the exact conversation. Notification selection does
+    delivered in order to the exact conversation subject to the project’s
+    **Show Codex progress in Slack** selection for commentary. Project detail
+    exposes independent On and Off choices using the existing owner- and
+    revision-bound selection path. A save refreshes running routes before their
+    next observation. Notification selection does
     not suppress their content. Preserve terminal answers and actionable/owner-requested output,
     along with active-turn controls. Previously durable progress envelopes keep
     their original delivery identity, expiry and retry behavior. No new status

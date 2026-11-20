@@ -1620,15 +1620,11 @@ mod tests {
             text: BoundedText::new(format!("message {index}")).unwrap(),
             client_message_id: None,
         };
+        let keys = MemoryKeyStore(Mutex::new(None));
         let controller = RadioController::create(
             RadioCore::new(binding),
             RadioStateStore::open(root.path().join("state")).unwrap(),
-            EncryptedSpool::open(
-                root.path().join("spool"),
-                &MemoryKeyStore(Mutex::new(None)),
-                true,
-            )
-            .unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
             root.path().join("staging"),
             MessageDriver(vec![message(1), message(2)]),
         )
@@ -1648,25 +1644,82 @@ mod tests {
             .recover_pending_outbound(&timestamp())
             .unwrap();
         assert_eq!(older.len(), 2);
-        service.controller.driver_mut().0.push(message(3));
+        service.controller.set_show_slack_progress(false);
+        let mut prompt = message(3);
+        prompt.role = crate::ConversationRole::User;
+        let hidden = message(4);
+        let mut hidden_tail = hidden.clone();
+        hidden_tail.part_index = 1;
+        let mut answer = message(5);
+        answer.text = BoundedText::new("Ω".repeat(crate::contract::MAX_TEXT_CHARACTERS)).unwrap();
+        let mut answer_tail = answer.clone();
+        answer_tail.part_index = 1;
+        answer_tail.final_response = true;
+        answer_tail.text = BoundedText::new("final tail").unwrap();
+        service.controller.driver_mut().0 = vec![
+            prompt,
+            hidden.clone(),
+            hidden_tail.clone(),
+            hidden.clone(),
+            hidden_tail.clone(),
+            answer.clone(),
+            answer_tail,
+        ];
         service
             .step_with_pre_delivery(timestamp(), |_, _, output| {
-                let text: Vec<_> = output
+                let messages: Vec<_> = output
                     .iter()
                     .filter_map(|envelope| match &envelope.presentation {
                         crate::OutboundPresentation::ConversationMessage { text, .. } => {
-                            Some(text.as_str())
+                            Some((text.as_str(), envelope.notification_hint))
                         }
                         _ => None,
                     })
                     .collect();
-                assert_eq!(text, ["message 1", "message 2", "message 3"]);
+                use crate::NotificationHint::{None as Quiet, Normal};
+                assert_eq!(
+                    messages,
+                    [
+                        ("message 1", Quiet),
+                        ("message 2", Quiet),
+                        ("message 3", Quiet),
+                        (answer.text.as_str(), Quiet),
+                        ("final tail", Normal),
+                    ]
+                );
                 Ok(())
             })
             .unwrap();
-        assert_eq!(service.provider.presented.len(), 3);
+        assert_eq!(service.provider.presented.len(), 5);
         assert_eq!(service.provider.presented[0], older[0].presentation_id);
         assert_eq!(service.provider.presented[1], older[1].presentation_id);
         assert_eq!(service.controller.core().pending_outbound().count(), 0);
+        drop(service);
+
+        // Reconnect with progress enabled. An old skipped item stays checked
+        // for integrity, and only newly observed commentary reaches Slack.
+        let controller = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
+            root.path().join("staging"),
+            MessageDriver(vec![hidden.clone(), hidden_tail, message(6)]),
+        )
+        .unwrap();
+        let mut service = RadioService::new(controller, FakeProvider::default()).unwrap();
+        service
+            .step_with_pre_delivery(timestamp(), |_, _, output| {
+                assert!(matches!(output, [crate::ProviderOutboundEnvelope {
+                presentation: crate::OutboundPresentation::ConversationMessage { text, .. }, ..
+            }] if text.as_str() == "message 6"));
+                Ok(())
+            })
+            .unwrap();
+        let mut altered = hidden;
+        altered.text = BoundedText::new("changed after completion").unwrap();
+        service.controller.driver_mut().0.push(altered);
+        assert_eq!(
+            service.step(timestamp()).unwrap_err().code,
+            RadioErrorCode::Integrity
+        );
     }
 }

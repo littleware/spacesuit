@@ -1,3 +1,4 @@
+use crate::hub_state::ProjectPreference;
 pub(crate) use crate::provider_requests::{
     ProviderCreationMode, ProviderCreationSelection, ProviderCreationSource,
 };
@@ -213,7 +214,7 @@ pub(crate) struct MissionControlEnvironment {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MissionControlNotificationChoice {
-    pub policy: ProjectNotificationPolicy,
+    pub selection: ProjectPreference,
     pub correlation: RadioId,
 }
 
@@ -226,8 +227,9 @@ pub(crate) struct MissionControlProject {
     pub last_update: Option<RadioTimestamp>,
     pub live_session_count: usize,
     pub notification_policy: ProjectNotificationPolicy,
+    pub show_slack_progress: bool,
     #[serde(skip)]
-    pub notification_choices: Option<[MissionControlNotificationChoice; 3]>,
+    pub notification_choices: Option<Vec<MissionControlNotificationChoice>>,
     pub threads: MissionControlThreadCounts,
     pub agents: Vec<MissionControlAgent>,
     pub blank_tasks: Vec<MissionControlBlankTask>,
@@ -970,6 +972,7 @@ mod tests {
             last_update: None,
             live_session_count: environment_count,
             notification_policy: ProjectNotificationPolicy::NeedsAttention,
+            show_slack_progress: false,
             notification_choices: None,
             threads: MissionControlThreadCounts {
                 idle: agent_count,
@@ -1381,11 +1384,14 @@ mod tests {
             .any(|value| value["action_id"] == action_id)
     }
 
-    fn notification_choices() -> [MissionControlNotificationChoice; 3] {
-        std::array::from_fn(|index| MissionControlNotificationChoice {
-            policy: ProjectNotificationPolicy::ALL[index],
-            correlation: RadioId::new(format!("{index}{}", "x".repeat(127))).unwrap(),
-        })
+    fn notification_choices() -> Vec<MissionControlNotificationChoice> {
+        ProjectPreference::choices()
+            .enumerate()
+            .map(|(index, selection)| MissionControlNotificationChoice {
+                selection,
+                correlation: RadioId::new(format!("{index}{}", "x".repeat(127))).unwrap(),
+            })
+            .collect()
     }
 
     // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: preferences depend on
@@ -1399,6 +1405,7 @@ mod tests {
                     environment.state = MissionControlEnvironmentState::Unavailable;
                 }
                 project.notification_policy = policy;
+                project.show_slack_progress = environment_count != 0;
                 project.notification_choices = Some(notification_choices());
                 let mut snapshot = snapshot(vec![project]);
                 snapshot.runtime_controller_available = false;
@@ -1409,7 +1416,25 @@ mod tests {
                         action["action_id"] == MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(selectors.len(), 1);
+                assert_eq!(selectors.len(), 2);
+                let progress = selectors[1];
+                assert_eq!(
+                    progress["placeholder"]["text"],
+                    "Show Codex progress in Slack"
+                );
+                let options = progress["options"].as_array().unwrap();
+                assert_eq!(options.len(), 2);
+                for (index, label) in ["Off", "On"].into_iter().enumerate() {
+                    assert_eq!(options[index]["text"]["text"], label);
+                    assert_eq!(
+                        options[index]["value"],
+                        notification_choices()[3 + index].correlation.as_str()
+                    );
+                }
+                assert_eq!(
+                    progress["initial_option"],
+                    options[usize::from(environment_count != 0)]
+                );
                 let selector = selectors[0];
                 assert_eq!(selector["type"], "static_select");
                 let options = selector["options"].as_array().unwrap();
@@ -1502,12 +1527,19 @@ mod tests {
             let mut project = snapshot.projects[0].clone();
             let mut choices = notification_choices();
             if duplicate_policy {
-                choices[1].policy = choices[0].policy;
+                choices[1].selection = choices[0].selection;
             } else {
                 choices[1].correlation = choices[0].correlation.clone();
             }
             project.notification_choices = Some(choices);
-            assert!(project_notification_control(&snapshot, &project).is_err());
+            assert!(
+                project_preference_control(
+                    &snapshot,
+                    &project,
+                    ProjectPreference::Notifications(project.notification_policy)
+                )
+                .is_err()
+            );
         }
     }
 

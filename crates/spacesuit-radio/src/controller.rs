@@ -64,6 +64,8 @@ pub trait CodexDriverPort {
         false
     }
 
+    /// Drain completed native items in order. All consecutive parts of an
+    /// item are returned together, including the last part of a final answer.
     fn take_conversation_messages(&mut self) -> Vec<crate::DriverConversationMessage> {
         Vec::new()
     }
@@ -313,6 +315,7 @@ pub struct RadioController<D> {
     attachment_staging: AttachmentStaging,
     driver: D,
     statusline: Option<BoundedText>,
+    show_slack_progress: bool,
     provider_capabilities: Option<crate::AcceptedProviderCapabilities>,
 }
 
@@ -347,6 +350,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
+            show_slack_progress: true,
             provider_capabilities: None,
         })
     }
@@ -382,6 +386,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
+            show_slack_progress: true,
             provider_capabilities: None,
         })
     }
@@ -398,6 +403,26 @@ impl<D: CodexDriverPort> RadioController<D> {
         driver: D,
         expected_binding: &RadioBinding,
         observed_at: &RadioTimestamp,
+    ) -> Result<(Self, Vec<ProviderOutboundEnvelope>), RadioError> {
+        Self::restore_after_restart_with_progress(
+            state_store,
+            spool,
+            attachment_staging_root,
+            driver,
+            expected_binding,
+            observed_at,
+            true,
+        )
+    }
+
+    pub(crate) fn restore_after_restart_with_progress(
+        state_store: RadioStateStore,
+        spool: crate::EncryptedSpool,
+        attachment_staging_root: impl Into<PathBuf>,
+        driver: D,
+        expected_binding: &RadioBinding,
+        observed_at: &RadioTimestamp,
+        show_slack_progress: bool,
     ) -> Result<(Self, Vec<ProviderOutboundEnvelope>), RadioError> {
         let core = state_store.read()?.ok_or_else(|| {
             RadioError::new(
@@ -441,6 +466,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
+            show_slack_progress,
             provider_capabilities: None,
         };
         // Expiry commits with its own recoverable presentation, without driver
@@ -640,6 +666,11 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Err(error);
         }
         Ok(true)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn set_show_slack_progress(&mut self, show: bool) {
+        self.show_slack_progress = show;
     }
 
     pub fn set_statusline(&mut self, statusline: Option<BoundedText>) {
@@ -8076,16 +8107,16 @@ mod tests {
             "Conversation reply **Ω**",
         );
         let a = controller
-            .stage_conversation_message(first.clone(), &timestamp())
+            .stage_conversation_message(&first, &timestamp())
             .unwrap()
             .unwrap();
         let b = controller
-            .stage_conversation_message(second.clone(), &timestamp())
+            .stage_conversation_message(&second, &timestamp())
             .unwrap()
             .unwrap();
         assert!(
             controller
-                .stage_conversation_message(first.clone(), &timestamp())
+                .stage_conversation_message(&first, &timestamp())
                 .unwrap()
                 .is_none()
         );
@@ -8134,7 +8165,7 @@ mod tests {
         controller.core = controller.state_store.read().unwrap().unwrap();
         assert!(
             controller
-                .stage_conversation_message(first.clone(), &timestamp())
+                .stage_conversation_message(&first, &timestamp())
                 .unwrap()
                 .is_none()
         );
@@ -8142,7 +8173,7 @@ mod tests {
         conflicting.text = BoundedText::new("changed body").unwrap();
         assert_eq!(
             controller
-                .stage_conversation_message(conflicting, &timestamp())
+                .stage_conversation_message(&conflicting, &timestamp())
                 .unwrap_err()
                 .code,
             RadioErrorCode::Integrity
@@ -8151,7 +8182,7 @@ mod tests {
         crossed.thread_ref = opaque("another-native-conversation");
         assert_eq!(
             controller
-                .stage_conversation_message(crossed, &timestamp())
+                .stage_conversation_message(&crossed, &timestamp())
                 .unwrap_err()
                 .code,
             RadioErrorCode::Integrity
@@ -8160,7 +8191,7 @@ mod tests {
         assert!(
             controller
                 .stage_conversation_message(
-                    message(
+                    &message(
                         3,
                         crate::ConversationRole::Assistant,
                         "Conversation reply **Ω**"
@@ -8176,7 +8207,7 @@ mod tests {
         echo.client_message_id = Some(BoundedText::new(command).unwrap());
         assert!(
             controller
-                .stage_conversation_message(echo, &timestamp())
+                .stage_conversation_message(&echo, &timestamp())
                 .unwrap()
                 .is_none()
         );
@@ -8203,7 +8234,7 @@ mod tests {
             client_message_id: None,
         };
         let expected = controller
-            .stage_conversation_message(message.clone(), &timestamp())
+            .stage_conversation_message(&message, &timestamp())
             .unwrap()
             .unwrap();
         // Model a crash after outbox fsync and before the updated state becomes durable.
@@ -8217,7 +8248,7 @@ mod tests {
         controller.core = controller.state_store.read().unwrap().unwrap();
         assert!(
             controller
-                .stage_conversation_message(message, &timestamp())
+                .stage_conversation_message(&message, &timestamp())
                 .unwrap()
                 .is_none()
         );

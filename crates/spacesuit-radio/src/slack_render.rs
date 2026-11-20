@@ -1,3 +1,4 @@
+use crate::hub_state::ProjectPreference;
 use crate::mission_control::*;
 use crate::{
     ProjectNotificationPolicy, RadioError, RadioId, RadioTimestamp,
@@ -250,7 +251,12 @@ pub(crate) fn render_project<'a>(
     blocks.push(primary_navigation(view.navigation, &view.intent)?);
     blocks.push(json!({"type": "header", "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}}));
     blocks.push(project_summary(snapshot, project, &environments));
-    blocks.push(project_notification_control(snapshot, project)?);
+    for current in [
+        ProjectPreference::Notifications(project.notification_policy),
+        ProjectPreference::ShowSlackProgress(project.show_slack_progress),
+    ] {
+        blocks.push(project_preference_control(snapshot, project, current)?);
+    }
     push_environment_actions(
         &mut blocks,
         snapshot.runtime_controller_available,
@@ -296,20 +302,29 @@ pub(crate) fn render_project<'a>(
     Ok(blocks)
 }
 
-pub(crate) fn project_notification_control(
+pub(crate) fn project_preference_control(
     snapshot: &MissionControlSnapshot,
     project: &MissionControlProject,
+    current: ProjectPreference,
 ) -> Result<Value, RadioError> {
-    let mut block = json!({
-        "type": "section",
-        "text": {"type": "plain_text", "text": format!(
-            "Notifications: {}\n{}",
-            notification_policy_label(project.notification_policy),
+    let (label, description) = match current {
+        ProjectPreference::Notifications(_) => (
+            "Notifications",
             if snapshot.radio_enabled {
                 "Needs you shows attention under every notification setting."
             } else {
                 "Radio is disabled. Enable it locally to change notifications from Slack."
             },
+        ),
+        ProjectPreference::ShowSlackProgress(_) => (
+            "Show Codex progress in Slack",
+            "Post Codex updates between your message and the final answer.",
+        ),
+    };
+    let mut block = json!({
+        "type": "section",
+        "text": {"type": "plain_text", "text": format!(
+            "{label}: {}\n{description}", preference_label(current)
         )},
     });
     let Some(choices) = project
@@ -328,32 +343,49 @@ pub(crate) fn project_notification_control(
     {
         return Err(malformed_home());
     }
-    let options = ProjectNotificationPolicy::ALL
-        .into_iter()
-        .map(|policy| {
-            let mut matches = choices.iter().filter(|choice| choice.policy == policy);
-            let choice = matches.next().ok_or_else(malformed_home)?;
-            if matches.next().is_some() {
-                return Err(malformed_home());
-            }
-            Ok(json!({
-                "text": {"type": "plain_text", "text": notification_policy_label(policy)},
-                "value": choice.correlation.as_str(),
-            }))
-        })
-        .collect::<Result<Vec<_>, RadioError>>()?;
-    let current = ProjectNotificationPolicy::ALL
-        .iter()
-        .position(|policy| *policy == project.notification_policy)
-        .ok_or_else(malformed_home)?;
+    let mut options = Vec::new();
+    let mut initial = None;
+    let allowed: &[ProjectPreference] = match current {
+        ProjectPreference::Notifications(_) => {
+            &ProjectNotificationPolicy::ALL.map(ProjectPreference::Notifications)
+        }
+        ProjectPreference::ShowSlackProgress(_) => &ProjectPreference::PROGRESS_CHOICES,
+    };
+    for &selection in allowed {
+        let mut matches = choices
+            .iter()
+            .filter(|choice| choice.selection == selection);
+        let choice = matches.next().ok_or_else(malformed_home)?;
+        if matches.next().is_some() {
+            return Err(malformed_home());
+        }
+        let option = json!({
+            "text": {"type": "plain_text", "text": preference_label(selection)},
+            "value": choice.correlation.as_str(),
+        });
+        if selection == current {
+            initial = Some(option.clone());
+        }
+        options.push(option);
+    }
+    // Slack scopes action IDs to the containing block. Both selectors carry
+    // the same opaque request shape; the signed value identifies the setting.
     block["accessory"] = json!({
         "type": "static_select",
         "action_id": MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
-        "placeholder": {"type": "plain_text", "text": "Notification policy"},
-        "initial_option": options[current],
+        "placeholder": {"type": "plain_text", "text": label},
+        "initial_option": initial.ok_or_else(malformed_home)?,
         "options": options,
     });
     Ok(block)
+}
+
+const fn preference_label(selection: ProjectPreference) -> &'static str {
+    match selection {
+        ProjectPreference::Notifications(policy) => notification_policy_label(policy),
+        ProjectPreference::ShowSlackProgress(true) => "On",
+        ProjectPreference::ShowSlackProgress(false) => "Off",
+    }
 }
 
 pub(crate) fn push_work_row(

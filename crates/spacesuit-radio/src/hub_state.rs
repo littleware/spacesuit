@@ -66,6 +66,30 @@ impl ProjectNotificationPolicy {
     ];
 }
 
+/// Values authorized by the project's signed App Home selectors.
+/// The three notification values keep their existing signed representation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(crate) enum ProjectPreference {
+    Notifications(ProjectNotificationPolicy),
+    ShowSlackProgress(bool),
+}
+
+impl ProjectPreference {
+    pub(crate) const PROGRESS_CHOICES: [Self; 2] = [
+        Self::ShowSlackProgress(false),
+        Self::ShowSlackProgress(true),
+    ];
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn choices() -> impl Iterator<Item = Self> {
+        ProjectNotificationPolicy::ALL
+            .into_iter()
+            .map(Self::Notifications)
+            .chain(Self::PROGRESS_CHOICES)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubRadioMode {
@@ -682,6 +706,9 @@ pub struct HubState {
     notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
+    // A missing field preserves full Slack conversations for existing registrations.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    projects_with_hidden_slack_progress: BTreeSet<RadioId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     project_setups: BTreeMap<RadioId, HubProjectSetup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1005,6 +1032,7 @@ impl HubState {
             notification_control_revision: 0,
             providers: BTreeMap::new(),
             projects: BTreeMap::new(),
+            projects_with_hidden_slack_progress: BTreeSet::new(),
             project_setups: BTreeMap::new(),
             historical_projects: Vec::new(),
             active_provider_registration_id: None,
@@ -1129,6 +1157,8 @@ impl HubState {
             return Err(error(RadioErrorCode::QueueFull, "project bound is full"));
         }
         let revision = self.next_notification_control_revision()?;
+        self.projects_with_hidden_slack_progress
+            .insert(route.project_id.clone());
         self.projects.insert(route.project_id.clone(), route);
         self.notification_control_revision = revision;
         Ok(())
@@ -1173,6 +1203,7 @@ impl HubState {
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
         let removed = self.projects.remove(project_id).expect("checked project");
+        self.projects_with_hidden_slack_progress.remove(project_id);
         self.revoke_collaboration_project(project_id);
         self.event_dedup.retain(|receipt| {
             !std::iter::once(&removed)
@@ -1198,18 +1229,49 @@ impl HubState {
         project_id: &RadioId,
         policy: ProjectNotificationPolicy,
     ) -> Result<(), RadioError> {
+        self.set_project_preference(project_id, ProjectPreference::Notifications(policy))
+    }
+
+    pub(crate) fn shows_slack_progress(&self, project_id: &RadioId) -> bool {
+        !self
+            .projects_with_hidden_slack_progress
+            .contains(project_id)
+    }
+
+    pub(crate) fn set_project_preference(
+        &mut self,
+        project_id: &RadioId,
+        selection: ProjectPreference,
+    ) -> Result<(), RadioError> {
         let project = self
             .projects
             .get(project_id)
             .ok_or_else(|| error(RadioErrorCode::Binding, "project is not registered"))?;
-        if project.notification_policy == policy {
+        let unchanged = match selection {
+            ProjectPreference::Notifications(policy) => project.notification_policy == policy,
+            ProjectPreference::ShowSlackProgress(show) => {
+                self.shows_slack_progress(project_id) == show
+            }
+        };
+        if unchanged {
             return Ok(());
         }
         let revision = self.next_notification_control_revision()?;
-        self.projects
-            .get_mut(project_id)
-            .expect("checked project remains registered")
-            .notification_policy = policy;
+        match selection {
+            ProjectPreference::Notifications(policy) => {
+                self.projects
+                    .get_mut(project_id)
+                    .expect("checked project")
+                    .notification_policy = policy;
+            }
+            ProjectPreference::ShowSlackProgress(true) => {
+                self.projects_with_hidden_slack_progress.remove(project_id);
+            }
+            ProjectPreference::ShowSlackProgress(false) => {
+                self.projects_with_hidden_slack_progress
+                    .insert(project_id.clone());
+            }
+        }
         self.notification_control_revision = revision;
         Ok(())
     }
@@ -3116,6 +3178,10 @@ impl HubState {
             || (self.mode.enabled && (self.mode.panic_locked || self.mode.launch_disabled))
             || self.providers.len() > MAX_PROVIDERS
             || self.projects.len() > MAX_PROJECTS
+            || self
+                .projects_with_hidden_slack_progress
+                .iter()
+                .any(|id| !self.projects.contains_key(id))
             || self.project_setups.len() > MAX_PROJECTS
             || self.historical_projects.len() > MAX_ATTACHMENTS + MAX_HUB_LIFECYCLE_JOBS
             || self
@@ -5414,6 +5480,44 @@ mod tests {
             ]
         );
         assert_eq!(HubState::new().notification_control_revision(), 0);
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003.
+    #[test]
+    fn slack_progress_preserves_old_projects_and_defaults_new_registrations_to_off() {
+        let mut state = HubState::new();
+        state.register_provider(provider()).unwrap();
+        let old = id("old");
+        let new = id("new");
+        state.register_project(project("old")).unwrap();
+        let mut legacy = serde_json::to_value(&state).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("projectsWithHiddenSlackProgress");
+        let mut state = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        state.register_project(project("new")).unwrap();
+        assert!(state.shows_slack_progress(&old));
+        assert!(!state.shows_slack_progress(&new));
+        let policy = state.project(&old).unwrap().notification_policy;
+        state
+            .set_project_preference(&old, ProjectPreference::ShowSlackProgress(false))
+            .unwrap();
+        let revision = state.notification_control_revision();
+        state
+            .set_project_preference(&old, ProjectPreference::ShowSlackProgress(false))
+            .unwrap();
+        assert_eq!(state.notification_control_revision(), revision);
+        state
+            .set_project_preference(&new, ProjectPreference::ShowSlackProgress(true))
+            .unwrap();
+        let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert!(!restored.shows_slack_progress(&old));
+        assert!(restored.shows_slack_progress(&new));
+        assert_eq!(restored.project(&old).unwrap().notification_policy, policy);
+        restored.detach_project(&new).unwrap();
+        restored.register_project(project("new")).unwrap();
+        assert!(!restored.shows_slack_progress(&new));
     }
 
     // TC-ACC-RADIO-003 / FR-RADIO-011-NOTIFICATIONS.

@@ -35,6 +35,18 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## Per-project Slack progress preference (2026-11-19)
+
+The owner approved a separate **Show Codex progress in Slack** control in
+Mission Control project detail. New project registrations start with progress
+off. Existing registrations keep full commentary until the owner changes it.
+The setting applies when Radio first observes a completed assistant commentary
+item. Turning it on resumes future commentary. Reconnects and preference
+changes must not backfill previously skipped items. The owner can change it
+during a turn. Prompts from native clients, all parts of final answers, active
+turn controls and actionable requests keep their existing delivery and mention
+rules. Native Codex history and Desktop display every supported message.
+
 ## Owner-directed full conversation delivery (2026-11-16)
 
 The owner requires all user messages and assistant replies in each attached
@@ -44,7 +56,7 @@ September 6 suppression of assistant commentary in task conversations.
 
 Given an attached task, when any supported client supplies user input or Codex
 completes an assistant message, then deliver its original text with truthful
-speaker attribution in that same provider thread. Include commentary and every
+speaker attribution in that same provider thread. Include enabled commentary and every
 final response, preserve message order, and never substitute an activity summary.
 Recover available native history on first attachment and reconnect without
 starting work. Suppress an echo only when native client-message identity proves

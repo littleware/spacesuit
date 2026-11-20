@@ -29,7 +29,8 @@ automated_by: []
 
 ## Full conversation regression (2026-11-16)
 
-Compare exact user and assistant text in native history and the real Slack
+Enable Slack progress for this full-conversation case. Compare exact user
+and assistant text in native history and the real Slack
 thread, not only task discovery, status or final completion. Include Desktop,
 CLI and Remote-originated input, multiple commentary messages, multiple final
 messages, Unicode/Markdown and a message exceeding one normalized text part.
