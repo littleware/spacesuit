@@ -1,5 +1,5 @@
 contractVersion: "3.0.0"
-contentRevision: sha256:2b087c08b877e8ec28757ff6a582b8897a23425c00b7df603d7c4244cd592771
+contentRevision: sha256:f86b5e6168fddaf77a0b0c6904e117c7bb3b13e10fc4f4462dc08026d0cfcc97
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -493,7 +493,7 @@ claims:
     sourcePageId: "PAGE-CONCEPT-RADIO"
     sourceAnchor: "radio"
     basis: "ratified-target-contract"
-    requirementRefs: ["HLR-PLATFORM-007", "FR-CODEX-006-CONTROL", "FR-RADIO-001-BINDING", "FR-RADIO-004-AGENT-DRIVER", "FR-RADIO-005-ATTACHMENTS", "FR-RADIO-006-DELIVERY", "FR-RADIO-007-LIFECYCLE"]
+    requirementRefs: ["HLR-PLATFORM-007", "FR-CODEX-006-CONTROL", "FR-RADIO-001-BINDING", "FR-RADIO-004-AGENT-DRIVER", "FR-RADIO-005-ATTACHMENTS", "FR-RADIO-006-DELIVERY", "FR-RADIO-007-LIFECYCLE", "FR-RADIO-011-NOTIFICATIONS"]
     evidenceBindings:
       - gate: "G1R"
         reportPattern: "spec/reports/gates/G1R/*"
