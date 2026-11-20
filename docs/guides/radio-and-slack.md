@@ -167,6 +167,22 @@ spacesuit radio set-project-notifications \
   --policy needs-attention-and-completion
 ```
 
+In Slack, open the Spacesuit Radio app’s **Home**, choose **Projects**, then
+open the project. **Show Codex progress in Slack** controls the assistant’s
+in-turn commentary. New projects start with it off. Projects registered before
+the switch was introduced start with it on. Changing it takes effect during
+work. Desktop keeps the commentary, and Slack keeps your prompts and complete
+final answers. Previously skipped updates stay hidden when you turn it on.
+
+For phone alerts on final answers and requests for your input, keep the project
+on **Attention and completion**. In the Slack project channel, tap the channel
+name, then **Settings & Details → Notifications → Just mentions**. Slack also
+has a separate preference for replies to followed threads. To quiet a single
+task, open its root message’s menu and turn off reply notifications. The
+workspace-wide option is under **Notifications → Also notify you about**.
+[Slack channel notifications](https://slack.com/help/articles/360056534254-Manage-notifications-for-specific-channels-and-direct-messages)
+and [thread notifications](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions).
+
 There is no per-thread pairing or binding exchange. An authorized top-level
 message in the registered project channel is durably attached to a new Codex
 thread in the default running environment. Replies automatically route to that
@@ -189,8 +205,9 @@ Find the cause of the failing checkout integration test and propose a fix.
 ```
 
 Radio acknowledges accepted work internally, updates bounded progress in
-Home, and posts the final response in the same thread. Routine progress creates
-no new thread replies. Previously queued replies keep their delivery retries.
+Home, and posts the final response in the same thread. When the project shows
+Codex progress, completed commentary appears there too. Previously queued
+replies keep their delivery retries.
 Radio posts every rendered text part before publishing verified image and file
 results in that thread. Delivery completes only after all text and files are
 accepted without a truncation warning. A retry or software update can repeat

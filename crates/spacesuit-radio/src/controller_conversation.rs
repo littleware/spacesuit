@@ -15,18 +15,59 @@ impl<D: CodexDriverPort> RadioController<D> {
         &mut self,
         at: &RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let messages = self.driver.take_conversation_messages();
         let mut output = Vec::new();
-        for message in self.driver.take_conversation_messages() {
-            output.extend(self.stage_conversation_message(message, at)?);
+        for item in messages.chunk_by(|a, b| {
+            a.part_index.checked_add(1) == Some(b.part_index)
+                && a.thread_ref == b.thread_ref
+                && a.turn_ref == b.turn_ref
+                && a.item_ref == b.item_ref
+        }) {
+            // Only the last part of a native final has final_response set.
+            if !self.show_slack_progress
+                && item[0].role == ConversationRole::Assistant
+                && !item.iter().any(|part| part.final_response)
+                && self.checkpoint_hidden_commentary(item)?
+            {
+                continue;
+            }
+            for part in item {
+                output.extend(self.stage_conversation_message(part, at)?);
+            }
         }
         Ok(output)
     }
 
-    pub(super) fn stage_conversation_message(
+    // Record the entire skipped item in one write. A partially checkpointed
+    // item started publishing before a preference change and must finish.
+    fn checkpoint_hidden_commentary(
         &mut self,
-        message: DriverConversationMessage,
-        at: &RadioTimestamp,
-    ) -> Result<Option<ProviderOutboundEnvelope>, RadioError> {
+        item: &[DriverConversationMessage],
+    ) -> Result<bool, RadioError> {
+        let unseen = item
+            .iter()
+            .filter_map(|part| self.new_conversation_part(part).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        if unseen.is_empty() {
+            return Ok(true);
+        }
+        if unseen.len() != item.len() {
+            return Ok(false);
+        }
+        let mut next = self.core.clone();
+        for (id, digest) in unseen {
+            let sequence = next.next_conversation_sequence()?;
+            next.record_conversation_message(id, digest, sequence)?;
+        }
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(true)
+    }
+
+    fn new_conversation_part(
+        &self,
+        message: &DriverConversationMessage,
+    ) -> Result<Option<(RadioId, Digest)>, RadioError> {
         validate_controller_route(&self.core, self.driver.route_binding())?;
         if self.core.binding().codex_thread_ref.as_ref() != Some(&message.thread_ref) {
             return Err(integrity(
@@ -50,6 +91,17 @@ impl<D: CodexDriverPort> RadioController<D> {
                 Err(integrity("completed native message changed content"))
             };
         }
+        Ok(Some((id, digest)))
+    }
+
+    pub(super) fn stage_conversation_message(
+        &mut self,
+        message: &DriverConversationMessage,
+        at: &RadioTimestamp,
+    ) -> Result<Option<ProviderOutboundEnvelope>, RadioError> {
+        let Some((id, digest)) = self.new_conversation_part(message)? else {
+            return Ok(None);
+        };
         let sequence = self.core.next_conversation_sequence()?;
         let previous = self.core.clone();
         self.core
@@ -75,7 +127,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     sequence,
                     role: message.role,
                     final_response: message.final_response,
-                    text: message.text,
+                    text: message.text.clone(),
                 },
                 notification,
                 at,
