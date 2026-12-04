@@ -12,6 +12,50 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Desktop question closure under native notification traffic (2026-12-04)
+
+On the locally built ARM64 Hub from merged revision `e64d625`, a Slack
+option and a write-in appeared in the installed Desktop window. A fresh
+pasted Slack message reached Codex once and its reply returned to Slack once.
+In a separate two-question turn, selecting the first answer in Slack removed
+its Desktop controls. The remaining Desktop form contained only the sibling
+question. Selecting its option in the actual Desktop window retired the same
+Slack card. No Codex changes were required.
+
+The first Desktop-originated card edit took 143 seconds after native answer
+acceptance. A second turn reproduced the delay at about 36 seconds. On the
+second turn an independent subscribed client received the answer after 282
+frames outside the task and 62 notifications for the task. These counts
+describe the observation client. They do not identify every frame that was
+queued on the Hub connection.
+
+The driver returned the same empty poll result for an idle transport and
+for the first irrelevant native frame. The controller then yielded to the
+Hub before reading an answer already behind that frame. The regression
+`desktop_answer_behind_unprojected_notifications_yields_and_closes_its_question`
+failed on the previous implementation after just one of 320 irrelevant
+frames. The updated driver processes already-available irrelevant frames for
+up to 64 frames or 20 ms per poll, leaves the rest queued and yields on
+observable work. It preserves the existing paths for native items, errors and
+disconnects. The batch and time budgets govern scheduling only.
+
+On the patched Project A Hub, Slack Web accepted the first option and the Desktop
+window presented only its sibling for selection. Selecting that sibling in
+Desktop retired the exact original Slack card within two seconds by the
+provider's edit timestamp. The observer had received 132 task notifications
+and 23 other frames by the second answer. This was a separate live run with
+a different traffic mix. At revision `fc83c8e`, the workspace passed 1,720
+tests with 32 ignored. Formatting, strict workspace Clippy and the focused
+driver regression passed using the commands in the next section.
+
+The image replacement also exercised network restoration. The replacement
+Hub initially had only its system network. Its Project A session failed to connect
+until the existing Runtime Controller restored the project network and the
+route. In the timed rollout the project became available at 60 seconds and
+the disposable attachment finished reconciliation at 75 seconds. A healthy
+Hub process alone did not establish Project A readiness. Only the qualification
+image logged the static session error class to observe this transition.
+
 ## Continuous recovery and concurrent answers (2026-12-04)
 
 The owner accepted distinct Slack and Desktop submissions to one asynchronous
