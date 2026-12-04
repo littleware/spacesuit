@@ -61,6 +61,10 @@ and answer text with Desktop and observe both clients dismiss each question.
 Answer a third question from Desktop and verify the corresponding Slack card
 loses its action. Exercise reconnect and a stale submission. Include a choice
 longer than a Slack select label and identical titles with distinct identities.
+Race distinct Slack and Desktop answers to one open asynchronous question.
+When both are accepted, compare both native item identities, order and text
+with the Slack transcript. Reobserve those items after restart. Verify one
+card closure, unchanged siblings and zero additional messages on exact retry.
 Verify ordinary replies still queue and a question-shaped assistant text alone
 creates no actionable question.
 

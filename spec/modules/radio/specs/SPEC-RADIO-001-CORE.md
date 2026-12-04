@@ -186,7 +186,7 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
     Cached environment or process observations do not reject commands on an
     authenticated connection. The connected app-server resolves actual thread,
     turn and request targets; client presence or age is not a conflict.
-10. Preserve each documented native app-server request as one pending request
+10. Preserve each blocking native app-server request as one pending request
      bound to the exact project, environment generation, thread, turn, plan,
      Radio writer fence, and expiry. Only Hub-authored fixed UI with a signed opaque
      single-use correlation can answer it through Radio; official clients may

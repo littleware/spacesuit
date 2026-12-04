@@ -56,10 +56,13 @@ Handle blocking server requests on their live upstream request and async
 questions against their active native turn. Both surfaces close the answered
 question, while siblings remain available. Approval authority stays separate.
 
-The first accepted answer closes that exact question across independent clients.
-Release requires Codex to enforce that rule atomically when Desktop and Slack
-submit concurrently. The owner holds merge, image rebuild and deployment until
-the upstream protocol and an installed concurrency test demonstrate it.
+For an asynchronous question, each distinct user message accepted by Codex
+is part of the conversation. When Desktop and Slack answer concurrently,
+preserve both native items in their recorded order, even when the question
+ID or answer text matches. Observing an answer closes the question once.
+Opening or submitting a form after Spacesuit observes resolution is stale.
+An exact Slack redelivery retains its original disposition across restart.
+Blocking server requests and approvals keep their single-response semantics.
 
 Use ordered confirmed native delivery checkpoints plus outstanding receipts.
 Preserve existing current-format attachments and uncertain operations across

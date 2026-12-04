@@ -163,7 +163,10 @@ in Spacesuit with its actual options and a write-in answer. On explicit owner
 submission, Radio SHALL validate the exact current thread, turn, item and
 question index and send the native correlated user input within that turn.
 Desktop SHALL show the accepted answer and both clients SHALL retire that
-question. Native answers from Desktop and terminal turns retire the matching
+question. If two clients answer while it is open and Codex accepts both
+messages, project each by native item identity in recorded order and retire
+that question once. An exact delivery retry produces no additional user
+message. Native answers from Desktop and terminal turns retire the matching
 controls. Reconnect SHALL restore outstanding questions without reopening
 resolved ones. A plain assistant message supplies no question authority.
 
