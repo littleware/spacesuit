@@ -3019,20 +3019,20 @@ impl RadioCore {
     }
 
     pub fn next_authorized_driver_job_id(&self) -> Option<&RadioId> {
-        self.next_authorized_driver_job(false)
+        self.next_authorized_driver_job(|_| true)
     }
 
     pub fn next_authorized_status_job_id(&self) -> Option<&RadioId> {
-        self.next_authorized_driver_job(true)
+        self.next_authorized_driver_job(|job| job.action_kind == ActionKind::Status)
     }
 
-    fn next_authorized_driver_job(&self, status_only: bool) -> Option<&RadioId> {
+    pub(crate) fn next_authorized_driver_job(
+        &self,
+        eligible: impl Fn(&RadioJob) -> bool,
+    ) -> Option<&RadioId> {
         self.jobs
             .values()
-            .filter(|job| {
-                job.state == JobState::Authorized
-                    && (!status_only || job.action_kind == ActionKind::Status)
-            })
+            .filter(|job| job.state == JobState::Authorized && eligible(job))
             .min_by(|left, right| {
                 (left.provider_timestamp.instant(), &left.message_id)
                     .cmp(&(right.provider_timestamp.instant(), &right.message_id))

@@ -1714,6 +1714,31 @@ mod tests {
                 envelope: DriverCommandEnvelope,
             ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
                 let command = envelope.command_id.clone();
+                if let DriverCommand::ResolveRequestUserInput {
+                    target,
+                    request_ref,
+                    answers,
+                } = &envelope.command
+                {
+                    assert_eq!(request_ref.as_str(), "open-question-number-8");
+                    assert_eq!(answers[0].values[0].as_str(), "Second option");
+                    return Ok(vec![
+                        DriverEventEnvelope::new_thread(
+                            command,
+                            0,
+                            driver_route(),
+                            OpaqueRef::new("codex-thread-attachment-test").unwrap(),
+                            1,
+                            DriverEvent::ServerRequestResult {
+                                target: target.clone(),
+                                request_ref: request_ref.clone(),
+                                state: crate::DriverServerRequestState::Applied,
+                            },
+                            timestamp(),
+                        )
+                        .unwrap(),
+                    ]);
+                }
                 let mut events = AttachmentDriver.dispatch(envelope)?;
                 for n in 1..=9 {
                     let target =
@@ -1873,6 +1898,59 @@ mod tests {
         service
             .begin_recovery_with_pre_delivery(timestamp(), |_, _, _| Ok(()))
             .unwrap();
+        let open: Vec<_> = service
+            .controller
+            .core()
+            .pending_owner_interactions(&timestamp())
+            .collect();
+        assert_eq!(open.len(), 9);
+        let eighth = open
+            .iter()
+            .find(|q| q.request_ref.as_str() == "open-question-number-8")
+            .unwrap();
+        let permit = service
+            .controller
+            .issue_question_submission(&eighth.correlation, &eighth.request_ref, &timestamp())
+            .unwrap();
+        let answer = ProviderInboundEnvelope::new(
+            id("job-answer-eight"),
+            id("delivery-answer-eight"),
+            id("message-answer-eight"),
+            id("correlation-answer-eight"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::HubAuthoredInteraction,
+            InboundAction::RequestUserInputResponse {
+                interaction_correlation_ref: permit,
+                answers: vec![crate::contract::QuestionAnswer {
+                    question_id: id("choice"),
+                    values: vec![BoundedText::new("Second option").unwrap()],
+                }],
+            },
+            Digest::of_text("answer-eight"),
+        )
+        .unwrap();
+        service
+            .provider
+            .polls
+            .push_back(ProviderPoll::Delivery(Box::new(answer)));
+        service.step(timestamp()).unwrap();
+        assert!(service.catching_up);
+        assert_eq!(
+            service
+                .controller
+                .core()
+                .job(&id("job-answer-eight"))
+                .unwrap()
+                .state,
+            JobState::Succeeded
+        );
         while service.catching_up {
             service.step(timestamp()).unwrap();
         }
@@ -1887,7 +1965,7 @@ mod tests {
             .core()
             .pending_owner_interactions(&after_expiry)
             .collect();
-        assert_eq!(open.len(), 9);
+        assert_eq!(open.len(), 8);
         let locator = &open
             .iter()
             .find(|q| q.request_ref == ninth)

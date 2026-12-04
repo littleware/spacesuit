@@ -1602,12 +1602,20 @@ impl<D: CodexDriverPort> RadioController<D> {
         observed_at: RadioTimestamp,
         catching_up: bool,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let confirmed = |core: &RadioCore, id: &RadioId| {
+        // Slack history orders ordinary work. Interactive answers and controls
+        // address an already-active turn and never appear in conversations.replies.
+        let confirmed = |core: &RadioCore, job: &crate::RadioJob| {
             !catching_up
-                || core.job(id).is_some_and(|job| {
-                    core.history_watermark().is_some_and(|mark| {
-                        job.provider_timestamp.instant() <= mark.provider_timestamp.instant()
-                    })
+                || matches!(
+                    job.action_kind,
+                    crate::ActionKind::RequestUserInputResponse
+                        | crate::ActionKind::InnerApprovalResponse
+                        | crate::ActionKind::Status
+                        | crate::ActionKind::Steer
+                        | crate::ActionKind::Interrupt
+                )
+                || core.history_watermark().is_some_and(|mark| {
+                    job.provider_timestamp.instant() <= mark.provider_timestamp.instant()
                 })
         };
         let mut outbound = self.expire_pending_ingress(&observed_at)?;
@@ -1616,8 +1624,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         }
         while let Some(job_id) = if self.core.workload_admission_open() {
             self.core
-                .next_authorized_driver_job_id()
-                .filter(|id| confirmed(&self.core, id))
+                .next_authorized_driver_job(|job| confirmed(&self.core, job))
                 .cloned()
         } else {
             self.core.next_authorized_status_job_id().cloned()
@@ -1629,7 +1636,10 @@ impl<D: CodexDriverPort> RadioController<D> {
             if self.core.active_turn().is_none()
                 && !self.core.terminal_thread_operation_pending()
                 && let Some(job_id) = next_queued
-                && confirmed(&self.core, &job_id)
+                && self
+                    .core
+                    .job(&job_id)
+                    .is_some_and(|job| confirmed(&self.core, job))
             {
                 outbound.extend(self.dispatch_job(job_id, &observed_at)?);
             }
