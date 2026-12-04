@@ -70,7 +70,11 @@ impl NativeCodexDriver {
         Ok(response)
     }
 
-    fn read_turn_items(&mut self, thread: &OpaqueRef, id: &str) -> Result<Vec<Value>, RadioError> {
+    pub(super) fn read_turn_items(
+        &mut self,
+        thread: &OpaqueRef,
+        id: &str,
+    ) -> Result<Vec<Value>, RadioError> {
         let mut items = Vec::new();
         self.history_pages(
             "thread/items/list",

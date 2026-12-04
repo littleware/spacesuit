@@ -219,7 +219,7 @@ pub(crate) struct SlackSettingsMetadata {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SlackSettingsViewRef {
+pub(crate) struct SlackModalRef {
     pub view_id: RadioId,
     pub hash: String,
 }
@@ -241,7 +241,7 @@ pub(crate) enum SlackSettingsAction {
         trigger_id: Zeroizing<String>,
     },
     Select {
-        view: SlackSettingsViewRef,
+        view: SlackModalRef,
         action_kind: ActionKind,
         choice: RadioId,
         job_id: RadioId,
@@ -250,11 +250,11 @@ pub(crate) enum SlackSettingsAction {
         content_digest: Digest,
     },
     Page {
-        view: SlackSettingsViewRef,
+        view: SlackModalRef,
         page: u8,
     },
     Refresh {
-        view: SlackSettingsViewRef,
+        view: SlackModalRef,
     },
     Close {
         view_id: RadioId,
@@ -334,6 +334,8 @@ struct SlackQuestionModalMetadata {
     correlation: String,
     conversation_id: RadioId,
     provider_thread_id: RadioId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choices_digest: Option<Digest>,
     questions: Vec<SlackQuestionAnswerSchema>,
 }
 
@@ -1066,27 +1068,6 @@ impl SlackTransport {
         self.call_bot(
             "views.open",
             &render_mission_control_steer_modal_request(trigger_id, interaction_correlation_ref)?,
-        )?;
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    fn open_question_modal(
-        &self,
-        trigger_id: &str,
-        correlation: &OpaqueRef,
-        questions: &[ProviderInteractiveQuestion],
-        binding: &ProviderRoute,
-    ) -> Result<(), RadioError> {
-        self.call_bot(
-            "views.open",
-            &render_question_modal_request(
-                trigger_id,
-                correlation,
-                questions,
-                &binding.conversation_id,
-                &binding.provider_thread_id,
-            )?,
         )?;
         Ok(())
     }
@@ -2939,12 +2920,15 @@ impl SlackConnection {
             rows.push(previous.clone());
         }
         let anchor_row = rows.iter().find(|r| r["ts"] == anchor.as_str()).cloned();
-        if anchor_row.is_none()
-            && more
-            && rows.iter().all(|row| row["ts"] == parent)
-            && !next.is_empty()
-            && walk.cursor.as_ref() != Some(&next)
-        {
+        if anchor_row.is_none() && more && rows.iter().all(|row| row["ts"] == parent) {
+            if next.is_empty() {
+                *walk = Default::default();
+                return Err(provider_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    HISTORY_WALK_STALLED,
+                ));
+            }
             walk.cursor = Some(next);
             return Ok(ProviderReconciliation::More {
                 items: Vec::new(),
@@ -3528,49 +3512,48 @@ impl SlackConnection {
     }
 
     #[cfg(unix)]
-    pub(crate) fn open_thread_question(
+    pub(crate) fn start_question_view(
         &mut self,
-        delivery_id: &RadioId,
-        trigger_id: &str,
-        correlation: &OpaqueRef,
-        binding: &ProviderRoute,
-        questions: Option<&[ProviderInteractiveQuestion]>,
-    ) -> Result<(), RadioError> {
-        self.socket.acknowledge(delivery_id)?;
-        if let Some(questions) = questions {
-            self.transport
-                .open_question_modal(trigger_id, correlation, questions, binding)
-        } else {
-            let modal = render_pending_unavailable_modal_request(trigger_id)?;
-            self.transport.call_bot("views.open", &modal)?;
-            Ok(())
-        }
+        delivery: &RadioId,
+        trigger: &str,
+    ) -> Result<SlackModalRef, RadioError> {
+        self.socket.acknowledge(delivery)?;
+        let response = self.transport.call_bot("views.open", &json!({"trigger_id":trigger, "view":{
+            "type":"modal", "title":{"type":"plain_text","text":"Answer questions"},
+            "blocks":[{"type":"section","text":{"type":"plain_text","text":"Checking the open question with Codex…"}}]
+        }}))?;
+        slack_modal_ref(&response.value)
     }
 
     #[cfg(unix)]
-    pub(crate) fn open_mission_control_question(
-        &mut self,
-        request: &SlackMissionControlAgentControl,
+    pub(crate) fn finish_question_view(
+        &self,
+        target: &SlackModalRef,
         binding: &ProviderRoute,
-        questions: &[ProviderInteractiveQuestion],
+        form: Result<&Option<(OpaqueRef, Vec<ProviderInteractiveQuestion>)>, &RadioError>,
     ) -> Result<(), RadioError> {
-        let SlackMissionControlAgentAction::OpenQuestion {
-            trigger_id,
-            interaction_correlation_ref,
-        } = &request.action
-        else {
-            return Err(interaction_error(
-                "Slack Mission Control action is not a question launcher",
-            ));
+        let mut request = if let Ok(Some((token, questions))) = form {
+            render_question_modal_request(
+                "view-update",
+                token,
+                questions,
+                &binding.conversation_id,
+                &binding.provider_thread_id,
+            )?
+        } else {
+            let mut unavailable = render_pending_unavailable_modal_request("view-update")?;
+            unavailable["view"]["blocks"][0]["text"]["text"] = if form.is_err() {
+                "Spacesuit could not check this question with Codex. Close this window and open the question again to retry."
+            } else {
+                "This question is no longer open for this task. Check the conversation for its answer."
+            }.into();
+            unavailable
         };
-        request.validate_binding(binding)?;
-        self.socket.acknowledge(&request.delivery_id)?;
-        self.transport.open_question_modal(
-            trigger_id.as_str(),
-            interaction_correlation_ref,
-            questions,
-            binding,
-        )
+        let response = self.transport.call_bot(
+            "views.update",
+            &json!({"view_id":target.view_id, "hash":target.hash, "view":request["view"].take()}),
+        )?;
+        updated_modal_hash(target, &response.value).map(|_| ())
     }
 
     #[cfg(unix)]
@@ -3691,7 +3674,7 @@ impl SlackConnection {
     pub(crate) fn open_settings_loading(
         &mut self,
         request: &SlackSettingsRequest,
-    ) -> Result<SlackSettingsViewRef, RadioError> {
+    ) -> Result<SlackModalRef, RadioError> {
         let SlackSettingsAction::Open { trigger_id } = &request.action else {
             return Err(interaction_error(
                 "Slack Settings request is not a launcher",
@@ -3714,13 +3697,13 @@ impl SlackConnection {
             "views.open",
             &json!({"trigger_id": trigger_id.as_str(), "view": view}),
         )?;
-        settings_view_ref(&response.value)
+        slack_modal_ref(&response.value)
     }
 
     #[cfg(unix)]
     pub(crate) fn update_settings_view(
         &self,
-        target: &SlackSettingsViewRef,
+        target: &SlackModalRef,
         metadata: &SlackSettingsMetadata,
         view: &SettingsView<'_>,
     ) -> Result<String, RadioError> {
@@ -3731,7 +3714,7 @@ impl SlackConnection {
                 "view": render_settings_view(metadata, view)?,
             }),
         )?;
-        settings_updated_hash(target, &response.value)
+        updated_modal_hash(target, &response.value)
     }
 
     pub fn present(
@@ -4314,7 +4297,7 @@ impl SlackSocketDelivery {
                 view_id: json_id(&self.payload, "/view/id")?,
             }
         } else {
-            let view = settings_view_ref(&self.payload)?;
+            let view = slack_modal_ref(&self.payload)?;
             if self
                 .payload
                 .pointer("/container/type")
@@ -5092,9 +5075,11 @@ impl SlackSocketDelivery {
             .and_then(Value::as_str)
             .filter(|value| value.chars().count() <= MAX_SLACK_MODAL_METADATA_CHARACTERS)
             .ok_or_else(|| interaction_error("Slack question submission has no route metadata"))?;
-        let metadata: SlackQuestionModalMetadata = serde_json::from_str(value).map_err(|_| {
-            interaction_error("Slack question submission route metadata is malformed")
-        })?;
+        let mut metadata: SlackQuestionModalMetadata =
+            serde_json::from_str(value).map_err(|_| {
+                interaction_error("Slack question submission route metadata is malformed")
+            })?;
+        metadata.restore_view_choices(&self.payload["view"])?;
         validate_question_answer_schemas(&metadata.questions)?;
         OpaqueRef::new(metadata.correlation.clone())?;
         Ok(metadata)
@@ -6665,7 +6650,7 @@ fn new_task_metadata_json(correlation: &RadioId) -> Result<String, RadioError> {
 }
 
 fn new_task_view_ref(value: &Value) -> Result<SlackNewTaskViewRef, RadioError> {
-    let validated = settings_view_ref(value)?;
+    let validated = slack_modal_ref(value)?;
     let input_blocks = value
         .pointer("/view/state/values")
         .and_then(Value::as_object)
@@ -7220,7 +7205,7 @@ fn settings_metadata_json(metadata: &SlackSettingsMetadata) -> Result<String, Ra
     Ok(encoded)
 }
 
-fn settings_view_ref(value: &Value) -> Result<SlackSettingsViewRef, RadioError> {
+fn slack_modal_ref(value: &Value) -> Result<SlackModalRef, RadioError> {
     let view_id = json_id(value, "/view/id")?;
     let hash = value
         .pointer("/view/hash")
@@ -7230,23 +7215,18 @@ fn settings_view_ref(value: &Value) -> Result<SlackSettingsViewRef, RadioError> 
                 && hash.len() <= MAX_SETTINGS_VIEW_HASH_BYTES
                 && !hash.chars().any(char::is_control)
         })
-        .ok_or_else(|| interaction_error("Slack Settings view hash is malformed"))?;
-    Ok(SlackSettingsViewRef {
+        .ok_or_else(|| interaction_error("Slack view hash is malformed"))?;
+    Ok(SlackModalRef {
         view_id,
         hash: hash.to_owned(),
     })
 }
 
 #[cfg(any(unix, test))]
-fn settings_updated_hash(
-    target: &SlackSettingsViewRef,
-    response: &Value,
-) -> Result<String, RadioError> {
-    let updated = settings_view_ref(response)?;
+fn updated_modal_hash(target: &SlackModalRef, response: &Value) -> Result<String, RadioError> {
+    let updated = slack_modal_ref(response)?;
     if updated.view_id != target.view_id {
-        return Err(interaction_error(
-            "Slack Settings update changed its native view",
-        ));
+        return Err(interaction_error("Slack update changed its native view"));
     }
     Ok(updated.hash)
 }
@@ -7423,43 +7403,34 @@ fn encode_question_modal_metadata(
     conversation_id: &RadioId,
     provider_thread_id: &RadioId,
 ) -> Result<String, RadioError> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct AnswerSchema<'a> {
-        question_id: &'a RadioId,
-        response_mode: ProviderQuestionResponseMode,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        options: Option<&'a [BoundedText]>,
-        #[serde(skip_serializing_if = "is_false")]
-        allow_other: bool,
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Metadata<'a> {
-        correlation: &'a str,
-        conversation_id: &'a RadioId,
-        provider_thread_id: &'a RadioId,
-        questions: Vec<AnswerSchema<'a>>,
-    }
     validate_provider_questions(questions)?;
-    let metadata = serde_json::to_string(&Metadata {
-        correlation: correlation.as_str(),
-        conversation_id,
-        provider_thread_id,
+    let mut schema = SlackQuestionModalMetadata {
+        correlation: correlation.as_str().to_owned(),
+        conversation_id: conversation_id.clone(),
+        provider_thread_id: provider_thread_id.clone(),
+        choices_digest: None,
         questions: questions
             .iter()
-            .map(|question| AnswerSchema {
-                question_id: &question.question_id,
-                response_mode: question.response_mode,
-                options: question.options.as_deref(),
-                allow_other: question
-                    .choice_details
-                    .as_ref()
-                    .is_some_and(|details| details.allow_other),
+            .map(|q| SlackQuestionAnswerSchema {
+                question_id: q.question_id.clone(),
+                response_mode: q.response_mode,
+                options: q.options.clone(),
+                allow_other: q.choice_details.as_ref().is_some_and(|d| d.allow_other),
             })
             .collect(),
-    })
-    .map_err(|_| interaction_error("Slack question route metadata could not be encoded"))?;
+    };
+    let encode = |schema: &SlackQuestionModalMetadata| {
+        serde_json::to_string(schema)
+            .map_err(|_| interaction_error("Slack question route metadata could not be encoded"))
+    };
+    let mut metadata = encode(&schema)?;
+    if metadata.chars().count() > MAX_SLACK_MODAL_METADATA_CHARACTERS {
+        schema.choices_digest = Some(question_schema_digest(&schema.questions)?);
+        for q in &mut schema.questions {
+            q.options = None;
+        }
+        metadata = encode(&schema)?;
+    }
     if metadata.chars().count() > MAX_SLACK_MODAL_METADATA_CHARACTERS {
         return Err(interaction_error(
             "Slack question route metadata exceeds its provider bound",
@@ -7518,7 +7489,7 @@ fn render_question_modal_request(
                 }
             }
         }
-        for (index, option) in question
+        for (option_index, option) in question
             .options
             .as_deref()
             .unwrap_or_default()
@@ -7526,11 +7497,14 @@ fn render_question_modal_request(
             .enumerate()
         {
             if option.as_str().chars().count() > MAX_SLACK_OPTION_TEXT_CHARACTERS {
-                for part in split_chars(
-                    &format!("Option {}. {}", index + 1, option.as_str()),
+                for (part_index, part) in split_chars(
+                    &format!("Option {}. {}", option_index + 1, option.as_str()),
                     MAX_SLACK_BLOCK_TEXT_CHARACTERS,
-                ) {
-                    blocks.push(json!({"type":"section","text":{"type":"plain_text","text":part,"emoji":false}}));
+                )
+                .into_iter()
+                .enumerate()
+                {
+                    blocks.push(json!({"type":"section","block_id":format!("question_{index}_option_{option_index}_{part_index}"),"text":{"type":"plain_text","text":part,"emoji":false}}));
                 }
             }
         }
@@ -7861,6 +7835,74 @@ fn validate_provider_questions(
         ));
     }
     Ok(())
+}
+
+fn question_schema_digest(questions: &[SlackQuestionAnswerSchema]) -> Result<Digest, RadioError> {
+    Digest::of_json(&json!(questions))
+        .map_err(|_| interaction_error("Slack question schema could not be fingerprinted"))
+}
+
+impl SlackQuestionModalMetadata {
+    fn restore_view_choices(&mut self, view: &Value) -> Result<(), RadioError> {
+        let Some(expected) = self.choices_digest.take() else {
+            return Ok(());
+        };
+        let invalid = || interaction_error("Slack question choices do not match the opened view");
+        let blocks = view["blocks"]
+            .as_array()
+            .filter(|items| items.len() <= 100)
+            .ok_or_else(invalid)?;
+        for (q, schema) in self.questions.iter_mut().enumerate() {
+            if schema.options.is_some() {
+                return Err(invalid());
+            }
+            if schema.response_mode == ProviderQuestionResponseMode::FreeText {
+                continue;
+            }
+            let input = blocks
+                .iter()
+                .find(|b| b["block_id"] == question_block_id(q))
+                .ok_or_else(invalid)?;
+            let options = input["element"]["options"]
+                .as_array()
+                .filter(|items| (1..=20).contains(&items.len()))
+                .ok_or_else(invalid)?;
+            let mut labels = Vec::new();
+            for (i, option) in options.iter().enumerate() {
+                if option["value"].as_str() != Some(i.to_string().as_str()) {
+                    return Err(invalid());
+                }
+                let prefix = format!("question_{q}_option_{i}_");
+                let mut text = String::new();
+                for (n, part) in blocks
+                    .iter()
+                    .filter(|b| {
+                        b["block_id"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with(&prefix))
+                    })
+                    .enumerate()
+                {
+                    if part["block_id"] != format!("{prefix}{n}") {
+                        return Err(invalid());
+                    }
+                    text.push_str(part["text"]["text"].as_str().ok_or_else(invalid)?);
+                }
+                let label = if text.is_empty() {
+                    option["text"]["text"].as_str().ok_or_else(invalid)?
+                } else {
+                    text.strip_prefix(&format!("Option {}. ", i + 1))
+                        .ok_or_else(invalid)?
+                };
+                labels.push(BoundedText::new(label)?);
+            }
+            schema.options = Some(labels);
+        }
+        if question_schema_digest(&self.questions)? != expected {
+            return Err(invalid());
+        }
+        Ok(())
+    }
 }
 
 fn validate_question_answer_schemas(
@@ -13019,10 +13061,10 @@ mod tests {
             assert!(native_settings_candidate(&frame).is_err());
         }
         let response = json!({"view": {"id": "V123", "hash": "界".repeat(85)}});
-        let target = super::settings_view_ref(&response).unwrap();
+        let target = super::slack_modal_ref(&response).unwrap();
         assert_eq!(target.hash.len(), 255);
         assert_eq!(
-            super::settings_updated_hash(&target, &response).unwrap(),
+            super::updated_modal_hash(&target, &response).unwrap(),
             target.hash
         );
         for value in [
@@ -13032,7 +13074,7 @@ mod tests {
             json!({"view": {"id": "V123", "hash": ""}}),
             json!({"view": {"id": "V123"}}),
         ] {
-            assert!(super::settings_updated_hash(&target, &value).is_err());
+            assert!(super::updated_modal_hash(&target, &value).is_err());
         }
     }
 
@@ -13299,9 +13341,37 @@ mod tests {
         };
         assert_eq!(saved.question_modal_request(&binding).unwrap().2, questions);
 
+        let submission_token = OpaqueRef::new("fresh-question-submission-1234567890").unwrap();
+        #[cfg(unix)]
+        let modal = {
+            let (mut slack, server) = super::project_setup_test_connection(vec![
+                (
+                    "views.open",
+                    json!({"ok":true,"view":{"id":"VQUESTIONS","hash":"first"}}),
+                ),
+                (
+                    "views.update",
+                    json!({"ok":true,"view":{"id":"VQUESTIONS","hash":"second"}}),
+                ),
+            ]);
+            let view = slack
+                .start_question_view(&id("delivery-launcher"), trigger.as_str())
+                .unwrap();
+            let form = Some((submission_token.clone(), questions.clone()));
+            slack
+                .finish_question_view(&view, &binding, Ok(&form))
+                .unwrap();
+            let mut calls = server.join().unwrap();
+            assert_eq!(calls[0]["trigger_id"], trigger.as_str());
+            assert!(calls[0]["view"].get("submit").is_none());
+            assert_eq!(calls[1]["view_id"], "VQUESTIONS");
+            assert_eq!(calls[1]["hash"], "first");
+            calls.pop().unwrap()
+        };
+        #[cfg(not(unix))]
         let modal = render_question_modal_request(
             trigger.as_str(),
-            &launched_correlation,
+            &submission_token,
             &questions,
             &binding.conversation_id,
             &binding.provider_thread_id,
@@ -13395,7 +13465,7 @@ mod tests {
         else {
             panic!("expected normalized question answers");
         };
-        assert_eq!(interaction_correlation_ref, correlation);
+        assert_eq!(interaction_correlation_ref, submission_token);
         assert_eq!(answers.len(), 3);
         assert_eq!(answers[0].question_id, id("free-text"));
         assert_eq!(
@@ -13895,7 +13965,7 @@ mod tests {
                 &binding.conversation_id,
                 &binding.provider_thread_id
             )
-            .is_err()
+            .is_ok()
         );
         assert!(
             render_question_modal_request(
@@ -13905,8 +13975,26 @@ mod tests {
                 &binding.conversation_id,
                 &binding.provider_thread_id
             )
-            .is_err()
+            .is_ok()
         );
+        let modal = render_question_modal_request(
+            "trigger",
+            &correlation,
+            &questions,
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )
+        .unwrap();
+        let mut schema: super::SlackQuestionModalMetadata =
+            serde_json::from_str(modal["view"]["private_metadata"].as_str().unwrap()).unwrap();
+        assert!(schema.choices_digest.is_some());
+        let mut altered: super::SlackQuestionModalMetadata =
+            serde_json::from_str(modal["view"]["private_metadata"].as_str().unwrap()).unwrap();
+        schema.restore_view_choices(&modal["view"]).unwrap();
+        assert_eq!(schema.questions[2].options, questions[2].options);
+        let mut view = modal["view"].clone();
+        view["blocks"][0]["element"]["options"][0]["text"]["text"] = json!("changed");
+        assert!(altered.restore_view_choices(&view).is_err());
     }
 
     // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: review is inert,
@@ -14185,14 +14273,14 @@ mod tests {
             let result = if unavailable {
                 connection.open_mission_control_pending_unavailable(&request, &binding())
             } else if action_id == super::MISSION_CONTROL_ANSWER_ACTION_ID {
-                let question = ProviderInteractiveQuestion::new(
-                    id("question-1"),
-                    BoundedText::new("Which path?").unwrap(),
-                    ProviderQuestionResponseMode::FreeText,
-                    None,
-                )
-                .unwrap();
-                connection.open_mission_control_question(&request, &binding(), &[question])
+                let super::SlackMissionControlAgentAction::OpenQuestion { trigger_id, .. } =
+                    &request.action
+                else {
+                    panic!("expected Home question")
+                };
+                connection
+                    .start_question_view(&request.delivery_id, trigger_id.as_str())
+                    .map(|_| ())
             } else {
                 connection.open_mission_control_approval(
                     &request,

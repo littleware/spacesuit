@@ -15,7 +15,7 @@ use crate::{
 const MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT: usize = 8;
 const MAX_VISIBLE_AGENTS: usize = 24;
 pub(crate) const MAX_SELECT_OPTIONS: usize = 100;
-const MAX_VISIBLE_PENDING_REQUESTS: usize = 8;
+pub(crate) const PENDING_REQUEST_PAGE_SIZE: usize = 8;
 pub(crate) const MAX_PENDING_REQUEST_PREVIEW_CHARACTERS: usize = 240;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -278,6 +278,10 @@ pub(crate) enum MissionControlTaskIdentity {
     Blank(RadioId),
 }
 
+pub(crate) fn is_first_page(page: &usize) -> bool {
+    *page == 0
+}
+
 /// Provider-neutral destination represented by one Hub-signed opaque value.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "view", rename_all = "camelCase")]
@@ -298,6 +302,8 @@ pub(crate) enum MissionControlNavigationIntent<'a> {
     Thread {
         project_id: &'a RadioId,
         codex_thread_id: &'a RadioId,
+        #[serde(skip_serializing_if = "is_first_page")]
+        request_page: usize,
     },
 }
 
@@ -421,14 +427,28 @@ pub(crate) fn mission_control_navigation_intents<'a>(
         MissionControlNavigationIntent::Thread {
             project_id,
             codex_thread_id,
+            request_page,
         } => {
             let project = exact_project(snapshot, project_id)?;
-            exact_agent(project, codex_thread_id)?;
+            let agent = exact_agent(project, codex_thread_id)?;
+            let count = available_pending_requests(agent)?.len();
+            let last = count.saturating_sub(1) / PENDING_REQUEST_PAGE_SIZE;
+            let page = request_page.min(last);
             intents.push(project_intent(project));
-            intents.push(MissionControlNavigationIntent::Thread {
-                project_id: &project.project_id,
-                codex_thread_id,
-            });
+            for request_page in [
+                Some(page),
+                page.checked_sub(1),
+                (page < last).then_some(page + 1),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                intents.push(MissionControlNavigationIntent::Thread {
+                    project_id,
+                    codex_thread_id,
+                    request_page,
+                });
+            }
         }
     }
     // Previous-page navigation may be the same target as a primary tab.
@@ -502,6 +522,7 @@ fn visible_work_items<'a>(
         MissionControlNavigationIntent::Thread {
             project_id,
             codex_thread_id,
+            ..
         } => {
             let project = exact_project(snapshot, project_id)?;
             Ok(vec![(
@@ -517,8 +538,7 @@ fn visible_work_items<'a>(
 pub(crate) fn available_pending_requests(
     agent: &MissionControlAgent,
 ) -> Result<Vec<&MissionControlPendingRequest>, RadioError> {
-    if agent.pending_requests.len() > MAX_VISIBLE_PENDING_REQUESTS
-        || agent.pending_requests.len() > agent.pending_request_count
+    if agent.pending_requests.len() > agent.pending_request_count
         || agent
             .pending_requests
             .iter()
@@ -654,6 +674,7 @@ impl<'a> WorkItem<'a> {
             Self::Thread(agent) => MissionControlNavigationIntent::Thread {
                 project_id: &project.project_id,
                 codex_thread_id: &agent.codex_thread_id,
+                request_page: 0,
             },
             Self::Blank(_) => project_intent(project),
         }
@@ -1627,6 +1648,7 @@ mod tests {
                 MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id: &project.agents[0].codex_thread_id,
+                    request_page: 0,
                 },
             );
             let detail_actions = actions(&detail);
@@ -1652,7 +1674,7 @@ mod tests {
         let agent = &mut project.agents[0];
         agent.attention = MissionControlAttention::Question;
         agent.pending_request_count = 10;
-        agent.pending_requests = (0..MAX_VISIBLE_PENDING_REQUESTS)
+        agent.pending_requests = (0..PENDING_REQUEST_PAGE_SIZE)
             .map(|index| {
                 let kind = if index % 2 == 0 {
                     MissionControlPendingRequestKind::Question
@@ -1673,6 +1695,7 @@ mod tests {
             let intent = MissionControlNavigationIntent::Thread {
                 project_id: &project.project_id,
                 codex_thread_id: &project.agents[0].codex_thread_id,
+                request_page: 0,
             };
             let row = render_view(&snapshot, MissionControlNavigationIntent::Overview);
             assert!(!has_action(&row, MISSION_CONTROL_ANSWER_ACTION_ID));
@@ -1690,7 +1713,7 @@ mod tests {
                         || action["action_id"] == MISSION_CONTROL_REVIEW_ACTION_ID
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(launchers.len(), MAX_VISIBLE_PENDING_REQUESTS);
+            assert_eq!(launchers.len(), PENDING_REQUEST_PAGE_SIZE);
             for request in &project.agents[0].pending_requests {
                 let launcher = launchers
                     .iter()
@@ -1740,6 +1763,7 @@ mod tests {
                     MissionControlNavigationIntent::Thread {
                         project_id: &project.project_id,
                         codex_thread_id: &project.agents[0].codex_thread_id,
+                        request_page: 0,
                     },
                     Some(url),
                 ),
@@ -1785,53 +1809,73 @@ mod tests {
 
     #[test]
     fn malformed_pending_request_projection_fails_before_rendering_controls() {
-        for invalid in 0..3 {
+        for invalid_count in [true, false] {
             let mut project = sample_project(0, 1, 1);
             let agent = &mut project.agents[0];
-            agent.attention = MissionControlAttention::Question;
-            agent.pending_request_count = 1;
-            agent.pending_requests = vec![pending_request(
-                MissionControlPendingRequestKind::Question,
-                0,
-            )];
-            match invalid {
-                0 => agent.pending_request_count = 0,
-                1 => {
-                    agent.pending_request_count = 9;
-                    agent.pending_requests = (0..9)
-                        .map(|index| {
-                            pending_request(MissionControlPendingRequestKind::Question, index)
-                        })
-                        .collect();
-                }
-                _ => agent.pending_requests[0].preview = "x".repeat(241),
+            agent.pending_request_count = usize::from(!invalid_count);
+            let mut request = pending_request(MissionControlPendingRequestKind::Question, 0);
+            if !invalid_count {
+                request.preview = "x".repeat(241);
             }
+            agent.pending_requests.push(request);
             let snapshot = snapshot(vec![project]);
             let project = &snapshot.projects[0];
             let intent = MissionControlNavigationIntent::Thread {
                 project_id: &project.project_id,
                 codex_thread_id: &project.agents[0].codex_thread_id,
+                request_page: 0,
             };
-            let navigation = mission_control_navigation_intents(&snapshot, intent)
-                .unwrap()
-                .into_iter()
-                .enumerate()
-                .map(|(index, intent)| MissionControlNavigation {
-                    intent,
-                    opaque_value: RadioId::new(format!("navigation-{index}")).unwrap(),
-                })
-                .collect::<Vec<_>>();
-            assert!(
-                render_thread(
-                    &snapshot,
-                    project,
-                    &project.agents[0].codex_thread_id,
-                    &navigation,
-                    None,
-                )
-                .is_err()
+            assert!(mission_control_navigation_intents(&snapshot, intent).is_err());
+        }
+    }
+
+    #[test]
+    fn every_open_question_has_an_exact_launcher_across_home_pages() {
+        let mut project = sample_project(0, 1, 1);
+        let agent = &mut project.agents[0];
+        agent.pending_request_count = 19;
+        agent.pending_requests = (0..19)
+            .map(|i| pending_request(MissionControlPendingRequestKind::Question, i))
+            .collect();
+        let snapshot = snapshot(vec![project]);
+        let project = &snapshot.projects[0];
+        let agent = &project.agents[0];
+        let mut seen = Vec::new();
+        for page in 0..3 {
+            let intent = MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id: &agent.codex_thread_id,
+                request_page: page,
+            };
+            let view = render_view(&snapshot, intent);
+            let controls = actions(&view);
+            assert_eq!(
+                controls
+                    .iter()
+                    .any(|a| a["text"]["text"] == "More requests"),
+                page < 2
+            );
+            assert_eq!(
+                controls
+                    .iter()
+                    .any(|a| a["text"]["text"] == "Previous requests"),
+                page > 0
+            );
+            seen.extend(
+                controls
+                    .iter()
+                    .filter(|a| a["action_id"] == MISSION_CONTROL_ANSWER_ACTION_ID)
+                    .map(|a| a["value"].as_str().unwrap().to_owned()),
             );
         }
+        assert_eq!(
+            seen,
+            agent
+                .pending_requests
+                .iter()
+                .map(|r| r.interaction_correlation_ref.as_str())
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1949,6 +1993,7 @@ mod tests {
                 MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id: &project.agents[0].codex_thread_id,
+                    request_page: 0,
                 },
                 "All work",
             ),
@@ -2016,6 +2061,7 @@ mod tests {
             MissionControlNavigationIntent::Thread {
                 project_id: &project.project_id,
                 codex_thread_id: &project.agents[0].codex_thread_id,
+                request_page: 0,
             },
         );
         assert!(text(&detail).contains(&format!("Environment: `{exact_environment_id}`")));
@@ -2199,6 +2245,7 @@ mod tests {
         let intent = MissionControlNavigationIntent::Thread {
             project_id: &project.project_id,
             codex_thread_id: &project.agents[1].codex_thread_id,
+            request_page: 0,
         };
         let view = render_view(&snapshot, intent.clone());
         let rendered = text(&view);

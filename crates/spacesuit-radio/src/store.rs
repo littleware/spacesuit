@@ -4,9 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{RadioCore, RadioError, RadioErrorCode};
+use crate::{RadioCore, RadioError, RadioErrorCode, RadioId, state::CompletedInput};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 const STATE_FILE: &str = "radio-state.json";
+const INDEX_MARKER: &[u8] = br#"{"version":"spacesuit.radio-index/v1"}"#;
+const DB_FILE: &str = "radio-state.sqlite";
+const RADIO_APPLICATION_ID: i64 = 0x53535244;
 const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
 
 fn storage_error(message: &'static str) -> RadioError {
@@ -15,6 +19,15 @@ fn storage_error(message: &'static str) -> RadioError {
 
 fn integrity_error(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
+}
+
+/// One ordered digest replaces the individually confirmed parts of a sealed native turn.
+pub(crate) struct NativeTurnCheckpoint {
+    pub thread: crate::OpaqueRef,
+    pub turn: crate::OpaqueRef,
+    pub first: u64,
+    pub last: u64,
+    pub digest: spacesuit_core::configuration::Digest,
 }
 
 /// One private, metadata-only durable store for a Radio controller.
@@ -37,38 +50,365 @@ impl RadioStateStore {
         let path = self.root.join(STATE_FILE);
         let lock = locked_file(&self.root.join("radio-state.lock"))?;
         recover_interrupted_replace(&path)?;
-        let bytes = core.snapshot_bytes()?;
-        if bytes.len() as u64 > MAX_STATE_BYTES {
-            return Err(storage_error("Radio state exceeds its fixed byte bound"));
+        if !path.exists() && self.root.join(DB_FILE).exists() {
+            return Err(integrity_error(
+                "Radio metadata index is missing its state marker",
+            ));
         }
+        let bytes = core.snapshot_bytes()?;
+        if self.index_published()? || bytes.len() as u64 > MAX_STATE_BYTES {
+            self.save_index(core, &bytes, &[], &[])?;
+        } else {
+            if core.has_completed_inputs() || core.confirmed_sequence > 0 {
+                return Err(integrity_error("Radio input receipt index is missing"));
+            }
+            Self::replace_json(&path, &bytes)?;
+        }
+        drop(lock);
+        Ok(())
+    }
 
+    fn replace_json(path: &Path, bytes: &[u8]) -> Result<(), RadioError> {
         let stage = path.with_extension("json.new");
         let backup = path.with_extension("json.previous");
         reject_link_or_non_file(&stage)?;
-        write_new_file(&stage, &bytes)?;
+        write_new_file(&stage, bytes)?;
         if path.exists() {
-            reject_link_or_non_file(&path)?;
+            reject_link_or_non_file(path)?;
             if backup.exists() {
                 fs::remove_file(&backup)
                     .map_err(|_| storage_error("old Radio state backup could not be removed"))?;
             }
-            fs::rename(&path, &backup)
+            fs::rename(path, &backup)
                 .map_err(|_| storage_error("Radio state backup could not be published"))?;
         }
-        if fs::rename(&stage, &path).is_err() {
+        if fs::rename(&stage, path).is_err() {
             if backup.exists() && !path.exists() {
-                let _ = fs::rename(&backup, &path);
+                let _ = fs::rename(&backup, path);
             }
             return Err(storage_error("Radio state could not be published"));
         }
-        sync_directory(&self.root);
+        sync_directory(path.parent().expect("Radio state path has a parent"));
         if backup.exists() {
             fs::remove_file(&backup)
                 .map_err(|_| storage_error("Radio state backup could not be cleaned up"))?;
         }
-        lock.unlock()
-            .map_err(|_| storage_error("Radio state lock could not be released"))?;
         Ok(())
+    }
+
+    fn index_published(&self) -> Result<bool, RadioError> {
+        let marker = self.root.join(STATE_FILE);
+        match fs::metadata(&marker) {
+            Ok(info) if info.len() == INDEX_MARKER.len() as u64 => Ok(fs::read(marker)
+                .map_err(|_| storage_error("Radio index marker is unreadable"))?
+                == INDEX_MARKER),
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(storage_error("Radio index marker is inaccessible")),
+        }
+    }
+
+    fn index(&self, create: bool) -> Result<Connection, RadioError> {
+        let path = self
+            .root
+            .canonicalize()
+            .map_err(|_| storage_error("Radio metadata directory is unavailable"))?
+            .join(DB_FILE);
+        for name in [
+            DB_FILE,
+            "radio-state.sqlite-journal",
+            "radio-state.sqlite-wal",
+            "radio-state.sqlite-shm",
+        ] {
+            reject_link_or_non_file(&self.root.join(name))?;
+        }
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        if create {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        #[cfg(unix)]
+        if create && !path.exists() {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .mode(0o600)
+                .create_new(true)
+                .write(true)
+                .open(&path)
+                .map_err(|_| storage_error("Radio metadata index could not be created"))?;
+        }
+        let conn = Connection::open_with_flags(path, flags)
+            .map_err(|_| storage_error("Radio metadata index could not be opened"))?;
+        let application: i64 = conn
+            .pragma_query_value(None, "application_id", |r| r.get(0))
+            .map_err(|_| integrity_error("Radio metadata index is invalid"))?;
+        if create && application == 0 {
+            let objects: i64 = conn
+                .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))
+                .map_err(|_| integrity_error("Radio metadata schema is invalid"))?;
+            if objects != 0 {
+                return Err(integrity_error("unowned database at Radio metadata path"));
+            }
+        }
+        if application != RADIO_APPLICATION_ID && !(create && application == 0) {
+            return Err(integrity_error(
+                "Radio metadata index has a foreign identity",
+            ));
+        }
+        Ok(conn)
+    }
+
+    fn save_index(
+        &self,
+        core: &RadioCore,
+        snapshot: &[u8],
+        receipts: &[CompletedInput],
+        turns: &[NativeTurnCheckpoint],
+    ) -> Result<(), RadioError> {
+        let published = self.index_published()?;
+        let mut conn = self.index(!published)?;
+        let failed = |_| storage_error("Radio metadata transaction could not be committed");
+        let tx = conn.transaction().map_err(failed)?;
+        if !published {
+            tx.pragma_update(None, "application_id", RADIO_APPLICATION_ID)
+                .map_err(failed)?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS active (id INTEGER PRIMARY KEY CHECK (id = 1), snapshot BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS completed (message TEXT PRIMARY KEY, job TEXT NOT NULL UNIQUE, command TEXT UNIQUE, digest TEXT NOT NULL, disposition BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS turns (thread TEXT NOT NULL, turn TEXT NOT NULL, first BLOB NOT NULL UNIQUE CHECK(length(first)=8), last BLOB NOT NULL UNIQUE CHECK(length(last)=8), digest TEXT NOT NULL, PRIMARY KEY(thread,turn));").map_err(failed)?;
+        }
+        if !published {
+            // The legacy snapshot remains authoritative until its marker is
+            // published. A crash after the SQL commit can leave this candidate.
+            tx.execute_batch("DELETE FROM completed; DELETE FROM turns;")
+                .map_err(failed)?;
+        }
+        for receipt in receipts {
+            let disposition = serde_json::to_vec(&(receipt.kind, receipt.outcome))
+                .map_err(|_| integrity_error("Radio input disposition is invalid"))?;
+            tx.execute(
+                "INSERT INTO completed(message,job,command,digest,disposition) VALUES (?1,?2,?3,?4,?5)",
+                params![receipt.message.as_str(), receipt.job.as_str(), receipt.command.as_ref().map(RadioId::as_str), receipt.digest.as_str(), disposition],
+            ).map_err(failed)?;
+        }
+        for t in turns {
+            let previous_end: Option<[u8; 8]> = tx
+                .query_row(
+                    "SELECT last FROM turns WHERE first <= ?1 ORDER BY first DESC LIMIT 1",
+                    [t.last.to_be_bytes().as_slice()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(failed)?;
+            if t.first == 0
+                || t.last < t.first
+                || previous_end.is_some_and(|end| u64::from_be_bytes(end) >= t.first)
+            {
+                return Err(integrity_error("Radio native confirmation ranges overlap"));
+            }
+            tx.execute(
+                "INSERT INTO turns(thread,turn,first,last,digest) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    t.thread.as_str(),
+                    t.turn.as_str(),
+                    t.first.to_be_bytes().as_slice(),
+                    t.last.to_be_bytes().as_slice(),
+                    t.digest.as_str()
+                ],
+            )
+            .map_err(failed)?;
+        }
+        Self::verify_highest_sequence(&tx, core)?;
+        tx.execute("INSERT INTO active(id,snapshot) VALUES (1,?1) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot", [snapshot]).map_err(failed)?;
+        tx.commit().map_err(failed)?;
+        if !published {
+            sync_directory(&self.root);
+            Self::replace_json(&self.root.join(STATE_FILE), INDEX_MARKER)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn compact_inputs(
+        &self,
+        core: &mut RadioCore,
+        protected: &std::collections::BTreeSet<RadioId>,
+    ) -> Result<(), RadioError> {
+        if !core.input_compaction_due() {
+            return Ok(());
+        }
+        let mut next = core.clone();
+        let receipts = next.take_completed_inputs(protected);
+        if receipts.is_empty() {
+            return Ok(());
+        }
+        let _lock = locked_file(&self.root.join("radio-state.lock"))?;
+        recover_interrupted_replace(&self.root.join(STATE_FILE))?;
+        self.save_index(&next, &next.snapshot_bytes()?, &receipts, &[])?;
+        *core = next;
+        Ok(())
+    }
+
+    pub(crate) fn confirm_native_turns(
+        &self,
+        next: &RadioCore,
+        turns: &[NativeTurnCheckpoint],
+    ) -> Result<(), RadioError> {
+        let _lock = locked_file(&self.root.join("radio-state.lock"))?;
+        recover_interrupted_replace(&self.root.join(STATE_FILE))?;
+        self.save_index(next, &next.snapshot_bytes()?, &[], turns)
+    }
+
+    pub(crate) fn native_turn(
+        &self,
+        thread: &crate::OpaqueRef,
+        turn: &crate::OpaqueRef,
+    ) -> Result<Option<NativeTurnCheckpoint>, RadioError> {
+        let row = self
+            .index(false)?
+            .query_row(
+                "SELECT first,last,digest FROM turns WHERE thread=?1 AND turn=?2",
+                [thread.as_str(), turn.as_str()],
+                |r| {
+                    Ok((
+                        u64::from_be_bytes(r.get(0)?),
+                        u64::from_be_bytes(r.get(1)?),
+                        r.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|_| storage_error("Radio native checkpoint lookup failed"))?;
+        row.map(|(first, last, digest)| {
+            Ok(NativeTurnCheckpoint {
+                thread: thread.clone(),
+                turn: turn.clone(),
+                first,
+                last,
+                digest: spacesuit_core::configuration::Digest::try_from(digest)
+                    .map_err(|_| integrity_error("Radio native checkpoint is invalid"))?,
+            })
+        })
+        .transpose()
+    }
+
+    pub(crate) fn completed_input(
+        &self,
+        message: &RadioId,
+        job: &RadioId,
+        digest: &spacesuit_core::configuration::Digest,
+    ) -> Result<Option<crate::ActionKind>, RadioError> {
+        let result = self
+            .index(false)?
+            .query_row(
+                "SELECT message,job,digest,disposition FROM completed WHERE message=?1 OR job=?2",
+                [message.as_str(), job.as_str()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|_| storage_error("Radio receipt lookup failed"))?;
+        let Some((saved_message, saved_job, saved_digest, disposition)) = result else {
+            return Ok(None);
+        };
+        if saved_message != message.as_str()
+            || saved_job != job.as_str()
+            || saved_digest != digest.as_str()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "completed Radio input was reused with different content or identity",
+            ));
+        }
+        Self::completed_action(&disposition).map(Some)
+    }
+
+    pub(crate) fn completed_command(
+        &self,
+        command: &RadioId,
+    ) -> Result<Option<crate::ActionKind>, RadioError> {
+        let disposition: Option<Vec<u8>> = self
+            .index(false)?
+            .query_row(
+                "SELECT disposition FROM completed WHERE command=?1",
+                [command.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| storage_error("Radio completed command lookup failed"))?;
+        disposition
+            .as_deref()
+            .map(Self::completed_action)
+            .transpose()
+    }
+
+    fn completed_action(disposition: &[u8]) -> Result<crate::ActionKind, RadioError> {
+        let (kind, outcome): (crate::ActionKind, crate::JobState) =
+            spacesuit_agent_session::decode_strict_json(disposition)
+                .map_err(|_| integrity_error("Radio input disposition is corrupt"))?;
+        if !outcome.is_terminal() {
+            return Err(integrity_error(
+                "Radio input receipt has no terminal outcome",
+            ));
+        }
+        Ok(kind)
+    }
+
+    fn verify_highest_sequence(conn: &Connection, core: &RadioCore) -> Result<(), RadioError> {
+        let last: [u8; 8] = conn
+            .query_row(
+                "SELECT coalesce(max(last),zeroblob(8)) FROM turns",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|_| integrity_error("Radio native checkpoint index is unavailable"))?;
+        if u64::from_be_bytes(last) != core.confirmed_sequence {
+            return Err(integrity_error(
+                "Radio confirmed native range is inconsistent",
+            ));
+        }
+        Ok(())
+    }
+
+    fn read_index(&self) -> Result<RadioCore, RadioError> {
+        let conn = self.index(false)?;
+        let active: Vec<u8> = conn
+            .query_row("SELECT snapshot FROM active WHERE id=1", [], |r| r.get(0))
+            .map_err(|_| integrity_error("Radio metadata index lacks a valid checkpoint"))?;
+        let core = RadioCore::restore(&active)?;
+        Self::verify_highest_sequence(&conn, &core)?;
+        let has_completed: bool = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM completed)", [], |r| r.get(0))
+            .map_err(|_| integrity_error("Radio completed input index is unavailable"))?;
+        if has_completed != core.has_completed_inputs() {
+            return Err(integrity_error(
+                "Radio completed input index is inconsistent",
+            ));
+        }
+        if core.confirmed_sequence > 0 {
+            let mut previous = conn
+                .prepare("SELECT last FROM turns WHERE first <= ?1 ORDER BY first DESC LIMIT 1")
+                .map_err(|_| integrity_error("Radio native checkpoint index is unavailable"))?;
+            for seq in core
+                .sparse_native_sequences()
+                .filter(|seq| *seq <= core.confirmed_sequence)
+            {
+                let end: Option<[u8; 8]> = previous
+                    .query_row([seq.to_be_bytes().as_slice()], |r| r.get(0))
+                    .optional()
+                    .map_err(|_| integrity_error("Radio native checkpoint lookup failed"))?;
+                if end.is_some_and(|end| seq <= u64::from_be_bytes(end)) {
+                    return Err(integrity_error(
+                        "Radio sparse delivery overlaps a confirmed turn",
+                    ));
+                }
+            }
+        }
+        Ok(core)
     }
 
     pub fn read(&self) -> Result<Option<RadioCore>, RadioError> {
@@ -90,9 +430,26 @@ impl RadioStateStore {
                 let mut bytes = Vec::with_capacity(metadata.len() as usize);
                 file.read_to_end(&mut bytes)
                     .map_err(|_| storage_error("Radio state could not be read"))?;
-                Some(RadioCore::restore(&bytes)?)
+                if bytes == INDEX_MARKER {
+                    Some(self.read_index()?)
+                } else {
+                    let core = RadioCore::restore(&bytes)?;
+                    if core.has_completed_inputs() || core.confirmed_sequence > 0 {
+                        return Err(integrity_error(
+                            "Radio metadata index is missing its state marker",
+                        ));
+                    }
+                    Some(core)
+                }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if self.root.join(DB_FILE).exists() {
+                    return Err(integrity_error(
+                        "Radio metadata index is missing its state marker",
+                    ));
+                }
+                None
+            }
             Err(_) => return Err(storage_error("Radio state could not be opened")),
         };
         lock.unlock()
@@ -303,6 +660,87 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["job-1"]
         );
+    }
+
+    #[test]
+    fn completed_input_index_grows_past_the_legacy_snapshot_and_reopens_by_key() {
+        let root = TestRoot::new();
+        let store = RadioStateStore::open(&root.0).unwrap();
+        let original = core_with_private_message();
+        store.write(&original).unwrap();
+        let template: serde_json::Value =
+            serde_json::from_slice(&original.snapshot_bytes().unwrap()).unwrap();
+        let mut last_size = 0;
+        for page in 0..64 {
+            let core = store.read().unwrap().unwrap();
+            let mut snapshot: serde_json::Value =
+                serde_json::from_slice(&core.snapshot_bytes().unwrap()).unwrap();
+            for n in page * 512..(page + 1) * 512 {
+                let job_id = format!("archived-job-{n}");
+                let message = format!("archived-message-{n}");
+                let mut job = template["jobs"][0].clone();
+                job["jobId"] = job_id.clone().into();
+                job["messageId"] = message.clone().into();
+                job["state"] = "succeeded".into();
+                if n % 2 == 0 {
+                    job["actionKind"] = "set-model".into();
+                }
+                let mut logical = template["logicalMessages"][0].clone();
+                logical["key"]["messageId"] = message.into();
+                logical["value"]["jobId"] = job_id.into();
+                snapshot["jobs"].as_array_mut().unwrap().push(job);
+                snapshot["logicalMessages"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(logical);
+            }
+            let mut core = RadioCore::restore(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            store
+                .compact_inputs(&mut core, &Default::default())
+                .unwrap();
+            last_size = core.snapshot_bytes().unwrap().len();
+        }
+        assert!(fs::metadata(root.0.join(super::DB_FILE)).unwrap().len() > super::MAX_STATE_BYTES);
+        assert!(last_size < 4000);
+        drop(store);
+        let reopened = RadioStateStore::open(&root.0).unwrap();
+        assert!(
+            reopened
+                .read()
+                .unwrap()
+                .unwrap()
+                .job(&id("job-1"))
+                .is_some()
+        );
+        for n in [0, 225, 12287, 32767] {
+            let job = id(&format!("archived-job-{n}"));
+            let message = id(&format!("archived-message-{n}"));
+            let original = Digest::of_text("message-content");
+            let entry = reopened
+                .completed_input(&message, &job, &original)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                entry,
+                if n % 2 == 0 {
+                    crate::ActionKind::SetModel
+                } else {
+                    crate::ActionKind::Message
+                }
+            );
+            for (key, content) in [
+                (&job, Digest::of_text("changed")),
+                (&id("other-job"), original),
+            ] {
+                assert_eq!(
+                    reopened
+                        .completed_input(&message, key, &content)
+                        .unwrap_err()
+                        .code,
+                    crate::RadioErrorCode::Conflict
+                );
+            }
+        }
     }
 
     #[test]

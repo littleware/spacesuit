@@ -56,6 +56,11 @@ Handle blocking server requests on their live upstream request and async
 questions against their active native turn. Both surfaces close the answered
 question, while siblings remain available. Approval authority stays separate.
 
+The first accepted answer closes that exact question across independent clients.
+Release requires Codex to enforce that rule atomically when Desktop and Slack
+submit concurrently. The owner holds merge, image rebuild and deployment until
+the upstream protocol and an installed concurrency test demonstrate it.
+
 Use ordered confirmed native delivery checkpoints plus outstanding receipts.
 Preserve existing current-format attachments and uncertain operations across
 atomic compaction and restart. Never replay completed work or skip previously

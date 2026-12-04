@@ -221,7 +221,7 @@ pub enum JobState {
 }
 
 impl JobState {
-    const fn is_terminal(self) -> bool {
+    pub(crate) const fn is_terminal(self) -> bool {
         matches!(
             self,
             Self::Succeeded | Self::Failed | Self::Interrupted | Self::Cancelled | Self::Expired
@@ -364,9 +364,18 @@ pub(crate) struct PendingOwnerRequest {
     pub kind: PendingOwnerRequestKind,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum QuestionToken {
+    Locator,
+    Submission,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingInteraction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question_token: Option<QuestionToken>,
     kind: PendingInteractionKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     driver_request_ref: Option<OpaqueRef>,
@@ -460,10 +469,24 @@ struct RadioCoreSnapshot {
     native_settings_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_native_settings: Option<PendingNativeSettings>,
+    #[serde(default, skip_serializing_if = "is_zero_sequence")]
+    pub(crate) confirmed_sequence: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    has_completed_inputs: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     async_question_cards: BTreeMap<RadioId, AsyncQuestionCard>,
+}
+
+/// Settled provider input kept in the route's metadata index. Its body is never retained.
+pub(crate) struct CompletedInput {
+    pub message: RadioId,
+    pub job: RadioId,
+    pub command: Option<RadioId>,
+    pub digest: Digest,
+    pub kind: ActionKind,
+    pub outcome: JobState,
 }
 
 /// The provider-neutral, single-binding Radio authority core.
@@ -492,8 +515,14 @@ pub struct RadioCore {
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
     native_settings_revision: u64,
     pending_native_settings: Option<PendingNativeSettings>,
+    has_completed_inputs: bool,
+    pub(crate) confirmed_sequence: u64,
     conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
     pub(crate) async_question_cards: BTreeMap<RadioId, AsyncQuestionCard>,
+}
+
+fn is_zero_sequence(value: &u64) -> bool {
+    *value == 0
 }
 
 impl RadioCore {
@@ -520,6 +549,8 @@ impl RadioCore {
             pending_outbound: BTreeMap::new(),
             native_settings_revision: 0,
             pending_native_settings: None,
+            has_completed_inputs: false,
+            confirmed_sequence: 0,
             conversation_messages: BTreeMap::new(),
             async_question_cards: BTreeMap::new(),
         }
@@ -1227,7 +1258,14 @@ impl RadioCore {
     ) -> Result<AuthorizedAction, RadioError> {
         let (pending, target) =
             self.validate_pending_interaction(correlation, expected_kind, observed_at)?;
-        self.pending_interactions.remove(correlation);
+        if expected_kind == PendingInteractionKind::RequestUserInput {
+            self.pending_interactions.retain(|_, other| {
+                other.kind != expected_kind
+                    || other.driver_request_ref != pending.driver_request_ref
+            });
+        } else {
+            self.pending_interactions.remove(correlation);
+        }
         match expected_kind {
             PendingInteractionKind::Steer => Ok(AuthorizedAction::Steer(target)),
             PendingInteractionKind::Interrupt => Ok(AuthorizedAction::Interrupt(target)),
@@ -1265,6 +1303,13 @@ impl RadioCore {
                     "interactive response is unknown stale or already consumed",
                 )
             })?;
+        if pending.question_token == Some(QuestionToken::Locator) {
+            return Err(RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "open the question to obtain a submission token",
+            ));
+        }
         if observed_at.instant() >= pending.expires_at.instant() {
             return Err(RadioError::new(
                 RadioErrorCode::Expired,
@@ -1342,13 +1387,40 @@ impl RadioCore {
                         return None;
                     }
                 };
-                let request =
-                    self.authorized_pending_owner_interaction(correlation, kind, observed_at)?;
+                let request = self.owner_request_launcher(correlation, kind, observed_at)?;
                 // Supported replay can issue another token for the same request.
                 // Choose an already-current token only after exact validation.
                 seen.insert((kind, pending.driver_request_ref.as_ref()?))
                     .then_some(request)
             })
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn owner_request_launcher(
+        &self,
+        correlation: &OpaqueRef,
+        kind: PendingOwnerRequestKind,
+        observed_at: &RadioTimestamp,
+    ) -> Option<PendingOwnerRequest> {
+        if kind != PendingOwnerRequestKind::Question {
+            return self.authorized_pending_owner_interaction(correlation, kind, observed_at);
+        }
+        let pending = self.pending_interactions.get(correlation)?;
+        let target = self.exact_active_turn().ok()?;
+        if !self.workload_admission_open()
+            || pending.kind != PendingInteractionKind::RequestUserInput
+            || pending.question_token == Some(QuestionToken::Submission)
+            || pending.radio_fence != self.binding.radio_fence
+            || !pending.target.same_turn(&target)
+        {
+            return None;
+        }
+        Some(PendingOwnerRequest {
+            correlation: correlation.clone(),
+            kind,
+            target,
+            request_ref: pending.driver_request_ref.clone()?,
+        })
     }
 
     #[cfg(any(unix, test))]
@@ -1974,6 +2046,46 @@ impl RadioCore {
         )
     }
 
+    pub(crate) fn register_question_launcher(
+        &mut self,
+        correlation: OpaqueRef,
+        request: OpaqueRef,
+        qualified: bool,
+        observed_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        self.register_pending_request_user_input(
+            correlation.clone(),
+            request,
+            qualified,
+            observed_at,
+        )?;
+        self.pending_interactions
+            .get_mut(&correlation)
+            .expect("registered question")
+            .question_token = Some(QuestionToken::Locator);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn register_question_submission(
+        &mut self,
+        correlation: OpaqueRef,
+        request: OpaqueRef,
+        expires_at: RadioTimestamp,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        self.pending_interactions.retain(|_, other| {
+            other.question_token != Some(QuestionToken::Submission)
+                || other.expires_at.instant() > observed_at.instant()
+        });
+        self.register_pending_request_user_input(correlation.clone(), request, true, expires_at)?;
+        self.pending_interactions
+            .get_mut(&correlation)
+            .expect("registered question")
+            .question_token = Some(QuestionToken::Submission);
+        Ok(())
+    }
+
     pub fn register_pending_active_turn_controls(
         &mut self,
         steer_correlation: OpaqueRef,
@@ -2019,6 +2131,7 @@ impl RadioCore {
         self.pending_interactions.insert(
             steer_correlation,
             PendingInteraction {
+                question_token: None,
                 kind: PendingInteractionKind::Steer,
                 driver_request_ref: None,
                 target: target.clone(),
@@ -2030,6 +2143,7 @@ impl RadioCore {
         self.pending_interactions.insert(
             interrupt_correlation,
             PendingInteraction {
+                question_token: None,
                 kind: PendingInteractionKind::Interrupt,
                 driver_request_ref: None,
                 target,
@@ -2109,6 +2223,7 @@ impl RadioCore {
         self.pending_interactions.insert(
             correlation,
             PendingInteraction {
+                question_token: None,
                 kind,
                 driver_request_ref,
                 target,
@@ -2309,6 +2424,7 @@ impl RadioCore {
     pub(crate) fn is_unused_reservation(&self) -> bool {
         self.binding.codex_thread_ref.is_none()
             && self.thread_generation == 0
+            && !self.has_completed_inputs
             && self.logical_messages.is_empty()
             && self.jobs.is_empty()
             && self.queue.is_empty()
@@ -2520,6 +2636,8 @@ impl RadioCore {
             pending_outbound: self.pending_outbound.values().cloned().collect(),
             native_settings_revision: self.native_settings_revision,
             pending_native_settings: self.pending_native_settings.clone(),
+            has_completed_inputs: self.has_completed_inputs,
+            confirmed_sequence: self.confirmed_sequence,
             conversation_messages: self.conversation_messages.clone(),
             async_question_cards: self.async_question_cards.clone(),
         };
@@ -2656,6 +2774,8 @@ impl RadioCore {
                 || active_interaction_target
                     .as_ref()
                     .is_none_or(|active| !active.same_turn(&record.value.target))
+                || (record.value.question_token.is_some()
+                    && record.value.kind != PendingInteractionKind::RequestUserInput)
                 || matches!(
                     record.value.kind,
                     PendingInteractionKind::InnerApproval
@@ -2741,6 +2861,8 @@ impl RadioCore {
             pending_outbound,
             native_settings_revision: snapshot.native_settings_revision,
             pending_native_settings: snapshot.pending_native_settings,
+            has_completed_inputs: snapshot.has_completed_inputs,
+            confirmed_sequence: snapshot.confirmed_sequence,
             conversation_messages: snapshot.conversation_messages,
             async_question_cards: snapshot.async_question_cards,
         })
@@ -2751,12 +2873,17 @@ impl RadioCore {
         self.conversation_messages.get(id)
     }
 
+    pub(crate) fn sparse_native_sequences(&self) -> impl Iterator<Item = u64> + '_ {
+        self.conversation_messages.values().map(|(_, seq)| *seq)
+    }
+
     pub(crate) fn next_conversation_sequence(&self) -> Result<u64, RadioError> {
         self.conversation_messages
             .values()
             .map(|(_, sequence)| *sequence)
             .max()
             .unwrap_or(0)
+            .max(self.confirmed_sequence)
             .checked_add(1)
             .ok_or_else(|| {
                 RadioError::new(
@@ -2773,7 +2900,7 @@ impl RadioCore {
         digest: Digest,
         sequence: u64,
     ) -> Result<(), RadioError> {
-        if sequence == 0
+        if sequence <= self.confirmed_sequence
             || self
                 .conversation_messages
                 .get(&id)
@@ -2791,6 +2918,81 @@ impl RadioCore {
         }
         self.conversation_messages.insert(id, (digest, sequence));
         Ok(())
+    }
+
+    pub(crate) fn confirm_range(
+        &mut self,
+        entries: &[(RadioId, Digest)],
+    ) -> Result<(), RadioError> {
+        for (id, digest) in entries {
+            let (saved, sequence) = self
+                .conversation_messages
+                .remove(id)
+                .ok_or_else(|| state_integrity("confirmed native part is missing"))?;
+            if saved != *digest {
+                return Err(state_integrity("confirmed native part changed"));
+            }
+            self.confirmed_sequence = self.confirmed_sequence.max(sequence);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_completed_inputs(&self) -> bool {
+        self.has_completed_inputs
+    }
+
+    pub(crate) fn input_compaction_due(&self) -> bool {
+        self.logical_messages.len() >= 128
+    }
+
+    pub(crate) fn take_completed_inputs(
+        &mut self,
+        protected: &BTreeSet<RadioId>,
+    ) -> Vec<CompletedInput> {
+        let mut receipts = Vec::new();
+        self.logical_messages.retain(|_, record| {
+            let Some(job) = self.jobs.get(&record.job_id) else {
+                return true;
+            };
+            if !job.state.is_terminal()
+                || protected.contains(&job.job_id)
+                || self
+                    .active_turn
+                    .as_ref()
+                    .and_then(|t| t.radio_job_id.as_ref())
+                    == Some(&job.job_id)
+                || self
+                    .pending_outbound
+                    .values()
+                    .any(|pending| pending.job_id == job.job_id)
+                || self
+                    .pending_native_settings
+                    .as_ref()
+                    .is_some_and(|s| s.job_id == job.job_id)
+                || job.control_target.as_ref().is_some_and(|target| {
+                    self.active_turn
+                        .as_ref()
+                        .is_some_and(|active| target.turn_ref == active.turn_ref)
+                })
+            {
+                return true;
+            }
+            let job = self
+                .jobs
+                .remove(&record.job_id)
+                .expect("selected settled job");
+            receipts.push(CompletedInput {
+                job: job.job_id,
+                message: job.message_id,
+                command: job.command_id,
+                kind: job.action_kind,
+                outcome: job.state,
+                digest: record.content_digest.clone(),
+            });
+            false
+        });
+        self.has_completed_inputs |= !receipts.is_empty();
+        receipts
     }
 
     pub fn job(&self, job_id: &RadioId) -> Option<&RadioJob> {
@@ -3855,6 +4057,72 @@ mod tests {
                 IngestDisposition::Accepted { .. }
             ));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn expired_question_forms_reopen_and_first_slack_submission_consumes_only_its_question() {
+        use super::PendingInteractionKind::RequestUserInput;
+        use super::PendingOwnerRequestKind::Question;
+        let (mut core, _, _, before) = home_pending_core();
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let later = RadioTimestamp::new("2026-08-25T18:00:00Z").unwrap();
+        let token = |label: &str| OpaqueRef::new(format!("question-token-{label}")).unwrap();
+        let locator = token("launcher");
+        let request = token("request");
+        let sibling = token("other-launcher");
+        core.register_question_launcher(locator.clone(), request.clone(), true, before.clone())
+            .unwrap();
+        core.register_question_launcher(
+            sibling.clone(),
+            token("other-request"),
+            true,
+            before.clone(),
+        )
+        .unwrap();
+        let old = token("expired-form");
+        core.register_question_submission(old.clone(), request.clone(), expired.clone(), &before)
+            .unwrap();
+        assert!(
+            core.consume_interaction(&old, RequestUserInput, &expired)
+                .is_err()
+        );
+        assert!(
+            core.consume_interaction(&locator, RequestUserInput, &before)
+                .is_err()
+        );
+        let mut core = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(
+            core.owner_request_launcher(&locator, Question, &expired)
+                .unwrap()
+                .request_ref,
+            request
+        );
+        let first = token("fresh-form-one");
+        let second = token("fresh-form-two");
+        for permit in [&first, &second] {
+            core.register_question_submission(
+                permit.clone(),
+                request.clone(),
+                later.clone(),
+                &expired,
+            )
+            .unwrap();
+        }
+        core.consume_interaction(&first, RequestUserInput, &expired)
+            .unwrap();
+        assert!(
+            core.consume_interaction(&second, RequestUserInput, &expired)
+                .is_err()
+        );
+        assert!(
+            core.owner_request_launcher(&locator, Question, &expired)
+                .is_none()
+        );
+        assert!(
+            core.owner_request_launcher(&sibling, Question, &expired)
+                .is_some()
+        );
     }
 
     /// TC-ACC-RADIO-003: correlation expiry and baseline replay retain distinct lifetimes.

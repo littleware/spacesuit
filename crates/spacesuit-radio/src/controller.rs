@@ -55,7 +55,7 @@ pub(crate) fn provider_questions(
 }
 
 #[path = "controller_conversation.rs"]
-mod conversation;
+pub(crate) mod conversation;
 #[path = "controller_questions.rs"]
 mod questions;
 
@@ -70,6 +70,22 @@ pub trait CodexDriverPort {
     /// item are returned together, including the last part of a final answer.
     fn take_conversation_messages(&mut self) -> Vec<crate::DriverConversationMessage> {
         Vec::new()
+    }
+
+    /// Closed turns observed in authoritative history or terminal notifications.
+    /// A missing proof requests an exact read of the closed turn's ordered parts.
+    fn take_closed_conversation_turns(
+        &mut self,
+    ) -> std::collections::BTreeMap<crate::OpaqueRef, Option<Vec<(RadioId, Digest)>>> {
+        Default::default()
+    }
+
+    fn read_closed_conversation_parts(
+        &mut self,
+        _thread: &crate::OpaqueRef,
+        _turn: &crate::OpaqueRef,
+    ) -> Result<Vec<(RadioId, Digest)>, RadioError> {
+        Err(integrity("native ordered history is unavailable"))
     }
 
     fn route_binding(&self) -> &DriverRouteBinding;
@@ -219,6 +235,20 @@ impl CodexDriverPort for NativeCodexDriver {
         Self::take_conversation_messages(self)
     }
 
+    fn take_closed_conversation_turns(
+        &mut self,
+    ) -> std::collections::BTreeMap<crate::OpaqueRef, Option<Vec<(RadioId, Digest)>>> {
+        self.take_closed_turns()
+    }
+
+    fn read_closed_conversation_parts(
+        &mut self,
+        thread: &crate::OpaqueRef,
+        turn: &crate::OpaqueRef,
+    ) -> Result<Vec<(RadioId, Digest)>, RadioError> {
+        self.closed_turn_parts(thread, turn)
+    }
+
     fn request_user_input_qualified(&self) -> bool {
         Self::request_user_input_qualified(self)
     }
@@ -311,6 +341,9 @@ impl CodexDriverPort for NativeCodexDriver {
 }
 
 pub struct RadioController<D> {
+    closed_conversation_turns:
+        std::collections::BTreeMap<crate::OpaqueRef, Option<Vec<(RadioId, Digest)>>>,
+
     core: RadioCore,
     state_store: RadioStateStore,
     spool: crate::EncryptedSpool,
@@ -353,6 +386,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             driver,
             statusline: None,
             show_slack_progress: true,
+            closed_conversation_turns: Default::default(),
             provider_capabilities: None,
         })
     }
@@ -389,6 +423,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             driver,
             statusline: None,
             show_slack_progress: true,
+            closed_conversation_turns: Default::default(),
             provider_capabilities: None,
         })
     }
@@ -469,6 +504,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             driver,
             statusline: None,
             show_slack_progress,
+            closed_conversation_turns: Default::default(),
             provider_capabilities: None,
         };
         // Expiry commits with its own recoverable presentation, without driver
@@ -822,6 +858,53 @@ impl<D: CodexDriverPort> RadioController<D> {
     }
 
     /// Persist normalized ingress before returning the provider acknowledgement.
+    pub(crate) fn compact_input_receipts(&mut self) -> Result<(), RadioError> {
+        if !self.core.input_compaction_due() {
+            return Ok(());
+        }
+        let mut protected = std::collections::BTreeSet::new();
+        for scope in [SpoolScope::Ingress, SpoolScope::Inbox] {
+            protected.extend(
+                self.spool
+                    .identities(scope)?
+                    .into_iter()
+                    .map(|id| id.record_id),
+            );
+        }
+        self.state_store.compact_inputs(&mut self.core, &protected)
+    }
+
+    pub(crate) fn knows_input(
+        &self,
+        message: &RadioId,
+        job: &RadioId,
+        digest: &Digest,
+    ) -> Result<bool, RadioError> {
+        Ok(self.core.job(job).is_some() || self.completed_input(message, job, digest)?.is_some())
+    }
+
+    fn completed_input(
+        &self,
+        message: &RadioId,
+        job: &RadioId,
+        digest: &Digest,
+    ) -> Result<Option<crate::ActionKind>, RadioError> {
+        if !self.core.has_completed_inputs() {
+            return Ok(None);
+        }
+        self.state_store.completed_input(message, job, digest)
+    }
+
+    fn command_action(&self, command: &RadioId) -> Result<Option<crate::ActionKind>, RadioError> {
+        if let Some(job) = self.core.job_by_command_id(command) {
+            return Ok(Some(job.action_kind));
+        }
+        if !self.core.has_completed_inputs() {
+            return Ok(None);
+        }
+        self.state_store.completed_command(command)
+    }
+
     pub fn ingest(
         &mut self,
         envelope: ProviderInboundEnvelope,
@@ -901,7 +984,15 @@ impl<D: CodexDriverPort> RadioController<D> {
             message_id,
             content_digest,
         )? {
-            return Ok(None);
+            let Some(completed) = self.completed_input(message_id, job_id, content_digest)? else {
+                return Ok(None);
+            };
+            if !matches!(
+                completed,
+                crate::ActionKind::SetModel | crate::ActionKind::SetEffort
+            ) {
+                return Err(settings_authority_error());
+            }
         }
         Ok(Some(ProviderAcknowledgement::new(
             job_id.clone(),
@@ -958,6 +1049,31 @@ impl<D: CodexDriverPort> RadioController<D> {
         acknowledged_at: RadioTimestamp,
     ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
         self.core.validate_inbound_identity(&envelope)?;
+        if self
+            .completed_input(
+                &envelope.message_id,
+                &envelope.job_id,
+                &envelope.content_digest,
+            )?
+            .is_some()
+        {
+            let durable_id = stable_id(
+                "ingress",
+                &[envelope.job_id.as_str(), envelope.message_id.as_str()],
+            )?;
+            return Ok((
+                ProviderAcknowledgement::new(
+                    envelope.job_id,
+                    envelope.delivery_id,
+                    envelope.message_id,
+                    envelope.content_digest,
+                    durable_id,
+                    acknowledged_at,
+                    AcknowledgementDisposition::Duplicate,
+                ),
+                Vec::new(),
+            ));
+        }
         let mut candidate = self.core.clone();
         let (durable_ingress_id, disposition) = if let Some(stamp) = settings {
             let disposition = candidate.ingest_with_settings(envelope.clone(), Some(stamp))?;
@@ -1165,12 +1281,15 @@ impl<D: CodexDriverPort> RadioController<D> {
             "attachment-intent",
             &[intent.job_id.as_str(), intent.message_id.as_str()],
         )?;
-        if let AttachmentIntentStatus::Duplicate { job_id: existing } =
-            self.core.classify_attachment_intent(&intent)?
+        let status = self.core.classify_attachment_intent(&intent)?;
+        if matches!(status, AttachmentIntentStatus::Duplicate { .. })
+            || self
+                .completed_input(&message_id, &job_id, &content_digest)?
+                .is_some()
         {
             let acquire = self
                 .core
-                .job(&existing)
+                .job(&job_id)
                 .is_some_and(|job| job.state == JobState::AttachmentPending);
             return Ok((
                 ProviderAcknowledgement::new(
@@ -1911,6 +2030,15 @@ impl<D: CodexDriverPort> RadioController<D> {
         event: DriverEventEnvelope,
         observed_at: &RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        if self.core.job_by_command_id(&event.command_id).is_none()
+            && self.core.has_completed_inputs()
+            && self
+                .state_store
+                .completed_command(&event.command_id)?
+                .is_some()
+        {
+            return Ok(Vec::new());
+        }
         let command_job = self.core.job_by_command_id(&event.command_id).cloned();
         let event_target = match &event.event {
             DriverEvent::Accepted { turn } | DriverEvent::ActiveTurnObserved { turn } => Some(turn),
@@ -2057,7 +2185,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 self.ensure_active_target(target)?;
                 let correlation = self.spool.seal_interaction_correlation(request_ref)?;
-                self.core.register_pending_request_user_input(
+                self.core.register_question_launcher(
                     correlation.clone(),
                     request_ref.clone(),
                     self.driver.request_user_input_qualified(),
@@ -2550,7 +2678,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 self.ensure_active_target(target)?;
                 let correlation = self.spool.seal_interaction_correlation(request_ref)?;
-                self.core.register_pending_request_user_input(
+                self.core.register_question_launcher(
                     correlation.clone(),
                     request_ref.clone(),
                     self.driver.request_user_input_qualified(),
@@ -8225,6 +8353,101 @@ mod tests {
         assert!(!result_path.exists());
         assert_eq!(state.lock().unwrap().cleaned, 1);
     }
+    #[test]
+    fn sealed_turn_compaction_preserves_inflight_delivery_and_verifies_late_parts_after_restart() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::active());
+        controller
+            .ingest(ingress(controller.core.binding()), timestamp())
+            .unwrap();
+        controller.pump(timestamp()).unwrap();
+        let thread = controller.core.binding().codex_thread_ref.clone().unwrap();
+        let turn = opaque("sealed-native-turn");
+        let messages: Vec<_> = (0..12)
+            .map(|i| crate::DriverConversationMessage {
+                thread_ref: thread.clone(),
+                turn_ref: turn.clone(),
+                item_ref: opaque(&format!("sealed-native-item-{i}")),
+                part_index: 0,
+                role: crate::ConversationRole::Assistant,
+                final_response: true,
+                text: BoundedText::new(format!("sample {i}")).unwrap(),
+                client_message_id: None,
+            })
+            .collect();
+        // An older, still open turn keeps its individual receipt while a later closed range compacts.
+        let mut earlier = messages[0].clone();
+        earlier.turn_ref = opaque("earlier-unsealed-turn");
+        let earlier_id = super::conversation::part_proof(&earlier).unwrap().0;
+        controller
+            .stage_conversation_message(&earlier, &timestamp())
+            .unwrap()
+            .unwrap();
+        let mut staged = Vec::new();
+        for msg in &messages {
+            staged.push(
+                controller
+                    .stage_conversation_message(msg, &timestamp())
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        let parts = messages
+            .iter()
+            .map(super::conversation::part_proof)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        controller
+            .closed_conversation_turns
+            .insert(turn.clone(), Some(parts.clone()));
+        controller.compact_conversation().unwrap();
+        assert_eq!(controller.core.confirmed_sequence, 0);
+        for msg in staged {
+            controller
+                .record_delivery(
+                    &ProviderDeliveryReceipt::new(
+                        msg.presentation_id,
+                        msg.job_id,
+                        msg.command_id,
+                        DeliveryState::Delivered,
+                        Some(id("receipt")),
+                        timestamp(),
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        controller.compact_conversation().unwrap();
+        controller.core = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(controller.core.confirmed_sequence, 13);
+        assert_eq!(controller.core.next_conversation_sequence().unwrap(), 14);
+        assert_eq!(
+            controller.core.conversation_message(&earlier_id).unwrap().1,
+            1
+        );
+        assert!(controller.core.conversation_message(&parts[0].0).is_none());
+        let mut late = vec![messages[3].clone()];
+        controller
+            .closed_conversation_turns
+            .insert(turn.clone(), Some(parts.clone()));
+        controller.filter_confirmed_turns(&mut late).unwrap();
+        assert!(late.is_empty());
+        let mut changed = vec![messages[3].clone()];
+        changed[0].text = BoundedText::new("changed").unwrap();
+        controller
+            .closed_conversation_turns
+            .insert(turn, Some(parts));
+        assert_eq!(
+            controller
+                .filter_confirmed_turns(&mut changed)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+    }
+
     // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: text parity, durable identity and restart recovery.
     #[test]
     fn conversation_messages_recover_in_order_without_replaying_or_copying_content_to_state() {

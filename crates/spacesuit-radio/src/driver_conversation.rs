@@ -13,10 +13,66 @@ impl NativeCodexDriver {
         self.conversation_messages.drain(..).collect()
     }
 
+    pub(crate) fn take_closed_turns(
+        &mut self,
+    ) -> std::collections::BTreeMap<OpaqueRef, Option<Vec<(crate::RadioId, super::Digest)>>> {
+        std::mem::take(&mut self.closed_conversation_turns)
+    }
+
+    pub(crate) fn closed_turn_parts(
+        &mut self,
+        thread: &OpaqueRef,
+        turn: &OpaqueRef,
+    ) -> Result<Vec<(crate::RadioId, super::Digest)>, RadioError> {
+        let items = if self.paged_history {
+            self.read_turn_items(thread, turn.as_str())?
+        } else {
+            let response = self.request_with_timeout(
+                "thread/read",
+                serde_json::json!({"threadId":thread, "includeTurns":true}),
+                super::RESPONSE_TIMEOUT,
+            )?;
+            self.validate_thread_identity(&response, thread, "thread/read")?;
+            response["thread"]["turns"]
+                .as_array()
+                .and_then(|ts| {
+                    ts.iter()
+                        .find(|t| t["id"] == turn.as_str() && t["status"] != "inProgress")
+                })
+                .and_then(|t| t["items"].as_array())
+                .cloned()
+                .ok_or_else(|| {
+                    super::driver_error(
+                        crate::RadioErrorCode::DriverConflict,
+                        false,
+                        "closed native turn cannot be verified",
+                    )
+                })?
+        };
+        let mut parts = Vec::new();
+        for item in items {
+            for message in normalize(thread, turn.as_str(), &item)? {
+                parts.push(crate::controller::conversation::part_proof(&message)?);
+            }
+        }
+        Ok(parts)
+    }
+
+    pub(super) fn observe_full_conversation_snapshot(
+        &mut self,
+        response: &Value,
+    ) -> Result<(), RadioError> {
+        self.observe_snapshot(response, true)
+    }
+
     pub(super) fn observe_conversation_snapshot(
         &mut self,
         response: &Value,
     ) -> Result<(), RadioError> {
+        self.observe_snapshot(response, false)
+    }
+
+    fn observe_snapshot(&mut self, response: &Value, full: bool) -> Result<(), RadioError> {
         let Some((thread, _)) = self.attached_thread.as_ref() else {
             return Ok(());
         };
@@ -44,6 +100,7 @@ impl NativeCodexDriver {
                 self.pending_conversation_messages
                     .retain(|pending| pending.turn != turn_id);
             }
+            let start = history.len();
             let mut blocked = false;
             for (index, item) in items.iter().enumerate() {
                 // A read can observe the last message while tokens are still arriving.
@@ -60,6 +117,19 @@ impl NativeCodexDriver {
                 } else {
                     history.extend(normalize(&thread, turn_id, item)?);
                 }
+            }
+            if full
+                && matches!(
+                    turn["status"].as_str(),
+                    Some("completed" | "failed" | "interrupted")
+                )
+            {
+                let identities = history[start..]
+                    .iter()
+                    .map(crate::controller::conversation::part_proof)
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.closed_conversation_turns
+                    .insert(OpaqueRef::new(turn_id)?, Some(identities));
             }
         }
         // Responses may race live notifications. Replay native order before those

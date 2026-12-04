@@ -49,12 +49,6 @@ mod conversation;
 #[path = "driver_history.rs"]
 mod history;
 
-/// Inert normalized content; eligibility always comes from current request authority.
-pub(crate) enum PendingRequestDisplay {
-    Approval(BoundedText),
-    Questions(Vec<InteractiveQuestion>),
-}
-
 pub(crate) struct PendingDisplayBudget {
     bytes: AtomicUsize,
 }
@@ -93,62 +87,19 @@ impl Drop for PendingDisplayLease {
 }
 
 pub(crate) struct RetainedPendingRequestDisplay {
-    payload: PendingRequestDisplay,
+    pub(crate) text: BoundedText,
     expires_at: Instant,
     _lease: PendingDisplayLease,
 }
 
-impl RetainedPendingRequestDisplay {
-    #[cfg(any(unix, test))]
-    pub(crate) fn payload(&self) -> &PendingRequestDisplay {
-        &self.payload
+fn question_preview(text: &BoundedText) -> String {
+    let mut chars = text.as_str().chars();
+    let mut preview: String = chars.by_ref().take(240).collect();
+    if chars.next().is_some() {
+        preview.pop();
+        preview.push('…');
     }
-
-    fn allocation_bytes(&self) -> Option<usize> {
-        match &self.payload {
-            PendingRequestDisplay::Approval(text) => Some(text.as_str().len()),
-            PendingRequestDisplay::Questions(questions) => {
-                question_display_allocation(questions, questions.capacity())
-            }
-        }
-    }
-}
-
-fn question_display_allocation(
-    questions: &[InteractiveQuestion],
-    capacity: usize,
-) -> Option<usize> {
-    questions.iter().try_fold(
-        capacity.checked_mul(size_of::<InteractiveQuestion>())?,
-        |bytes, question| {
-            bytes
-                .checked_add(question.question_id.as_str().len())?
-                .checked_add(question.text.as_str().len())?
-                .checked_add(
-                    question
-                        .options
-                        .capacity()
-                        .checked_mul(size_of::<BoundedText>())?,
-                )?
-                .checked_add(question.options.iter().try_fold(0_usize, |bytes, option| {
-                    bytes.checked_add(option.as_str().len())
-                })?)?
-                .checked_add(match &question.choice_details {
-                    None => 0,
-                    Some(details) => details.option_descriptions.iter().try_fold(
-                        details
-                            .option_descriptions
-                            .capacity()
-                            .checked_mul(size_of::<Option<BoundedText>>())?,
-                        |bytes, description| {
-                            bytes.checked_add(
-                                description.as_ref().map_or(0, |text| text.as_str().len()),
-                            )
-                        },
-                    )?,
-                })
-        },
-    )
+    preview
 }
 
 #[cfg(unix)]
@@ -859,6 +810,7 @@ impl PendingQuestionAnswer {
 
 #[derive(Clone)]
 struct PendingRequest {
+    question_preview: Option<String>,
     upstream_id: Value,
     kind: PendingRequestKind,
     target: TurnTarget,
@@ -1013,11 +965,13 @@ pub struct NativeCodexDriver {
     remote_pairing_result: Option<Result<RemoteSetupUpdate, RadioError>>,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
+    question_replay: Option<(OpaqueRef, Option<Vec<InteractiveQuestion>>)>,
     pending_display_budget: Option<Arc<PendingDisplayBudget>>,
     pending_display_usage: Arc<Mutex<PendingDisplayUsage>>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     conversation_messages: VecDeque<crate::DriverConversationMessage>,
     pending_conversation_messages: VecDeque<conversation::PendingConversationMessage>,
+    closed_conversation_turns: BTreeMap<OpaqueRef, Option<Vec<(RadioId, Digest)>>>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
     new_thread_permissions: Option<String>,
@@ -1086,6 +1040,25 @@ impl NativeCodexDriver {
             .then(|| Arc::clone(display))
     }
 
+    #[cfg(unix)]
+    pub(crate) fn pending_question_preview(
+        &self,
+        request: &OpaqueRef,
+        target: &TurnTarget,
+    ) -> Option<&str> {
+        let pending = self.pending.get(request)?;
+        (self.target_is_active(target)
+            && pending.target == *target
+            && !matches!(
+                pending.kind,
+                PendingRequestKind::AsyncQuestion(
+                    AsyncQuestionState::Answered | AsyncQuestionState::Submitted
+                )
+            ))
+        .then_some(pending.question_preview.as_deref())
+        .flatten()
+    }
+
     fn expire_pending_request_displays(&mut self, now: Instant) {
         for pending in self.pending.values_mut() {
             if pending.display.as_ref().is_some_and(|display| {
@@ -1100,12 +1073,11 @@ impl NativeCodexDriver {
         }
     }
 
-    fn retain_pending_display(
+    fn retain_approval_display(
         &self,
-        bytes: Option<usize>,
-        payload: impl FnOnce() -> PendingRequestDisplay,
+        text: &BoundedText,
     ) -> Option<Arc<RetainedPendingRequestDisplay>> {
-        let bytes = bytes?;
+        let bytes = text.as_str().len();
         let hub = self.pending_display_budget.as_ref()?;
         let mut usage = self.pending_display_usage.lock().ok()?;
         let driver_bytes = usage.bytes.checked_add(bytes)?;
@@ -1128,16 +1100,11 @@ impl NativeCodexDriver {
             bytes,
         };
         let retained = RetainedPendingRequestDisplay {
-            payload: payload(),
+            text: text.clone(),
             expires_at: Instant::now() + PENDING_DISPLAY_TTL,
             _lease: lease,
         };
-        // Vec cloning retains at most the source capacities charged above.
-        debug_assert!(
-            retained
-                .allocation_bytes()
-                .is_some_and(|actual| actual <= bytes)
-        );
+        debug_assert_eq!(retained.text.as_str().len(), bytes);
         Some(Arc::new(retained))
     }
 
@@ -1866,11 +1833,13 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            question_replay: None,
             pending_display_budget: None,
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             conversation_messages: VecDeque::new(),
             pending_conversation_messages: VecDeque::new(),
+            closed_conversation_turns: Default::default(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: None,
@@ -4241,6 +4210,9 @@ impl NativeCodexDriver {
     fn terminal_event(&mut self, params: &Value) -> Result<DriverEventEnvelope, RadioError> {
         self.require_terminal_identity(params)?;
         let thread_ref = self.active_thread_ref()?;
+        self.closed_conversation_turns
+            .entry(self.active_target()?.turn_ref)
+            .or_insert(None);
         if let Some(turn) = params.get("turn") {
             self.observe_peer_turn(&thread_ref, turn);
         }
@@ -4397,6 +4369,12 @@ impl NativeCodexDriver {
         let request_ref = opaque_request_ref(&upstream_id, method, &target)?;
         if let Some(pending) = self.pending.get(&request_ref) {
             if pending.content_digest == content_digest {
+                if method == "item/tool/requestUserInput"
+                    && let Some((expected, captured)) = &mut self.question_replay
+                    && *expected == request_ref
+                {
+                    *captured = Some(Self::normalize_native_questions(&params)?.0);
+                }
                 return Ok(None);
             }
             return Err(driver_error(
@@ -4433,12 +4411,11 @@ impl NativeCodexDriver {
                     })
                 } else {
                     let text = approval_text(&params);
-                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
-                        PendingRequestDisplay::Approval(text.clone())
-                    });
+                    let display = self.retain_approval_display(&text);
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
+                            question_preview: None,
                             upstream_id,
                             kind: PendingRequestKind::CommandApproval,
                             target: target.clone(),
@@ -4466,12 +4443,11 @@ impl NativeCodexDriver {
                     })
                 } else {
                     let text = approval_text(&params);
-                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
-                        PendingRequestDisplay::Approval(text.clone())
-                    });
+                    let display = self.retain_approval_display(&text);
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
+                            question_preview: None,
                             upstream_id,
                             kind: PendingRequestKind::FileApproval,
                             target: target.clone(),
@@ -4533,6 +4509,36 @@ impl NativeCodexDriver {
                 "native structured questions are unavailable",
             ));
         }
+        let (normalized, constraints) = Self::normalize_native_questions(&params)?;
+        self.pending.insert(
+            request_ref.clone(),
+            PendingRequest {
+                question_preview: normalized.first().map(|q| question_preview(&q.text)),
+                upstream_id,
+                kind: PendingRequestKind::RequestUserInput {
+                    questions: constraints,
+                },
+                target: target.clone(),
+                content_digest,
+                display: None,
+            },
+        );
+        self.event_for_active(DriverEvent::RequestUserInput {
+            target,
+            request_ref,
+            questions: normalized,
+        })
+    }
+
+    fn normalize_native_questions(
+        params: &Value,
+    ) -> Result<
+        (
+            Vec<InteractiveQuestion>,
+            BTreeMap<RadioId, PendingQuestionAnswer>,
+        ),
+        RadioError,
+    > {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct NativeQuestion {
@@ -4630,27 +4636,70 @@ impl NativeCodexDriver {
                 choice_details,
             });
         }
-        let display = self.retain_pending_display(
-            question_display_allocation(&normalized, normalized.capacity()),
-            || PendingRequestDisplay::Questions(normalized.clone()),
-        );
-        self.pending.insert(
-            request_ref.clone(),
-            PendingRequest {
-                upstream_id,
-                kind: PendingRequestKind::RequestUserInput {
-                    questions: constraints,
-                },
-                target: target.clone(),
-                content_digest,
-                display,
-            },
-        );
-        self.event_for_active(DriverEvent::RequestUserInput {
-            target,
-            request_ref,
-            questions: normalized,
-        })
+        Ok((normalized, constraints))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn current_blocking_question(
+        &mut self,
+        request: &OpaqueRef,
+        target: &TurnTarget,
+    ) -> Result<Option<Vec<InteractiveQuestion>>, RadioError> {
+        if !self.request_user_input_qualified()
+            || !self.target_is_active(target)
+            || !self.pending.get(request).is_some_and(|p| {
+                p.target == *target && matches!(p.kind, PendingRequestKind::RequestUserInput { .. })
+            })
+        {
+            return Ok(None);
+        }
+        let thread = self.active_thread_ref()?;
+        let mut params = json!({"threadId":thread});
+        if self.paged_history {
+            params["excludeTurns"] = json!(true);
+        }
+        self.question_replay = Some((request.clone(), None));
+        let result = (|| {
+            let resumed = self.request_with_timeout("thread/resume", params, RESPONSE_TIMEOUT)?;
+            self.validate_thread_identity(&resumed, &thread, "thread/resume")?;
+            let deadline = Instant::now() + RESPONSE_TIMEOUT;
+            while self
+                .question_replay
+                .as_ref()
+                .is_some_and(|(_, questions)| questions.is_none())
+                && self.pending.contains_key(request)
+                && self.target_is_active(target)
+            {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                match self.wire.poll()? {
+                    WirePoll::Idle => thread::sleep(Duration::from_millis(2)),
+                    WirePoll::Closed => {
+                        return Err(driver_error(
+                            RadioErrorCode::DriverSession,
+                            true,
+                            "app-server disconnected during question replay",
+                        ));
+                    }
+                    WirePoll::Message(message) => {
+                        if let Some(event) = self.process_unsolicited(message)? {
+                            self.buffered_events.push_back(event);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let captured = self
+            .question_replay
+            .take()
+            .and_then(|(_, questions)| questions);
+        result?;
+        Ok(
+            captured
+                .filter(|_| self.target_is_active(target) && self.pending.contains_key(request)),
+        )
     }
 
     fn fail_request_user_input(
@@ -4795,7 +4844,7 @@ impl NativeCodexDriver {
             self.request_with_timeout(method, params, RESPONSE_TIMEOUT)?
         };
         if matches!(method, "thread/read" | "thread/resume") {
-            self.observe_conversation_snapshot(&result)?;
+            self.observe_full_conversation_snapshot(&result)?;
             self.observe_async_snapshot(&result)?;
         }
         Ok(result)
@@ -4940,11 +4989,13 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            question_replay: None,
             pending_display_budget: Some(PendingDisplayBudget::new()),
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             conversation_messages: VecDeque::new(),
             pending_conversation_messages: VecDeque::new(),
+            closed_conversation_turns: Default::default(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: Some(":danger-full-access".to_owned()),
@@ -8010,6 +8061,7 @@ mod tests {
         driver.pending.insert(
             OpaqueRef::new("pending-request-1").unwrap(),
             PendingRequest {
+                question_preview: None,
                 upstream_id: json!(77),
                 kind: PendingRequestKind::CommandApproval,
                 target,
@@ -8232,10 +8284,7 @@ mod tests {
         let display = driver
             .pending_request_display(&request_ref, &target)
             .unwrap();
-        assert!(
-            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
-            if text.as_str() == "approve?")
-        );
+        assert_eq!(display.text.as_str(), "approve?");
         let resolved = driver.poll_event().unwrap().unwrap();
         assert!(matches!(
             resolved.event,
@@ -8385,6 +8434,57 @@ mod tests {
             }
         ));
         assert_eq!(wire.lock().unwrap().outbound.len(), sent.len());
+    }
+
+    #[test]
+    fn ninth_question_opens_from_native_source_after_display_cache_is_full() {
+        let (mut driver, wire, target) = home_pending_driver();
+        for n in 0..super::MAX_PENDING_DISPLAYS {
+            home_approval_ref(&mut driver, n, "Approve once?");
+        }
+        let questions = (1..=12)
+            .map(|i| json!({"title": format!("Question {i}"), "options":["A","B"]}))
+            .collect::<Vec<_>>();
+        let raw = json!({"type":"agentMessage","id":"many-questions","delivery":"async","completedAtMs":1,"questions":questions});
+        let snapshot = json!({"thread":{"id":"home-display-thread","status":{"type":"active"},
+            "turns":[{"id":target.turn_ref,"status":"inProgress","items":[raw]}]}});
+        driver.observe_async_snapshot(&snapshot).unwrap();
+        let DriverEvent::AsyncQuestion { request_ref, .. } = &driver.buffered_events[8].event
+        else {
+            panic!("missing ninth question")
+        };
+        let request = request_ref.clone();
+        assert!(driver.pending_request_display(&request, &target).is_none());
+        let seq = driver.next_request_id;
+        wire.lock()
+            .unwrap()
+            .inbound
+            .push_back(json!({"id":format!("spacesuit-radio-{seq}"),"result":snapshot}));
+        let (_, opened) = driver
+            .current_async_question(&target, &request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(opened.text.as_str(), "Question 9");
+        assert_eq!(
+            opened
+                .options
+                .iter()
+                .map(|o| o.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert!(opened.choice_details.unwrap().allow_other);
+        assert_eq!(
+            driver
+                .pending
+                .values()
+                .filter(|request| matches!(
+                    request.kind,
+                    super::PendingRequestKind::AsyncQuestion(super::AsyncQuestionState::Open)
+                ))
+                .count(),
+            12
+        );
     }
 
     #[test]
@@ -8599,6 +8699,37 @@ mod tests {
             "questions":[{"id":"choice","question":"Choose a color","isSecret":false,"isOther":allow_other,
                 "options":[{"label":"Cobalt","description":"Cool blue"},{"label":"Amber","description":"Warm orange"}]}]
         }})
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocking_question_replay_recovers_only_the_selected_form() {
+        let (mut driver, wire, target) = home_pending_driver();
+        let question = home_question_request(true);
+        let observed = driver
+            .process_server_request(question.clone())
+            .unwrap()
+            .unwrap();
+        let DriverEvent::RequestUserInput { request_ref, .. } = observed.event else {
+            panic!("expected question");
+        };
+        driver.pending.get_mut(&request_ref).unwrap().display = None;
+        let seq = driver.next_request_id;
+        wire.lock().unwrap().inbound.extend([json!({"id":format!("spacesuit-radio-{seq}"),"result":{"thread":{"id":"home-display-thread"}}}), question]);
+        let fields = driver
+            .current_blocking_question(&request_ref, &target)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fields[0].options[1].as_str(), "Amber");
+        assert!(fields[0].choice_details.as_ref().unwrap().allow_other);
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
+        assert!(driver.buffered_events.is_empty());
+        let sent = &wire.lock().unwrap().outbound;
+        assert_eq!(sent.last().unwrap()["method"], "thread/resume");
     }
 
     #[test]
@@ -8833,17 +8964,15 @@ mod tests {
         else {
             panic!("expected a question request");
         };
-        let display = driver
-            .pending_request_display(&request_ref, &target)
-            .unwrap();
-        let super::PendingRequestDisplay::Questions(retained) = display.payload() else {
-            panic!("expected retained questions");
-        };
-        assert_eq!(retained, &questions);
+        assert_eq!(questions[0].options[1].as_str(), "Pause");
+        assert_eq!(
+            driver.pending_question_preview(&request_ref, &target),
+            Some("Choose the next step?")
+        );
         let approval_display = driver.pending_request_display(&approval, &target).unwrap();
-        assert!(
-            matches!(approval_display.payload(), super::PendingRequestDisplay::Approval(text)
-            if text.as_str() == "Supplied reason: inspect <item> & continue?")
+        assert_eq!(
+            approval_display.text.as_str(),
+            "Supplied reason: inspect <item> & continue?"
         );
         let again = driver.pending_request_display(&approval, &target).unwrap();
         assert!(Arc::ptr_eq(&approval_display, &again));
@@ -8980,10 +9109,7 @@ mod tests {
             .driver()
             .pending_request_display(&request.request_ref, &target)
             .unwrap();
-        assert!(
-            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
-            if text.as_str() == TEXT)
-        );
+        assert_eq!(display.text.as_str(), TEXT);
         let persisted = RadioStateStore::open(&state_path)
             .unwrap()
             .read()
@@ -9068,9 +9194,9 @@ mod tests {
         assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
     }
 
-    /// TC-ACC-RADIO-003: UTF-8 bytes and vector storage participate in admission.
+    /// TC-ACC-RADIO-003: retained approval text is charged by UTF-8 bytes.
     #[test]
-    fn home_pending_display_byte_limit_includes_utf8_and_collection_allocation() {
+    fn home_pending_approval_display_byte_limit_includes_utf8() {
         let (mut driver, _, target) = home_pending_driver();
         let text = "🪐".repeat(65_536);
         let maximum = home_approval_ref(&mut driver, 1, &text);
@@ -9079,37 +9205,6 @@ mod tests {
         let overflow = home_approval_ref(&mut driver, 2, "a");
         assert!(driver.pending_request_display(&overflow, &target).is_none());
         assert!(driver.pending_request_display(&maximum, &target).is_some());
-        let options = vec![
-            BoundedText::new("é").unwrap(),
-            BoundedText::new("🪐").unwrap(),
-        ];
-        let questions = vec![crate::InteractiveQuestion {
-            choice_details: None,
-            question_id: id("q1"),
-            text: BoundedText::new("選択").unwrap(),
-            response_mode: crate::QuestionResponseMode::SingleChoice,
-            options,
-        }];
-        let expected = questions.capacity() * size_of::<crate::InteractiveQuestion>()
-            + questions[0].options.capacity() * size_of::<BoundedText>()
-            + 2
-            + 6
-            + 2
-            + 4;
-        assert_eq!(
-            super::question_display_allocation(&questions, questions.capacity()),
-            Some(expected)
-        );
-        let mut cloned = false;
-        assert!(
-            driver
-                .retain_pending_display(Some(expected), || {
-                    cloned = true;
-                    super::PendingRequestDisplay::Questions(questions)
-                })
-                .is_none()
-        );
-        assert!(!cloned);
         assert_eq!(driver.pending.len(), 2);
     }
 
@@ -9124,13 +9219,7 @@ mod tests {
             driver
                 .set_pending_display_budget(Arc::clone(&budget))
                 .unwrap();
-            displays.push(
-                driver
-                    .retain_pending_display(Some(payload.as_str().len()), || {
-                        super::PendingRequestDisplay::Approval(payload.clone())
-                    })
-                    .unwrap(),
-            );
+            displays.push(driver.retain_approval_display(&payload).unwrap());
         }
         assert_eq!(
             budget.bytes.load(super::Ordering::Relaxed),
@@ -9140,22 +9229,10 @@ mod tests {
         extra
             .set_pending_display_budget(Arc::clone(&budget))
             .unwrap();
-        let mut cloned = false;
-        assert!(
-            extra
-                .retain_pending_display(Some(1), || {
-                    cloned = true;
-                    super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
-                })
-                .is_none()
-        );
-        assert!(!cloned);
+        let smallest = BoundedText::new("a").unwrap();
+        assert!(extra.retain_approval_display(&smallest).is_none());
         displays.pop();
-        let admitted = extra
-            .retain_pending_display(Some(1), || {
-                super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
-            })
-            .unwrap();
+        let admitted = extra.retain_approval_display(&smallest).unwrap();
         drop(displays);
         assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 1);
         drop(admitted);
@@ -9392,6 +9469,7 @@ mod tests {
         driver.pending.insert(
             OpaqueRef::new("pending-request-preserved").unwrap(),
             PendingRequest {
+                question_preview: None,
                 upstream_id: json!(77),
                 kind: PendingRequestKind::CommandApproval,
                 target: target.clone(),

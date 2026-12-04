@@ -2,6 +2,38 @@ use super::*;
 use crate::OpaqueRef;
 
 impl<D: CodexDriverPort> RadioController<D> {
+    #[cfg(unix)]
+    pub(crate) fn issue_question_submission(
+        &mut self,
+        locator: &OpaqueRef,
+        request: &OpaqueRef,
+        observed_at: &RadioTimestamp,
+    ) -> Result<OpaqueRef, RadioError> {
+        let eligible = self.core.owner_request_launcher(
+            locator,
+            crate::state::PendingOwnerRequestKind::Question,
+            observed_at,
+        );
+        if eligible.is_none_or(|entry| entry.request_ref != *request) {
+            return Err(RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "question is no longer open",
+            ));
+        }
+        let token = self.spool.seal_interaction_correlation(request)?;
+        let mut next = self.core.clone();
+        next.register_question_submission(
+            token.clone(),
+            request.clone(),
+            expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+            observed_at,
+        )?;
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(token)
+    }
+
     pub(super) fn stage_async_question(
         &mut self,
         target: &TurnTarget,
@@ -23,7 +55,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         let questions = provider_questions(questions)?;
         let previous = self.core.clone();
         let correlation = self.spool.seal_interaction_correlation(request)?;
-        self.core.register_pending_request_user_input(
+        self.core.register_question_launcher(
             correlation.clone(),
             request.clone(),
             true,
