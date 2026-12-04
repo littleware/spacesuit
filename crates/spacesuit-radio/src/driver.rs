@@ -8545,7 +8545,7 @@ mod tests {
                     "params":{"threadId":thread,"readState":"read"}}));
                 wire.inbound
                     .push_back(json!({"method":"thread/goal/cleared",
-                    "params":{"threadId":"another-thread"}}));
+                    "params":{"threadId":"019c1234-1234-7000-8000-123456789abc"}}));
             }
             wire.inbound.push_back(json!({"method":"item/completed","params":{
                 "threadId":thread,"turnId":target.turn_ref,"item":{"type":"userMessage",
