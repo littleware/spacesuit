@@ -34,6 +34,11 @@ and a retry or an already-stale form produces no additional message.
 Complete the long-thread Slack/Desktop qualification on the installed Codex
 protocol. The December 3 upstream release hold is superseded.
 
+On an active task, queue ordinary native notifications ahead of a Desktop
+answer. Exercise bounded driver work per route, verify the individual Slack
+card edit and measure its delay from native acceptance. Use the installed
+Desktop controls for the live submission.
+
 **T007/T013 issue 113 replay (2026-09-22):** Correct same-route recovery of a
 proven dispatched turn across refreshed plan/driver observations. Test retained
 active work, terminal delivery, repeated recovery, crossed targets and refusal

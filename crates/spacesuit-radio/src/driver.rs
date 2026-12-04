@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{Read, Write},
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -30,6 +31,8 @@ use crate::{
 };
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_BACKGROUND_FRAMES_PER_POLL: usize = 64;
+const BACKGROUND_FRAME_TIME_SLICE: Duration = Duration::from_millis(20);
 const ENVIRONMENT_ATTACHMENT_ROOT: &str = "/run/spacesuit/radio/inbox/";
 const MAX_STATUSLINE_ITEMS: usize = 32;
 const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
@@ -3698,29 +3701,55 @@ impl NativeCodexDriver {
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
         }
-        match self.wire.poll()? {
-            WirePoll::Idle => Ok(None),
-            WirePoll::Closed => Err(driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server transport closed",
-            )),
-            WirePoll::Message(value) => self.process_unsolicited(value),
+        // A frame ignored by this route can precede an already-queued answer.
+        // Yield after a bounded slice so another route or Slack control gets a turn.
+        let deadline = Instant::now() + BACKGROUND_FRAME_TIME_SLICE;
+        for _ in 0..MAX_BACKGROUND_FRAMES_PER_POLL {
+            match self.wire.poll()? {
+                WirePoll::Idle => break,
+                WirePoll::Closed => {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        true,
+                        "app-server transport closed",
+                    ));
+                }
+                WirePoll::Message(value) => {
+                    if let ControlFlow::Break(event) = self.handle_unsolicited_frame(value)? {
+                        return Ok(event);
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
         }
+        Ok(None)
     }
 
     fn process_unsolicited(
         &mut self,
         value: Value,
     ) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        Ok(self
+            .handle_unsolicited_frame(value)?
+            .break_value()
+            .flatten())
+    }
+
+    /// Continue only when the frame carried no work for this controller.
+    fn handle_unsolicited_frame(
+        &mut self,
+        value: Value,
+    ) -> Result<ControlFlow<Option<DriverEventEnvelope>>, RadioError> {
         if self.process_remote_pairing_response(&value) {
-            return Ok(None);
+            return Ok(ControlFlow::Break(None));
         }
         if value.get("method").is_some() && value.get("id").is_some() {
-            return self.process_server_request(value);
+            return self.process_server_request(value).map(ControlFlow::Break);
         }
         let Some(method) = value.get("method").and_then(Value::as_str) else {
-            return Ok(None);
+            return Ok(ControlFlow::Continue(()));
         };
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
@@ -3735,7 +3764,7 @@ impl NativeCodexDriver {
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
             "turn/started" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let turn_ref = opaque_at(
                     &params,
@@ -3747,7 +3776,7 @@ impl NativeCodexDriver {
                 }
                 if let Some(active) = self.active.as_ref() {
                     if active.target.turn_ref == turn_ref {
-                        return Ok(None);
+                        return Ok(ControlFlow::Break(None));
                     }
                     return Err(driver_error(
                         RadioErrorCode::DriverConflict,
@@ -3800,7 +3829,7 @@ impl NativeCodexDriver {
             }
             "thread/status/changed" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let status =
                     ObservedThreadStatus::parse(params.get("status").ok_or_else(|| {
@@ -3820,7 +3849,7 @@ impl NativeCodexDriver {
             }
             "thread/name/updated" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let title = match params.get("name") {
                     None | Some(Value::Null) => None,
@@ -3843,7 +3872,7 @@ impl NativeCodexDriver {
             }
             "thread/goal/updated" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let goal = params
                     .get("goal")
@@ -3913,13 +3942,14 @@ impl NativeCodexDriver {
                             target,
                             goal_updated_at: updated_at,
                         })
-                        .map(Some);
+                        .map(Some)
+                        .map(ControlFlow::Break);
                 }
                 Ok(None)
             }
             "thread/goal/cleared" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 // Resume also reports the absence of a goal. Reobserving that
                 // absence does not establish new task activity.
@@ -3934,7 +3964,7 @@ impl NativeCodexDriver {
             }
             "thread/tokenUsage/updated" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let turn_id = params
                     .get("turnId")
@@ -3967,7 +3997,7 @@ impl NativeCodexDriver {
             }
             "serverRequest/resolved" => {
                 let Some(_) = self.attached_notification_thread(&params)? else {
-                    return Ok(None);
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let request_id = params.get("requestId").ok_or_else(|| {
                     driver_error(
@@ -3987,7 +4017,8 @@ impl NativeCodexDriver {
                             target: pending.target,
                             request_ref,
                         })
-                        .map(Some);
+                        .map(Some)
+                        .map(ControlFlow::Break);
                 }
                 Ok(None)
             }
@@ -4073,7 +4104,7 @@ impl NativeCodexDriver {
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
                 {
-                    return Ok(None);
+                    return Ok(ControlFlow::Break(None));
                 }
                 let target = self.active_target()?;
                 let thread_ref = self.active_thread_ref()?;
@@ -4107,8 +4138,9 @@ impl NativeCodexDriver {
                 }
                 Ok(Some(event))
             }
-            _ => Ok(None),
+            _ => return Ok(ControlFlow::Continue(())),
         }
+        .map(ControlFlow::Break)
     }
 
     fn process_thread_settings_updated(
@@ -8485,6 +8517,55 @@ mod tests {
                 .count(),
             12
         );
+    }
+
+    #[test]
+    fn desktop_answer_behind_unprojected_notifications_yields_and_closes_its_question() {
+        let (mut driver, wire, target) = home_pending_driver();
+        let thread = "home-display-thread";
+        let question = json!({"id":"open-question","type":"agentMessage","delivery":"async",
+            "completedAtMs":1,"questions":[{"title":"Which tree?"}]});
+        driver
+            .observe_async_snapshot(&json!({"thread":{"id":thread,"turns":[{
+                "id":target.turn_ref,"status":"inProgress","items":[question]
+            }]}}))
+            .unwrap();
+        let open = driver.buffered_events.pop_front().unwrap();
+        let DriverEvent::AsyncQuestion { request_ref, .. } = open.event else {
+            panic!("expected an open question");
+        };
+        let reply = json!([{"questionItemId": serde_json::to_string(
+            &("request_user_input_async","open-question",0)).unwrap(),
+            "question":"Which tree?","answer":"Cedar"}]);
+        {
+            let mut wire = wire.lock().unwrap();
+            for _ in 0..160 {
+                wire.inbound
+                    .push_back(json!({"method":"thread/readState/changed",
+                    "params":{"threadId":thread,"readState":"read"}}));
+                wire.inbound
+                    .push_back(json!({"method":"thread/goal/cleared",
+                    "params":{"threadId":"019c1234-1234-7000-8000-123456789abc"}}));
+            }
+            wire.inbound.push_back(json!({"method":"item/completed","params":{
+                "threadId":thread,"turnId":target.turn_ref,"item":{"type":"userMessage",
+                "id":"desktop-reply","content":[{"type":"text","text":format!(
+                    "<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>")}]}}}));
+        }
+        assert!(driver.poll_event().unwrap().is_none());
+        let remaining = wire.lock().unwrap().inbound.len();
+        assert!(
+            remaining > 0 && remaining < 320,
+            "yield after processing a batch"
+        );
+        for _ in 0..32 {
+            if let Some(event) = driver.poll_event().unwrap()
+                && matches!(event.event, DriverEvent::ServerRequestResolved { request_ref: r, .. } if r == request_ref)
+            {
+                return;
+            }
+        }
+        panic!("the queued Desktop answer did not close its question");
     }
 
     #[test]

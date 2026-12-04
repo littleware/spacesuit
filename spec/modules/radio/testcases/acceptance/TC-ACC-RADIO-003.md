@@ -35,7 +35,11 @@ history and both clients; observe other-route responsiveness. Hold nine or
 more native questions open, answer the ninth and a sibling by choice/write-in,
 resolve another in Desktop and submit a stale form. Verify individual card
 closure, Home reachability, current request authority after expiry, and
-unchanged sibling questions. Test old-format-compatible checkpoint adoption,
+unchanged sibling questions. Put a burst of already-received streaming and
+unrelated notifications ahead of a Desktop answer. Verify the driver drains
+that backlog in bounded batches and yields to other routes between batches.
+Measure the actual Slack card edit from the native answer timestamp.
+Test old-format-compatible checkpoint adoption,
 a crash before and after compaction, late duplicates and content conflicts.
 The prior limit tests below describe optional cache/approval behavior only.
 
