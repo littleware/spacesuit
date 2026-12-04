@@ -110,7 +110,11 @@ impl<D: CodexDriverPort> RadioController<D> {
             && message.client_message_id.as_ref().is_some_and(|client_id| {
                 RadioId::new(client_id.as_str())
                     .ok()
-                    .is_some_and(|command| self.core.job_by_command_id(&command).is_some())
+                    .is_some_and(|command| {
+                        self.core.job_by_command_id(&command).is_some_and(|job| {
+                            job.action_kind != crate::ActionKind::RequestUserInputResponse
+                        })
+                    })
             });
         let result = if echo {
             self.state_store.write(&self.core).map(|()| None)

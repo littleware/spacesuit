@@ -261,6 +261,13 @@ Radio mutation generation, expiry, and frozen outer plan. Ordinary text remains 
 prompt or follow-up and never approves anything. Model-authored Slack controls
 never authorize actions or mentions.
 
+When Codex asks an asynchronous question, open **Answer questions** on its card
+in the Slack task thread. Select one of the offered choices or use **Your own
+answer** to enter text, then select **Submit**. A question without choices
+opens a text field. The answer appears in the same Codex Desktop chat while
+the turn is running. Answering in either client closes that question in both.
+If Codex asks several questions, each has its own card.
+
 While a turn is active, ordinary new messages queue in accepted local order.
 They are never injected into a running terminal process. Fixed
 controller-authored Steer and Interrupt controls target only the exact active

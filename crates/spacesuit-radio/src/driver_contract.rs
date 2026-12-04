@@ -1168,6 +1168,11 @@ pub enum DriverEvent {
         request_ref: OpaqueRef,
         questions: Vec<InteractiveQuestion>,
     },
+    AsyncQuestion {
+        target: TurnTarget,
+        request_ref: OpaqueRef,
+        questions: Vec<InteractiveQuestion>,
+    },
     ThreadList {
         threads: Vec<DriverThreadRecord>,
         complete: bool,
@@ -1253,6 +1258,7 @@ impl DriverEvent {
             | Self::GoalBlocked { target: turn, .. }
             | Self::InnerApprovalRequest { target: turn, .. }
             | Self::RequestUserInput { target: turn, .. }
+            | Self::AsyncQuestion { target: turn, .. }
             | Self::ControlResult { target: turn, .. }
             | Self::ServerRequestResult { target: turn, .. }
             | Self::ServerRequestResolved { target: turn, .. }
@@ -1263,7 +1269,7 @@ impl DriverEvent {
 
     fn validate(&self) -> Result<(), RadioError> {
         match self {
-            Self::RequestUserInput { questions, .. } => {
+            Self::RequestUserInput { questions, .. } | Self::AsyncQuestion { questions, .. } => {
                 if !(1..=32).contains(&questions.len()) {
                     return Err(invalid(
                         RadioErrorCode::DriverAuthority,

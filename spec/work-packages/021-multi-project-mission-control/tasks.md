@@ -893,6 +893,24 @@ cleanup. Final trusted review and merge remain pending. The separately
 observed Codex updater quiescence defect belongs to WP-006 T008; physical
 mobile and aggregate gates remain outside this result.
 
+### T019 continuation — async questions in Spacesuit and Desktop
+
+1. Validate the owner-approved driver and provider amendment under the existing
+   T019 gates.
+2. Implement typed question observation, selected/custom answers, authoritative
+   reconciliation, and retirement of the exact provider card.
+3. Test stale, crossed, duplicate and recovered observations, long choices,
+   multiple questions, and existing blocking question behavior. Run formatting,
+   workspace tests, strict Clippy and full trusted specification tooling validation.
+4. In disposable work, answer once by selecting an option and once with original
+   text in Slack. Inspect the same Desktop chat for the corresponding answers,
+   continued work and closed question. Answer from Desktop and inspect Slack
+   closure. Record the actual clients and any unobserved step in the WP result.
+
+The November 27 implementation passed the local workspace and the four-turn
+Slack Web and macOS Desktop qualification. See the
+[async question result](../../reports/work-packages/WP-021/result.md#asynchronous-question-round-trip-2026-11-27).
+
 ### T019 - Enable and qualify native structured questions (issue 180)
 - Depends on: [T001, T004]
 - Impacts:

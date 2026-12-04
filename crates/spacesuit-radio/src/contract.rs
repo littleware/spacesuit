@@ -1424,6 +1424,10 @@ pub enum OutboundPresentation {
         interaction_correlation_ref: OpaqueRef,
         text: BoundedText,
     },
+    QuestionClosed {
+        #[serde(rename = "providerMessageId")]
+        provider_message_id: RadioId,
+    },
     RequestUserInput {
         interaction_correlation_ref: OpaqueRef,
         questions: Vec<ProviderInteractiveQuestion>,
@@ -1451,6 +1455,7 @@ impl OutboundPresentation {
                 | Self::ActiveTurn { .. }
                 | Self::InnerApproval { .. }
                 | Self::RequestUserInput { .. }
+                | Self::QuestionClosed { .. }
         )
     }
 

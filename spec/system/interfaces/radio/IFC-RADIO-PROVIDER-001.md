@@ -8,15 +8,23 @@ module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 11.0.0
+version: 12.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 10.x
+breaking_change_from: 11.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-PROVIDER-001: Radio messaging-provider adapter
+
+## Version 12 asynchronous question closure
+
+Use the existing owner-bound question form for each normalized async question.
+A question-closed presentation identifies the exact provider message returned
+by the original card delivery. The adapter edits that message in its bound
+conversation to remove its action. Deploy the adapter with the Hub and finish
+previously staged deliveries under their existing identities.
 
 ## Version 11: complete conversation presentation
 

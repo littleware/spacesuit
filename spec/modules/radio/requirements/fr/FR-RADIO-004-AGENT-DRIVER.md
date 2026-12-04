@@ -155,6 +155,18 @@ Then the exact turn fails visibly as unsupported without hanging or auto-answeri
 And this failure does not satisfy the required structured-question journey
 ```
 
+### Active-turn asynchronous questions
+
+Given a completed native assistant item with structured questions in the
+current active turn, Radio SHALL offer each unanswered question independently
+in Spacesuit with its actual options and a write-in answer. On explicit owner
+submission, Radio SHALL validate the exact current thread, turn, item and
+question index and send the native correlated user input within that turn.
+Desktop SHALL show the accepted answer and both clients SHALL retire that
+question. Native answers from Desktop and terminal turns retire the matching
+controls. Reconnect SHALL restore outstanding questions without reopening
+resolved ones. A plain assistant message supplies no question authority.
+
 ### AC-6: Exact Codex status without runtime authority
 
 ```gherkin

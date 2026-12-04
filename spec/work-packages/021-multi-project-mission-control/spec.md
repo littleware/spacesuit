@@ -71,6 +71,16 @@ encrypted outbox. Existing storage/transport limits fail visibly, never report
 successful complete delivery after dropping text. Split long text losslessly.
 
 
+## T019 asynchronous Codex questions (2026-11-27)
+
+The owner authorized this extension, implementation and end-to-end qualification
+under WP-021's accepted entry gates. Given a live Codex task with a structured
+async question, its owner can select an offered option or enter an original
+answer in Spacesuit. Codex Desktop shows the accepted answer in that same chat
+during the active turn. Both clients close the exact answered question. An
+answer from Desktop also closes its Spacesuit control. Other pending questions
+stay actionable. Ordinary Slack replies retain their existing queue semantics.
+
 ## Issue 180 structured questions (2026-10-07)
 
 The owner authorized full implementation and testing, including the bounded

@@ -2849,16 +2849,17 @@ impl HubRadioService {
         observed_at: &RadioTimestamp,
     ) -> Option<Arc<RetainedPendingRequestDisplay>> {
         let controller = self.service.controller();
-        if kind == PendingOwnerRequestKind::Question
-            && !controller.driver().request_user_input_qualified()
-        {
-            return None;
-        }
         let request = controller.core().authorized_pending_owner_interaction(
             correlation,
             kind,
             observed_at,
         )?;
+        if kind == PendingOwnerRequestKind::Question
+            && !controller.driver().request_user_input_qualified()
+            && !controller.driver().is_async_question(&request.request_ref)
+        {
+            return None;
+        }
         let target =
             crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation).ok()?;
         controller
@@ -2887,7 +2888,9 @@ impl HubRadioService {
                         PendingOwnerRequestKind::Question,
                         PendingRequestDisplay::Questions(questions),
                     ) => {
-                        if !controller.driver().request_user_input_qualified() {
+                        if !controller.driver().request_user_input_qualified()
+                            && !controller.driver().is_async_question(&request.request_ref)
+                        {
                             return None;
                         }
                         validate_home_question_modal(

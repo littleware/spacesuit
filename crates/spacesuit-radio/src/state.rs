@@ -426,6 +426,16 @@ pub struct PendingOutbound {
     pub delivery_attempts: u32,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AsyncQuestionCard {
+    pub request_ref: OpaqueRef,
+    pub correlation: OpaqueRef,
+    pub target: TurnTarget,
+    pub message_id: Option<RadioId>,
+    pub closed: bool,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RadioCoreSnapshot {
@@ -452,6 +462,8 @@ struct RadioCoreSnapshot {
     pending_native_settings: Option<PendingNativeSettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    async_question_cards: BTreeMap<RadioId, AsyncQuestionCard>,
 }
 
 /// The provider-neutral, single-binding Radio authority core.
@@ -481,6 +493,7 @@ pub struct RadioCore {
     native_settings_revision: u64,
     pending_native_settings: Option<PendingNativeSettings>,
     conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
+    pub(crate) async_question_cards: BTreeMap<RadioId, AsyncQuestionCard>,
 }
 
 impl RadioCore {
@@ -508,6 +521,7 @@ impl RadioCore {
             native_settings_revision: 0,
             pending_native_settings: None,
             conversation_messages: BTreeMap::new(),
+            async_question_cards: BTreeMap::new(),
         }
     }
 
@@ -2027,7 +2041,24 @@ impl RadioCore {
         Ok(())
     }
 
+    pub(crate) fn has_question_interaction(&self, correlation: &OpaqueRef) -> bool {
+        self.pending_interactions.contains_key(correlation)
+    }
+
+    pub(crate) fn has_question_submission(&self, request: &OpaqueRef) -> bool {
+        self.jobs
+            .values()
+            .any(|job| job.interaction_request_ref.as_ref() == Some(request))
+    }
+
     pub fn invalidate_resolved_server_request(&mut self, request_ref: &OpaqueRef) -> usize {
+        for card in self
+            .async_question_cards
+            .values_mut()
+            .filter(|c| &c.request_ref == request_ref)
+        {
+            card.closed = true;
+        }
         let before = self.pending_interactions.len();
         self.pending_interactions
             .retain(|_, pending| pending.driver_request_ref.as_ref() != Some(request_ref));
@@ -2490,6 +2521,7 @@ impl RadioCore {
             native_settings_revision: self.native_settings_revision,
             pending_native_settings: self.pending_native_settings.clone(),
             conversation_messages: self.conversation_messages.clone(),
+            async_question_cards: self.async_question_cards.clone(),
         };
         serde_json::to_vec(&snapshot)
             .map_err(|_| state_integrity("Radio state could not be serialized"))
@@ -2710,6 +2742,7 @@ impl RadioCore {
             native_settings_revision: snapshot.native_settings_revision,
             pending_native_settings: snapshot.pending_native_settings,
             conversation_messages: snapshot.conversation_messages,
+            async_question_cards: snapshot.async_question_cards,
         })
     }
 

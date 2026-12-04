@@ -113,6 +113,14 @@ fail that optional path visibly while supported native clients remain usable.
 9. Map ordinary terminal output as a final result and never infer an approval
    or typed question state from natural-language text. A final response may ask
    for information; the owner's next ordinary message is a later resumed turn.
+For an asynchronous assistant question, observe the completed native structured
+item and its exact index in the active turn, including on history recovery.
+Qualify the installed Desktop correlated user-input format and send it through
+`turn/steer` with the exact expected turn and command identity. Re-read the
+active turn before dispatch and consume authoritative native user items for
+cross-client resolution. Keep ordinary conversation text and blocking request
+responses on their respective native paths.
+
 10. Preserve documented native app-server requests as normalized pending
     request events. For an inner approval, the Hub creates the only
     eligible Slack Block Kit actions with a signed opaque correlation bound to

@@ -1124,7 +1124,7 @@
           "additionalProperties": false,
           "required": ["kind", "target", "requestRef", "questions"],
           "properties": {
-            "kind": { "const": "request-user-input" },
+            "kind": { "enum": ["request-user-input", "async-question"] },
             "target": { "$ref": "#/$defs/TurnTarget" },
             "requestRef": { "$ref": "#/$defs/OpaqueRef" },
             "questions": {
