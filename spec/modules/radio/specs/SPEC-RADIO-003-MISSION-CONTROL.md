@@ -724,6 +724,16 @@ service, token registry or per-project revision map.
   retry and pending-event rules remain in force. This increment does not
   change progress publication or expand authoritative-event delivery behavior.
 
+### Current question lookup
+
+For questions the following historical display limits apply only to optional
+cache entries. Resolve every open item through the exact bound native target,
+including when the display cache is empty. A stable locator identifies a form;
+only fresh current authority can submit it. Page the current question list.
+Blocking server requests require their live matching native request. Preserve
+their original question semantics when reading a provider-owned display.
+The transient-only, no-refill rules below still govern inner approvals.
+
 ### Direct Home pending-request controls
 
 The bounded Home Answer/Review amendment reuses existing driver server-request

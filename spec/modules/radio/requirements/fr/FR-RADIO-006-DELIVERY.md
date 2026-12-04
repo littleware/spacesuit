@@ -71,6 +71,15 @@ Then unambiguous commands within their configured TTL may resume in order
 And expired or unrecoverable commands and undelivered final results remain visibly terminal or pending rather than disappearing
 ```
 
+### AC-4: Continuous catch-up
+
+A recoverable backlog of any size SHALL make durable forward progress in
+bounded steps across Hub restarts. Newly received owner input and recovered
+input SHALL execute in provider order with duplicate suppression. A pacing or
+page budget SHALL yield an incomplete result. Only an actual loss of evidence
+may mark history unavailable. Confirmed native delivery SHALL be compactable
+without losing an outstanding obligation or duplicating a completed effect.
+
 ## Data requirements
 
 - Inputs: stable Radio job ID, provider delivery ID, logical message ID and

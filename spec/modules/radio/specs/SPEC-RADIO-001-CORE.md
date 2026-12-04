@@ -44,6 +44,15 @@ compaction is not a reply. Preserve failures, actionable requests, result files,
 existing quotas and closed authority boundaries.
 
 
+### Continuous delivery checkpoint
+
+Confirm contiguous native output using ordered identity and content digests.
+Keep uncertain and outstanding obligations individually recoverable in the
+existing private state. Adopt current-format old checkpoints only after
+verification and commit their replacement atomically. A delayed notification
+cannot cause previously confirmed output to be posted again. Slack input
+receipt identity and native output confirmation are independent.
+
 ## Overview
 
 This specification defines the provider-neutral Radio state machines in the

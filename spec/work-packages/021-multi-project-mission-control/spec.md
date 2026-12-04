@@ -35,6 +35,33 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## T019 long-lived Slack task conversations (2026-12-03)
+
+The owner authorized implementation and installed qualification under WP-021's
+accepted entry gates. A chat continues across any number of retained Slack
+replies, native turns and simultaneously open Codex questions. Slack owns
+provider history and Codex owns the current request and accepted answer.
+
+On reconnect, keep the route available, persist accepted inputs before
+acknowledgement, and resume recovery from a confirmed chronological boundary.
+Process further pages fairly and preserve original dispatch order across live
+and recovered messages. Distinguish incomplete recovery, provider access loss
+and genuinely missing history. Budget exhaustion yields or retries.
+
+An exact open question can be selected from its original Slack card or paged
+Home list after cache eviction, authorization expiry or Hub restart. Verify
+the active request when opening and submitting. Issue a fresh short-lived
+submission only after a verified opening. Expired submissions stay expired.
+Handle blocking server requests on their live upstream request and async
+questions against their active native turn. Both surfaces close the answered
+question, while siblings remain available. Approval authority stays separate.
+
+Use ordered confirmed native delivery checkpoints plus outstanding receipts.
+Preserve existing current-format attachments and uncertain operations across
+atomic compaction and restart. Never replay completed work or skip previously
+unseen messages. Scope earlier transient-display rules in this package to
+approvals wherever they would make an open question unavailable.
+
 ## Per-project Slack progress preference (2026-11-19)
 
 The owner approved a separate **Show Codex progress in Slack** control in

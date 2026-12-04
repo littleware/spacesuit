@@ -177,6 +177,15 @@ And display expiry removes no pending-request metadata and initiates no replay o
 And exact-task recovery is available without reconstructing content from Slack history or retained delivered outbox messages
 ```
 
+### AC-6: Long-lived Codex questions
+
+For questions this criterion supersedes AC-5's unavailable-display behavior.
+All open native questions SHALL be individually reachable in Home and from
+their original task cards. Cache expiry, count and chat age SHALL have no
+effect on a verified pending question. A locator MAY open a newly authorized
+form only after current native validation. No expired submission can execute.
+AC-5 continues to govern approvals.
+
 ## Data requirements
 
 - Inputs: immutable project, runtime, environment and generation, app-server
