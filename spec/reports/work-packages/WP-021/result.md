@@ -12,6 +12,173 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Slack input recovery on a populated thread (2026-12-03)
+
+On the installed December 1 Hub, clicking an unanswered question in the
+affected Project A thread opened **Request unavailable** in Slack Web. The native
+turn was active. Three owner messages that day, including a 3,538-character
+paste, were visible in that Slack thread and absent from its Radio job
+journal. The outbound conversation had continued updating.
+
+An authenticated read from the Hub's published Slack watermark returned
+four pages of 200 replies followed by 62 replies. Each page also included
+the parent. The adapter rejected the first 201-row page and the Hub never
+finished opening the service that handles input and question forms for that
+attachment. The December 1 qualification checked native-to-Slack recovery.
+The November question qualification used a short Slack thread.
+
+At `253db9b` the adapter counts replies separately from their exact parent.
+It disregards mutable reply-summary fields on the parent while comparing
+repeated rows. The reply limit, page limit, content-conflict checks, and
+watermark rules still apply. A read-only qualification passed all five
+actual provider pages through the changed Rust reconciliation method. It
+recovered the 14 owner message IDs in order, including an attachment.
+The read-only check did not dispatch any of those inputs to the live chat.
+
+A separate, newly created Project A chat on the installed Hub provided the
+short-thread control. Slack Web opened two real question forms. A selected
+option and a write-in each appeared in Codex Desktop, and both original
+cards closed. Slack Web also accepted a 3,538-character multiline paste.
+Native history contained its exact text once, and Desktop and Slack displayed
+the resulting reply. This control used synthetic messages.
+
+The full trusted verifier passed before implementation at `4ed89bb`. All
+16 focused history tests passed. The workspace passed 1,710 tests with 32
+ignored. Formatting, strict Clippy and the local ARM64 Hub build passed.
+The workspace, Clippy, history-test and verifier commands are the same as
+in the December 1 section. The image was built with the following command.
+
+```sh
+git archive 253db9b | docker build --platform linux/arm64 -f images/radio-hub/Dockerfile -t spacesuit-radio-hub:local-253db9b -
+```
+
+The owner selected forward-only recovery. With the Hub stopped, advanced
+only the affected attachment's input watermark to a verified Slack reply
+that covered all 14 earlier owner posts. Installed the candidate with
+`spacesuit radio ensure --image spacesuit-radio-hub:local-253db9b`.
+The same Project A chat and both project network endpoints remained attached.
+The Project A environment stayed running. Normal Slack history reconciliation
+completed on the affected thread with zero earlier posts admitted.
+
+In the original review thread, a previously failing Answer button opened
+three choices and a write-in field in Slack Web. Dismissed the form without
+answering the owner's question. In the disposable Project A chat on the newly
+installed Hub, used macOS Paste in the Slack thread composer to send a fresh
+3,538-character multiline reply. Codex Desktop showed the exact paste once.
+Submitted one offered choice and one write-in. Desktop showed each answer on
+its corresponding native question, both original Slack cards closed, and
+Codex's final reply with both answers appeared in Slack.
+
+## Large native chat recovery (2026-12-01)
+
+The Hub was running and Desktop could read the active chat. Radio marked the
+environment unavailable when recovery requested all 61 turns and their tool
+output in a single response. The native response measured about 81 MiB. The
+environment session permits 16 MiB per frame. The full-history request dates
+to commit `105a09e2` on August 30. Earlier short-chat recovery and question
+tests did not exercise this size boundary. The event that first interrupted
+delivery was not established.
+
+The installed ARM64 Hub at `c2f88cd9db5f` resumed the same chat against
+Codex 0.172.0. It read metadata, paged through turns and items, and deferred
+command and MCP output. The largest item page measured during the diagnostic
+read was 214,874 bytes. The existing environment session limit, Slack
+attachment, and message identities were preserved.
+
+Before recovery, all 214 previously recorded messages matched native
+identities and content digests. The owner approved the remaining 419
+messages (69 user and 350 assistant). After delivery, a fresh authenticated
+native read matched all 638 observed messages, including five more that
+appeared during recovery. There were zero missing identities, digest
+conflicts or pending deliveries. Slack readback found 424 conversation
+replies on the original attachment during recovery, in the native speaker
+order. A visible text sample matched every reply, including the displayed
+answers to structured questions. The live Project A environment and its Codex
+app-server continued running.
+
+The trusted verifier passed before implementation at `e1495e2eea41`. The
+focused history tests passed all 14 cases. The workspace passed 1,708 tests
+with 32 ignored, including recovery after delivery. Formatting, strict
+Clippy and the local ARM64 Hub build passed. The base revision and external
+validator invocation are recorded under the November 27 result below.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p spacesuit-radio --lib history_ -- --test-threads=1
+cargo test --locked --workspace --all-targets --all-features -j 2 -- --test-threads=1
+cargo clippy --locked --workspace --all-targets --all-features -j 2 -- -D warnings
+git diff --check a61d8820df96..HEAD
+git archive c2f88cd | docker build --platform linux/arm64 -f images/radio-hub/Dockerfile -t spacesuit-radio-hub:local-c2f88cd -
+spacesuit radio ensure --image spacesuit-radio-hub:local-c2f88cd
+```
+
+## Asynchronous question round trip (2026-11-27)
+
+The October phone and Slack Web qualification exercised the native
+`item/tool/requestUserInput` server request. The November conversation
+qualification checked completed assistant text across clients. The Project A
+incident used `request_user_input_async`. Radio published the question's text
+and dropped the structured choices carried by its assistant item. The plain
+Slack reply queued during that turn and reached the following native turn as
+an ordinary user message.
+
+Tested the installed Linux ARM64 Hub built from `59dceb523b65`, Codex CLI
+0.171.0 in Project A, Codex Desktop 26.1120.50957 (30866) on macOS 27.2.1 arm64,
+and Slack Web in Chrome 158.0.8127.88. A disposable chat ran four real turns,
+including a turn sent from the Desktop composer. The initial candidate
+delivered the selected answer to Desktop but failed to edit the Slack card.
+The corrected Hub resumed the running turn, closed the answered card, and
+kept the other two forms usable. Both project network attachments were
+restored during Hub replacement. The Project A environment and its app-server
+continued running.
+
+| Action | Observed result |
+| --- | --- |
+| Select an offered option and type an original answer in a second Slack form | Desktop displayed the exact values during the active turn. The first card closed while its siblings stayed actionable. A third answer from Desktop closed its Slack card. Codex returned all three answers. |
+| Answer the other question from Desktop before choosing between two 95-character options in Slack | Slack closed only the Desktop-answered card in the still-active turn. The Slack form showed both full options, and the second numbered selector returned the entire second value. |
+| Hold a populated Slack form open, then answer its question in Desktop and submit the old form | Slack visibly rejected the stale submission. Native history contained one answer for that question. The separate free-text form accepted a new answer and the turn completed. |
+| Start a turn in the Desktop composer and select a choice in its Slack form | The same Desktop chat showed the selected value, Codex replied with it, and the original Slack message lost its action. |
+
+Across the four turns, authenticated `thread/read` returned eight answers,
+each associated with the expected native item, question index and title,
+with matching text and no duplicates. The eight original Slack cards read
+`Question closed.`. The November run exercised Slack Web and macOS Desktop.
+The physical-phone result below applies to the October server-request form.
+
+Local checks used base `a61d8820df96`, approved spec `2eb009ebbd8d`, and
+test revision `a0052d46fba6`. The full trusted validator passed before
+implementation and on the revised contracts. Reproduce the local checks
+with the package's external trusted verifier and these commands.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p spacesuit-radio --lib async_question -- --test-threads=1
+cargo test --locked --workspace --all-targets --all-features -j 2 -- --test-threads=1
+cargo clippy --locked --workspace --all-targets --all-features -j 2 -- -D warnings
+git diff --check a61d8820df96..HEAD
+git archive 59dceb523b65 | docker build --platform linux/arm64 --file images/radio-hub/Dockerfile --tag spacesuit-radio-hub:local-59dceb5 -
+```
+
+The trusted check used an external copy of the bootstrap from the base
+revision, the validator's Python environment, and this invocation.
+
+```sh
+GITHUB_BASE_REF=main "$validator_python" -I -B "$trusted_bootstrap" --repo-root "$PWD" --git-executable "$trusted_git" --base-commit a61d8820df968ad659149e996ac2f363f01eabbb --head-commit "$(git rev-parse HEAD)"
+```
+
+All three focused regressions passed. The workspace run passed 1,706 tests
+with 32 ignored. Strict Clippy, formatting and the local image build passed.
+Earlier parallel runs each encountered a fixture collision in an unrelated
+test, once in Hub state locking and once in the CLI diagnostic bundle. The
+complete single-test-thread run above passed.
+
+Files changed by this continuation are grouped by owning directory.
+
+- Radio source under `crates/spacesuit-radio/src/` includes `driver.rs`, `driver_async_questions.rs`, `driver_contract.rs`, `controller.rs`, `controller_questions.rs`, `controller_conversation.rs`, `contract.rs`, `state.rs`, `hub.rs`, and `slack_transport.rs`.
+- Module contracts and acceptance cover `SPEC-CODEX-002-CONTROL.md`, `FR-RADIO-004-AGENT-DRIVER.md`, `SPEC-RADIO-002-SLACK.md`, and `TC-ACC-RADIO-003.md`.
+- Shared interfaces cover `codex/IFC-CODEX-SESSION-001.md`, `codex/IFC-RADIO-AGENT-DRIVER-001.md`, `codex/schema.json`, `radio/IFC-RADIO-PROVIDER-001.md`, and `radio/schema.json` under `spec/system/interfaces/`.
+- WP-021 records include `spec.md`, `plan.md`, `tasks.md`, and this `result.md`. The operator guide is `docs/guides/radio-and-slack.md`.
+
 ## Amended lifecycle proof and remaining acceptance
 
 The [September 24 lifecycle verification](#lifecycle-interruption-and-retry-verification-2026-09-24)

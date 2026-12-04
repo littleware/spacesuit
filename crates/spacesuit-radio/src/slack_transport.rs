@@ -993,6 +993,26 @@ impl SlackTransport {
         notification_context: Option<(&str, &str)>,
     ) -> Result<RadioId, RadioError> {
         validate_result_artifact_set(envelope, artifacts)?;
+        if let OutboundPresentation::QuestionClosed {
+            provider_message_id,
+        } = &envelope.presentation
+        {
+            let channel = &envelope.conversation.conversation_id;
+            validate_permalink_coordinates(channel, provider_message_id)?;
+            let edited = self.call_bot("chat.update", &json!({
+                "channel": channel, "ts": provider_message_id, "text": "Question closed.", "blocks": []
+            }))?;
+            if json_id(&edited.value, "/channel")? != *channel
+                || json_id(&edited.value, "/ts")? != *provider_message_id
+            {
+                return Err(provider_error(
+                    RadioErrorCode::Identity,
+                    false,
+                    "Slack edited a different question card",
+                ));
+            }
+            return Ok(provider_message_id.clone());
+        }
         let requests = render_message_requests_with_owner_notification(
             envelope,
             notification_owner,
@@ -1455,6 +1475,11 @@ impl SlackTransport {
         let cursor = object.get("cursor").and_then(Value::as_str);
         let authorization = Zeroizing::new(format!("Bearer {token}"));
         let url = format!("{SLACK_API_ROOT}/{method}");
+        #[cfg(test)]
+        let url = self
+            .test_api_root
+            .as_ref()
+            .map_or(url, |root| format!("{root}/{method}"));
         let mut request = self
             .agent
             .get(&url)
@@ -2834,7 +2859,7 @@ impl SlackConnection {
                     .expect("history request is an object")
                     .insert("cursor".to_owned(), Value::String(value.clone()));
             }
-            let response = match self
+            let mut response = match self
                 .transport
                 .call_bot_history("conversations.replies", &request)
             {
@@ -2846,15 +2871,35 @@ impl SlackConnection {
             };
             let page = response
                 .value
-                .get("messages")
-                .and_then(Value::as_array)
+                .get_mut("messages")
+                .and_then(Value::as_array_mut)
                 .ok_or_else(|| malformed_provider("Slack history response has no messages"))?;
-            if page.len() > SLACK_HISTORY_PAGE_LIMIT {
+            // Slack can prepend the thread parent to every page, in addition
+            // to the requested replies and even when oldest is a later reply.
+            let parent_ts = binding.provider_thread_id.as_str();
+            let has_parent = page.first().is_some_and(|row| row["ts"] == parent_ts);
+            let replies = &page[usize::from(has_parent)..];
+            if replies.len() > SLACK_HISTORY_PAGE_LIMIT
+                || replies.iter().any(|row| row["ts"] == parent_ts)
+            {
                 return Err(malformed_provider(
-                    "Slack history page exceeded its requested bound",
+                    "Slack history page contains excess replies or a misplaced parent",
                 ));
             }
-            messages.extend(page.iter().cloned());
+            if has_parent {
+                // These aggregates can change between pages of a live thread.
+                // Keep its original message fields for duplicate/anchor checks.
+                let parent = page[0].as_object_mut().expect("parent has a ts field");
+                for field in [
+                    "reply_count",
+                    "reply_users_count",
+                    "reply_users",
+                    "latest_reply",
+                ] {
+                    parent.remove(field);
+                }
+            }
+            messages.append(page);
             let next = response
                 .value
                 .pointer("/response_metadata/next_cursor")
@@ -6124,7 +6169,25 @@ fn render_message_requests_with_owner_notification(
     notification_context: Option<(&str, &str)>,
 ) -> Result<Vec<Value>, RadioError> {
     let question_preview;
+    let user_answer;
     let (text, notification_hint, interaction) = match &envelope.presentation {
+        OutboundPresentation::QuestionClosed { .. } => {
+            return Err(malformed_provider(
+                "question closure requires a confirmed message edit",
+            ));
+        }
+        OutboundPresentation::ConversationMessage {
+            role: crate::ConversationRole::User,
+            text,
+            ..
+        } => {
+            user_answer = crate::driver::async_questions::answer_text(text.as_str());
+            (
+                user_answer.as_deref().unwrap_or(text.as_str()),
+                envelope.notification_hint,
+                None,
+            )
+        }
         OutboundPresentation::Receipt { text }
         | OutboundPresentation::ConversationMessage { text, .. }
         | OutboundPresentation::Progress { text }
@@ -7375,10 +7438,13 @@ fn render_question_modal_request(
             .choice_details
             .as_ref()
             .is_some_and(|details| details.allow_other);
-        if let Some(details) = &question.choice_details {
+        let long_title = question.text.as_str().chars().count() > MAX_SLACK_MODAL_LABEL_CHARACTERS;
+        if question.choice_details.is_some() || long_title {
             for text in split_chars(question.text.as_str(), MAX_SLACK_BLOCK_TEXT_CHARACTERS) {
                 blocks.push(json!({"type":"section", "text":{"type":"plain_text", "text":text, "emoji":false}}));
             }
+        }
+        if let Some(details) = &question.choice_details {
             for (label, description) in question
                 .options
                 .as_deref()
@@ -7393,6 +7459,22 @@ fn render_question_modal_request(
                     ) {
                         blocks.push(json!({"type":"section", "text":{"type":"plain_text", "text":text, "emoji":false}}));
                     }
+                }
+            }
+        }
+        for (index, option) in question
+            .options
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            if option.as_str().chars().count() > MAX_SLACK_OPTION_TEXT_CHARACTERS {
+                for part in split_chars(
+                    &format!("Option {}. {}", index + 1, option.as_str()),
+                    MAX_SLACK_BLOCK_TEXT_CHARACTERS,
+                ) {
+                    blocks.push(json!({"type":"section","text":{"type":"plain_text","text":part,"emoji":false}}));
                 }
             }
         }
@@ -7430,7 +7512,7 @@ fn render_question_modal_request(
             "block_id": question_block_id(index),
             "label": {
                 "type": "plain_text",
-                "text": if question.choice_details.is_some() { "Answer" } else { question.text.as_str() },
+                "text": if question.choice_details.is_some() || long_title { "Answer" } else { question.text.as_str() },
                 "emoji": false,
             },
             "element": element,
@@ -7602,10 +7684,23 @@ fn slack_question_options(question: &ProviderInteractiveQuestion) -> Vec<Value> 
         .iter()
         .enumerate()
         .map(|(index, option)| {
+            let label = if option.as_str().chars().count() > MAX_SLACK_OPTION_TEXT_CHARACTERS {
+                let prefix = format!("Option {}. ", index + 1);
+                format!(
+                    "{}{}…",
+                    prefix,
+                    prefix_chars(
+                        option.as_str(),
+                        MAX_SLACK_OPTION_TEXT_CHARACTERS - prefix.len() - 1
+                    )
+                )
+            } else {
+                option.as_str().to_owned()
+            };
             json!({
                 "text": {
                     "type": "plain_text",
-                    "text": option.as_str(),
+                    "text": label,
                     "emoji": false,
                 },
                 "value": index.to_string(),
@@ -7661,20 +7756,25 @@ fn validate_provider_questions(
         if question.choice_details.is_none()
             && question.text.as_str().chars().count() > MAX_SLACK_MODAL_LABEL_CHARACTERS
         {
-            return Err(interaction_error(
-                "Slack question text exceeds its provider bound",
-            ));
+            block_count += question
+                .text
+                .as_str()
+                .chars()
+                .count()
+                .div_ceil(MAX_SLACK_BLOCK_TEXT_CHARACTERS);
         }
-        if question
+        for (index, option) in question
             .options
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .any(|option| option.as_str().chars().count() > MAX_SLACK_OPTION_TEXT_CHARACTERS)
+            .enumerate()
         {
-            return Err(interaction_error(
-                "Slack question option exceeds its provider bound",
-            ));
+            if option.as_str().chars().count() > MAX_SLACK_OPTION_TEXT_CHARACTERS {
+                block_count += (format!("Option {}. ", index + 1).len()
+                    + option.as_str().chars().count())
+                .div_ceil(MAX_SLACK_BLOCK_TEXT_CHARACTERS);
+            }
         }
         if let Some(details) = &question.choice_details {
             block_count += question
@@ -13277,23 +13377,52 @@ mod tests {
     }
 
     #[test]
-    fn question_modal_rejects_content_outside_slacks_native_bounds() {
+    fn long_question_options_preserve_full_choices_and_disambiguate_menu_labels() {
+        let common = "x".repeat(90);
+        let originals = [format!("{common} first"), format!("{common} second")];
         let question = ProviderInteractiveQuestion::new(
             id("question-1"),
             BoundedText::new("Pick one").unwrap(),
             ProviderQuestionResponseMode::SingleChoice,
-            Some(vec![BoundedText::new("x".repeat(76)).unwrap()]),
+            Some(
+                originals
+                    .iter()
+                    .map(|s| BoundedText::new(s).unwrap())
+                    .collect(),
+            ),
         )
         .unwrap();
-        let error = render_question_modal_request(
+        let view = render_question_modal_request(
             "12345.67890.questions",
             &OpaqueRef::new("signed-question-correlation-1234567890").unwrap(),
             &[question],
             &id("C123"),
             &id("1700000000.000001"),
         )
-        .unwrap_err();
-        assert_eq!(error.code, RadioErrorCode::ProviderInteraction);
+        .unwrap();
+        let blocks = view["view"]["blocks"].as_array().unwrap();
+        let choices = blocks.last().unwrap()["element"]["options"]
+            .as_array()
+            .unwrap();
+        for (index, original) in originals.iter().enumerate() {
+            assert!(
+                blocks[index]["text"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(original)
+            );
+            let label = choices[index]["text"]["text"].as_str().unwrap();
+            assert!(label.starts_with(&format!("Option {}.", index + 1)));
+            assert!(label.chars().count() <= super::MAX_SLACK_OPTION_TEXT_CHARACTERS);
+        }
+        let metadata: super::SlackQuestionModalMetadata =
+            serde_json::from_str(view["view"]["private_metadata"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            super::selected_question_option(&choices[1], &metadata.questions[0])
+                .unwrap()
+                .as_str(),
+            originals[1]
+        );
     }
 
     fn native_choice_question() -> ProviderInteractiveQuestion {
@@ -13670,7 +13799,7 @@ mod tests {
                     &binding.conversation_id,
                     &binding.provider_thread_id
                 )
-                .is_err()
+                .is_ok()
             );
             assert!(
                 render_question_modal_request(
@@ -13680,7 +13809,7 @@ mod tests {
                     &binding.conversation_id,
                     &binding.provider_thread_id
                 )
-                .is_err()
+                .is_ok()
             );
         }
         let questions = (0..3)
@@ -14332,6 +14461,88 @@ mod tests {
         assert_eq!(second.message_id, id("1700000003.000004"));
         assert_eq!(attachment.message_id, id("1700000004.000005"));
         assert_eq!(watermark.unwrap().message_id, id("1700000004.000005"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_recovery_accepts_a_repeated_parent_in_addition_to_each_full_page() {
+        let route = binding();
+        let root = route.provider_thread_id.as_str();
+        let ts = |index: usize| format!("1700000000.{index:06}");
+        let limit = super::SLACK_HISTORY_PAGE_LIMIT;
+        let mut responses = Vec::new();
+        for page in 0..2 {
+            let mut messages = vec![json!({"type":"message", "ts":root, "user":"U123",
+                "text":"parent", "reply_count":limit * (page + 1)})];
+            for i in 0..limit {
+                let index = 2 + page * limit + i;
+                let user = if i + 1 == limit { "U123" } else { "UOTHER" };
+                messages.push(json!({"type":"message", "ts":ts(index), "thread_ts":root,
+                    "user":user, "text":"first line\nsecond line"}));
+            }
+            let next = if page == 0 { "next" } else { "" };
+            responses.push((
+                "conversations.replies",
+                json!({"ok":true, "messages":messages,
+                "response_metadata":{"next_cursor":next}, "has_more":page == 0}),
+            ));
+        }
+        let (mut connection, server) = super::project_setup_test_connection(responses);
+        let anchor = id(&ts(2));
+        let watermark =
+            crate::ProviderWatermark::new(anchor.clone(), super::slack_timestamp(&anchor).unwrap());
+        let result = connection
+            .reconcile(
+                &route,
+                Some(&watermark),
+                RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            )
+            .unwrap();
+        let ProviderReconciliation::Complete { items, watermark } = result else {
+            panic!("expected contiguous history")
+        };
+        let ids: Vec<_> = items
+            .iter()
+            .map(|item| match item {
+                ProviderHistoryItem::Delivery(envelope) => envelope.message_id.as_str(),
+                _ => panic!("expected ordinary thread text"),
+            })
+            .collect();
+        assert_eq!(ids, [ts(limit + 1), ts(2 * limit + 1)]);
+        assert_eq!(watermark.unwrap().message_id, id(&ts(2 * limit + 1)));
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0]["oldest"], ts(2));
+        assert_eq!(requests[1]["cursor"], "next");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_page_allowance_is_only_for_the_exact_parent_once() {
+        let route = binding();
+        let reply = json!({"type":"message","ts":"1700000001.000001",
+            "thread_ts":route.provider_thread_id,"user":"U123","text":"reply"});
+        let parent = json!({"type":"message","ts":route.provider_thread_id,"text":"parent"});
+        let full = vec![reply.clone(); super::SLACK_HISTORY_PAGE_LIMIT];
+        for messages in [
+            [full.as_slice(), std::slice::from_ref(&reply)].concat(),
+            [&[parent.clone(), parent.clone()][..], &full].concat(),
+            [&[parent][..], &full, &[reply]].concat(),
+        ] {
+            let (mut connection, server) = super::project_setup_test_connection(vec![(
+                "conversations.replies",
+                json!({"ok":true, "messages":messages}),
+            )]);
+            assert!(
+                connection
+                    .reconcile(
+                        &route,
+                        None,
+                        RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
+                    )
+                    .is_err()
+            );
+            server.join().unwrap();
+        }
     }
 
     #[test]

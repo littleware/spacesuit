@@ -203,6 +203,11 @@ provider adapters require separate rate/capability qualification.
    this does not satisfy acceptance. Only the route owner may answer. The Hub,
    not Slack or model content, decides whether an inner approval
    stays within the frozen outer plan before any response reaches app-server.
+   For a structured asynchronous question, offer the same owner form against
+   the specific question. Preserve the full option text when a Slack selection
+   label needs a shorter display. Retire its controls in App Home and update
+   the original task card when either client answers or the turn ends. A
+   confirmed card update is idempotent across reconnect and delivery retry.
    During one active turn, attach fixed Hub-authored `Steer` and
    `Interrupt` controls. `Steer` opens a fixed modal for bounded text;
    `Interrupt` accepts no caller text. Both carry only an opaque signed,

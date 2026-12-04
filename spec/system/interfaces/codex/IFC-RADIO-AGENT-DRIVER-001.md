@@ -8,15 +8,24 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 10.0.0
+version: 11.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 9.x
+breaking_change_from: 10.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-AGENT-DRIVER-001: Radio normalized Codex app-server control and event stream
+
+## Version 11 asynchronous question events
+
+A normalized async-question event carries the same bounded target, request
+reference and questions shape as request-user-input. Emit one independently
+answerable question per native item index. The driver owns native correlation,
+fresh history validation, expected-turn steering and observation of accepted
+answers. Existing resolution and response-result events retire the identified
+control. Update driver and Hub together. Existing wire records remain readable.
 
 ## Version 10: completed conversation messages
 
@@ -87,8 +96,9 @@ are not members of this normalized contract.
   parsing, inferred process control, private methods, or an SDK wrapper.
 - INV-4: Exactly one turn is active per Codex thread. Start creates a thread and
   first turn; resume creates a later turn on the exact thread. Final prose may
-  ask for input, but the next ordinary message is a normal resume. Only a
-  documented pending server request enters the signed response path.
+  ask for input, but the next ordinary message is a normal resume. A documented pending server request or a native active-turn assistant item
+  with structured async questions may enter its respective signed answer path.
+  Only a pending server request admits a JSON-RPC server-request response.
 - INV-5: Steer and interrupt name the exact active opaque turn and generation.
   Stale, absent, terminal, or unsupported targets return a closed result and
   cannot affect a later turn. Radio job cancellation either removes local

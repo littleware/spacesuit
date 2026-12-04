@@ -40,10 +40,14 @@ const MAX_PENDING_DISPLAY_BYTES: usize = 262_144;
 const MAX_HUB_PENDING_DISPLAY_BYTES: usize = 16_777_216;
 const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
+#[path = "driver_async_questions.rs"]
+pub(crate) mod async_questions;
 #[path = "driver_collaboration.rs"]
 pub(crate) mod collaboration;
 #[path = "driver_conversation.rs"]
 mod conversation;
+#[path = "driver_history.rs"]
+mod history;
 
 /// Inert normalized content; eligibility always comes from current request authority.
 pub(crate) enum PendingRequestDisplay {
@@ -807,8 +811,16 @@ struct ActiveDriverTurn {
     next_event_sequence: u64,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AsyncQuestionState {
+    Open,
+    Submitted,
+    Answered,
+}
+
 #[derive(Clone)]
 enum PendingRequestKind {
+    AsyncQuestion(AsyncQuestionState),
     CommandApproval,
     FileApproval,
     RequestUserInput {
@@ -996,6 +1008,7 @@ pub struct NativeCodexDriver {
     result_staging: ResultStaging,
     result_drops: BTreeMap<RadioId, PreparedResultDrop>,
     next_request_id: u64,
+    paged_history: bool,
     remote_pairing: Option<PendingRemotePairing>,
     remote_pairing_result: Option<Result<RemoteSetupUpdate, RadioError>>,
     active: Option<ActiveDriverTurn>,
@@ -1848,6 +1861,7 @@ impl NativeCodexDriver {
             result_staging: ResultStaging::open(result_staging_root)?,
             result_drops: BTreeMap::new(),
             next_request_id: 1,
+            paged_history: false,
             remote_pairing: None,
             remote_pairing_result: None,
             active: None,
@@ -1903,6 +1917,7 @@ impl NativeCodexDriver {
                 "app-server initialized with an incompatible platform identity",
             ));
         }
+        self.paged_history = history::supports_paging(&result);
         self.wire.send(&json!({ "method": "initialized" }))?;
         let config = self.request(
             "config/read",
@@ -2146,6 +2161,7 @@ impl NativeCodexDriver {
             })?
         };
         self.recover_active_turn(&read, &thread_ref, observed_generation)?;
+        self.observe_async_snapshot(&read)?;
         let observed_generation = self
             .active
             .as_ref()
@@ -2198,6 +2214,7 @@ impl NativeCodexDriver {
             })?
         };
         self.recover_active_turn(&read, &thread_ref, observed_generation)?;
+        self.observe_async_snapshot(&read)?;
         let observed_generation = self
             .active
             .as_ref()
@@ -3566,7 +3583,7 @@ impl NativeCodexDriver {
             PendingRequestKind::CommandApproval | PendingRequestKind::FileApproval => {
                 json!({ "decision": wire_decision })
             }
-            PendingRequestKind::RequestUserInput { .. } => {
+            PendingRequestKind::RequestUserInput { .. } | PendingRequestKind::AsyncQuestion(_) => {
                 self.pending.insert(request_ref.clone(), pending);
                 return self.server_request_result(
                     command_id,
@@ -3597,6 +3614,9 @@ impl NativeCodexDriver {
         request_ref: &OpaqueRef,
         answers: &[DriverQuestionAnswer],
     ) -> Result<DriverEventEnvelope, RadioError> {
+        if self.is_async_question(request_ref) {
+            return self.answer_async_question(command_id, target, request_ref, answers);
+        }
         let Some(pending) = self.pending.remove(request_ref) else {
             return self.server_request_result(
                 command_id,
@@ -3738,6 +3758,9 @@ impl NativeCodexDriver {
             "item/started" | "item/completed" => {
                 self.observe_peer_item_notification(&params);
                 self.observe_conversation_item(&params, method == "item/completed")?;
+                if method == "item/completed" {
+                    self.observe_async_item(&params)?;
+                }
                 Ok(None)
             }
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
@@ -3985,7 +4008,9 @@ impl NativeCodexDriver {
                     )
                 })?;
                 if let Some(request_ref) = self.pending.iter().find_map(|(request_ref, pending)| {
-                    (&pending.upstream_id == request_id).then(|| request_ref.clone())
+                    (!matches!(pending.kind, PendingRequestKind::AsyncQuestion(_))
+                        && &pending.upstream_id == request_id)
+                        .then(|| request_ref.clone())
                 }) && let Some(pending) = self.pending.remove(&request_ref)
                 {
                     return self
@@ -4761,7 +4786,19 @@ impl NativeCodexDriver {
     }
 
     fn request(&mut self, method: &'static str, params: Value) -> Result<Value, RadioError> {
-        self.request_with_timeout(method, params, RESPONSE_TIMEOUT)
+        let result = if self.paged_history
+            && (method == "thread/resume"
+                || (method == "thread/read" && params["includeTurns"] == true))
+        {
+            self.request_paged_thread(method, params)?
+        } else {
+            self.request_with_timeout(method, params, RESPONSE_TIMEOUT)?
+        };
+        if matches!(method, "thread/read" | "thread/resume") {
+            self.observe_conversation_snapshot(&result)?;
+            self.observe_async_snapshot(&result)?;
+        }
+        Ok(result)
     }
 
     fn request_with_timeout(
@@ -4808,9 +4845,6 @@ impl NativeCodexDriver {
                         && value.get("error").is_none()
                         && let Some(result) = value.get("result")
                     {
-                        if matches!(method, "thread/read" | "thread/resume") {
-                            self.observe_conversation_snapshot(result)?;
-                        }
                         return Ok(result.clone());
                     }
                     if valid_response_envelope
@@ -4824,7 +4858,13 @@ impl NativeCodexDriver {
                         ));
                     }
                     if valid_response_envelope
-                        && matches!(method, "thread/read" | "thread/resume")
+                        && matches!(
+                            method,
+                            "thread/read"
+                                | "thread/resume"
+                                | "thread/turns/list"
+                                | "thread/items/list"
+                        )
                         && value.get("result").is_none()
                         && value.get("error").is_some_and(|error| {
                             error.get("code").and_then(Value::as_i64).is_some()
@@ -4895,6 +4935,7 @@ impl NativeCodexDriver {
                 .expect("test result staging"),
             result_drops: BTreeMap::new(),
             next_request_id: 1,
+            paged_history: false,
             remote_pairing: None,
             remote_pairing_result: None,
             active: None,
@@ -8258,6 +8299,263 @@ mod tests {
             next_event_sequence: 0,
         });
         (driver, state, target)
+    }
+
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003
+    #[test]
+    fn async_questions_reconcile_each_item_index_and_steer_exactly_one_native_answer() {
+        let (mut driver, wire, target) = home_pending_driver();
+        let q = json!({"type":"agentMessage","delivery":"async","id":"native-call","completedAtMs":1,
+            "questions":[{"title":"Choose one","options":["Blue","Green"]},{"title":"Choose one","options":["Blue","Green"]}]});
+        let answer_payload = json!([{"questionItemId":json!(["request_user_input_async","native-call",0]).to_string(),
+            "question":"Choose one","answer":"Green"}]);
+        let input = json!({"type":"userMessage","id":"desktop","content":[{"type":"text","text":
+            format!("<send_user_message_question_reply>\n{answer_payload}\n</send_user_message_question_reply>")}]});
+        let snapshot = json!({"thread":{"id":"home-display-thread","status":{"type":"active"},"turns":[{
+            "id":target.turn_ref,"status":"inProgress","items":[q,input]}]}});
+        driver.observe_async_snapshot(&snapshot).unwrap();
+        let events: Vec<_> = driver.buffered_events.drain(..).map(|e| e.event).collect();
+        assert!(matches!(
+            &events[0],
+            DriverEvent::ServerRequestResolved { .. }
+        ));
+        let DriverEvent::AsyncQuestion {
+            request_ref,
+            questions,
+            ..
+        } = &events[1]
+        else {
+            panic!("expected the second question")
+        };
+        assert_eq!(events.len(), 2);
+        assert!(questions[0].choice_details.as_ref().unwrap().allow_other);
+        assert_eq!(questions[0].options[0].as_str(), "Blue");
+        driver.observe_async_snapshot(&snapshot).unwrap();
+        assert!(driver.buffered_events.is_empty());
+        let seq = driver.next_request_id;
+        wire.lock().unwrap().inbound.extend([
+            json!({"id":format!("spacesuit-radio-{seq}"),"result":snapshot}),
+            json!({"id":format!("spacesuit-radio-{}",seq+1),"result":{"turnId":target.turn_ref}}),
+        ]);
+        let answer = crate::DriverQuestionAnswer {
+            question_id: id("answer"),
+            values: vec![crate::BoundedText::new("My own answer").unwrap()],
+        };
+        let result = driver
+            .resolve_request_user_input(
+                &id("answer-command"),
+                &target,
+                request_ref,
+                std::slice::from_ref(&answer),
+            )
+            .unwrap();
+        assert!(matches!(
+            result.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Applied,
+                ..
+            }
+        ));
+        assert!(
+            driver.buffered_events.is_empty(),
+            "steer acceptance alone cannot close the card"
+        );
+        let sent = wire.lock().unwrap().outbound.clone();
+        let steer = sent.last().unwrap();
+        assert_eq!(steer["method"], "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], target.turn_ref.as_str());
+        let text = steer["params"]["input"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            super::async_questions::answer_text(text).as_deref(),
+            Some("My own answer")
+        );
+        let body: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(
+            body[0]["questionItemId"],
+            json!(["request_user_input_async", "native-call", 1]).to_string()
+        );
+        let duplicate = driver
+            .resolve_request_user_input(&id("again"), &target, request_ref, &[answer])
+            .unwrap();
+        assert!(matches!(
+            duplicate.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Stale,
+                ..
+            }
+        ));
+        assert_eq!(wire.lock().unwrap().outbound.len(), sent.len());
+    }
+
+    #[test]
+    fn async_question_preflight_observes_a_desktop_answer_without_steering() {
+        let (mut driver, wire, target) = home_pending_driver();
+        let raw = json!({"type":"agentMessage","id":"async-form","text":"Enter a note","delivery":"async",
+            "questions":[{"title":"Enter a note"}]});
+        let mut params = json!({"threadId":"unrelated-thread","turnId":target.turn_ref,"item":raw});
+        driver.observe_async_item(&params).unwrap();
+        params["threadId"] = json!("home-display-thread");
+        params["turnId"] = json!("different-turn");
+        driver.observe_async_item(&params).unwrap();
+        params["turnId"] = json!(target.turn_ref);
+        params["item"] = json!({"type":"agentMessage","id":"plain","text":"Enter a note?"});
+        driver.observe_async_item(&params).unwrap();
+        let mut snapshot = json!({"thread":{"id":"home-display-thread","status":{"type":"active"},
+            "turns":[{"id":target.turn_ref,"status":"inProgress","items":[raw]}]}});
+        driver.observe_async_snapshot(&snapshot).unwrap();
+        assert!(driver.buffered_events.is_empty());
+        params["item"] = raw;
+        driver.observe_async_item(&params).unwrap();
+        let DriverEvent::AsyncQuestion {
+            request_ref,
+            questions,
+            ..
+        } = driver.buffered_events.pop_front().unwrap().event
+        else {
+            panic!("a completed free-text question must be actionable")
+        };
+        assert_eq!(
+            questions[0].response_mode,
+            crate::QuestionResponseMode::FreeText
+        );
+        let reply = json!([{"questionItemId":json!(["request_user_input_async","async-form",0]).to_string(),
+            "question":"Enter a note","answer":"From Desktop"}]);
+        let user_item = json!({"id":"desktop-answer","type":"userMessage","content":[{"type":"text",
+            "text":format!("<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>")}]});
+        snapshot["thread"]["turns"][0]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(user_item);
+        wire.lock().unwrap().inbound.push_back(
+            json!({"id":format!("spacesuit-radio-{}",driver.next_request_id),"result":snapshot}),
+        );
+        let result = driver
+            .resolve_request_user_input(
+                &id("late-slack-command"),
+                &target,
+                &request_ref,
+                &[crate::DriverQuestionAnswer {
+                    question_id: id("answer"),
+                    values: vec![crate::BoundedText::new("From Slack").unwrap()],
+                }],
+            )
+            .unwrap();
+        assert!(matches!(
+            result.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Stale,
+                ..
+            }
+        ));
+        assert!(
+            matches!(driver.buffered_events.pop_front().unwrap().event, DriverEvent::ServerRequestResolved {request_ref: closed, ..} if closed == request_ref)
+        );
+        assert!(
+            wire.lock()
+                .unwrap()
+                .outbound
+                .iter()
+                .all(|frame| frame["method"] != "turn/steer")
+        );
+    }
+
+    // TC-ACC-RADIO-003: recover past the single-frame history limit.
+    #[test]
+    fn paged_history_preserves_order_and_uses_small_read_and_resume_responses() {
+        assert!(super::history::supports_paging(
+            &json!({"userAgent":"spacesuit-radio/0.172.0 (Linux)"})
+        ));
+        assert!(!super::history::supports_paging(
+            &json!({"userAgent":"codex_cli_rs/0.150.0"})
+        ));
+        for method in ["thread/read", "thread/resume"] {
+            let (mut driver, wire, target) = home_pending_driver();
+            driver.paged_history = true;
+            let thread = "home-display-thread";
+            let turn = &target.turn_ref;
+            let page = |data: Value, cursor: Value| json!({"data":data,"nextCursor":cursor});
+            let row = |item: Value| json!({"turnId":turn,"item":item});
+            let responses = [
+                json!({"thread":{"id":thread,"status":{"type":"active"},"turns":[]}}),
+                page(
+                    json!([{"id":turn,"status":"inProgress","itemsView":"notLoaded","items":[]}]),
+                    Value::Null,
+                ),
+                page(
+                    json!([row(
+                        json!({"type":"userMessage","id":"u","content":[{"type":"text","text":"from Desktop"}]})
+                    )]),
+                    json!("more"),
+                ),
+                page(
+                    json!([
+                        row(
+                            json!({"type":"agentMessage","id":"a","text":"reply","phase":"commentary"})
+                        ),
+                        row(
+                            json!({"type":"commandExecution","id":"c","aggregatedOutput":"private tool output"})
+                        )
+                    ]),
+                    Value::Null,
+                ),
+            ];
+            let first = driver.next_request_id;
+            wire.lock()
+                .unwrap()
+                .inbound
+                .extend(responses.into_iter().enumerate().map(
+                    |(n, r)| json!({"id":format!("spacesuit-radio-{}",first+n as u64),"result":r}),
+                ));
+            let result = driver
+                .request(method, json!({"threadId":thread,"includeTurns":true}))
+                .unwrap();
+            assert!(!result.to_string().contains("private tool output"));
+            let sent = &wire.lock().unwrap().outbound;
+            assert_eq!(
+                sent[0]["params"][if method == "thread/read" {
+                    "includeTurns"
+                } else {
+                    "excludeTurns"
+                }],
+                method == "thread/resume"
+            );
+            assert_eq!(sent[3]["params"]["cursor"], "more");
+            let messages = driver.take_conversation_messages();
+            assert_eq!(
+                messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+                ["from Desktop", "reply"]
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_or_repeated_history_pages_never_checkpoint_a_partial_read() {
+        let thread = "home-display-thread";
+        for bad in [json!({"data":[]}), json!({"data":[],"nextCursor":"again"})] {
+            let (mut driver, wire, _) = home_pending_driver();
+            driver.paged_history = true;
+            let first = driver.next_request_id;
+            let responses = [
+                json!({"thread":{"id":thread,"turns":[]}}),
+                json!({"data":[],"nextCursor":"again"}),
+                bad,
+            ];
+            wire.lock()
+                .unwrap()
+                .inbound
+                .extend(responses.into_iter().enumerate().map(
+                    |(n, r)| json!({"id":format!("spacesuit-radio-{}",first+n as u64),"result":r}),
+                ));
+            assert!(
+                driver
+                    .request(
+                        "thread/read",
+                        json!({"threadId":thread,"includeTurns":true})
+                    )
+                    .is_err()
+            );
+            assert!(driver.take_conversation_messages().is_empty());
+        }
     }
 
     fn home_approval_request(request_id: usize, text: &str) -> Value {

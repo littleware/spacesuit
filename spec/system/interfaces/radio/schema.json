@@ -1070,6 +1070,15 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["kind", "providerMessageId"],
+          "properties": {
+            "kind": { "const": "question-closed" },
+            "providerMessageId": { "$ref": "#/$defs/Id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
             "kind",
             "interactionCorrelationRef",
@@ -1176,6 +1185,7 @@
                 "properties": {
                   "kind": {
                     "enum": [
+                      "conversation-message",
                       "progress",
                       "final",
                       "failure",
@@ -1183,7 +1193,8 @@
                       "model-catalog",
                       "active-turn",
                       "inner-approval",
-                      "request-user-input"
+                      "request-user-input",
+                      "question-closed"
                     ]
                   }
                 },

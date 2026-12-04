@@ -40,6 +40,37 @@ Native history retains the commentary. Enable progress and reconnect. Only new
 commentary should appear. Include a previously queued delivery and a changed
 item digest to exercise retry and integrity checks.
 
+## Asynchronous question round trip
+
+Use a disposable native task attached to a real Slack thread and Desktop.
+While Codex continues working, select an option in the Slack form and enter
+a custom answer to a second question. Compare the exact native question IDs
+and answer text with Desktop and observe both clients dismiss each question.
+Answer a third question from Desktop and verify the corresponding Slack card
+loses its action. Exercise reconnect and a stale submission. Include a choice
+longer than a Slack select label and identical titles with distinct identities.
+Verify ordinary replies still queue and a question-shaped assistant text alone
+creates no actionable question.
+
+## Recovery of a large native chat
+
+Exercise the inbound half on an established Slack thread. Return a full
+page of replies plus Slack's repeated parent on consecutive pages, with
+the durable watermark inside the first page. Change the parent's reply
+count between pages. Preserve the anchor, reply bounds, conflict checks,
+and owner order. Restore the service, open an unanswered card, and paste
+multiline text into its thread. Verify the offered choices and free-text
+field in Slack, the submitted answer and pasted text in Codex, and card
+closure. Reject a wrong parent or more replies than requested.
+
+Recover an existing attached paginated chat whose complete history exceeds
+the environment session's 16 MiB frame limit. Compare the recorded native
+message identities with paged history. Preserve all completed user and
+assistant messages in order, including those inside long turns. Verify the
+original Slack thread receives each outstanding message and retains its
+attachment while the live native turn continues. Exercise older nonpaged
+servers, incomplete pages, cursor repeats and reconnection after delivery.
+
 ## Full conversation regression (2026-11-16)
 
 Enable Slack progress for this full-conversation case. Compare exact user

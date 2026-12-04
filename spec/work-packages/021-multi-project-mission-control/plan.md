@@ -15,6 +15,36 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T019 asynchronous questions
+
+Use the official app-server's completed agent-message question array and its
+per-item question index. Reconcile the current active turn's typed questions
+and native user answers from authenticated history on attach and before sending.
+The installed Desktop represents an answer as a user-input record identifying
+the question, its title and the supplied answer. Use its qualified encoding
+over native expected-turn steering. Acknowledge the submitted answer through
+the same chat and retire the corresponding control on native resolution or
+turn end. Reuse the signed owner modal and existing delivery journal. Retain
+only bounded question identity, card receipt and closure state needed to edit
+the original Slack card across retries. Render long options with their full
+text and map the selection back to the original value. Preserve older journal
+entries and conversation digests.
+
+The change touches the Radio driver, controller, Slack adapter, their existing
+interfaces and local tests. Use the existing Hub and app-server. Pass full
+trusted canonical validation before implementation. Qualify on a disposable
+task with the installed Desktop and actual Slack question controls.
+
+## Large conversation recovery
+
+The existing full-conversation and retained recovery requirements cover this
+repair. On native servers that support paginated history, read thread
+metadata and fetch bounded pages of turns and items from the same authenticated
+session. Resume the exact chat with history omitted from the resume response.
+Use the existing immutable message identities, active-turn reconciliation and
+ordered outbox. Keep the environment frame limit, provider interface and
+storage format. Qualify a real backlog on its retained Slack attachment.
+
 ## T004 retained reboot continuation (2026-11-17)
 
 The owner authorized automatic reconnection, its tests and installed verification.

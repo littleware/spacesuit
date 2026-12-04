@@ -56,6 +56,8 @@ pub(crate) fn provider_questions(
 
 #[path = "controller_conversation.rs"]
 mod conversation;
+#[path = "controller_questions.rs"]
+mod questions;
 
 pub trait CodexDriverPort {
     fn request_user_input_qualified(&self) -> bool;
@@ -1482,6 +1484,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
         outbound.extend(self.stage_conversation_messages(&observed_at)?);
+        outbound.extend(self.close_async_question_cards(&observed_at)?);
         Ok(outbound)
     }
 
@@ -1605,6 +1608,27 @@ impl<D: CodexDriverPort> RadioController<D> {
                 false,
                 "provider receipt identity contradicts pending Radio output",
             ));
+        }
+        if receipt.state == DeliveryState::Delivered
+            && let Some(card) = self
+                .core
+                .async_question_cards
+                .get_mut(&receipt.presentation_id)
+        {
+            let id = receipt
+                .provider_message_id
+                .as_ref()
+                .ok_or_else(|| integrity("question card delivery omitted its provider message"))?;
+            if card
+                .message_id
+                .as_ref()
+                .is_some_and(|previous| previous != id)
+            {
+                return Err(integrity(
+                    "question card delivery changed its provider message",
+                ));
+            }
+            card.message_id = Some(id.clone());
         }
         let delivered = self
             .core
@@ -1859,6 +1883,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             | DriverEvent::GoalBlocked { target, .. }
             | DriverEvent::InnerApprovalRequest { target, .. }
             | DriverEvent::RequestUserInput { target, .. }
+            | DriverEvent::AsyncQuestion { target, .. }
             | DriverEvent::ControlResult { target, .. }
             | DriverEvent::ServerRequestResult { target, .. }
             | DriverEvent::ServerRequestResolved { target, .. }
@@ -1982,6 +2007,13 @@ impl<D: CodexDriverPort> RadioController<D> {
                     NotificationHint::Attention,
                     "inner-approval",
                 ));
+            }
+            DriverEvent::AsyncQuestion {
+                target,
+                request_ref,
+                questions,
+            } => {
+                return self.stage_async_question(target, request_ref, questions, observed_at);
             }
             DriverEvent::RequestUserInput {
                 target,
@@ -2468,6 +2500,13 @@ impl<D: CodexDriverPort> RadioController<D> {
                     NotificationHint::Attention,
                     "observed-inner-approval",
                 ));
+            }
+            DriverEvent::AsyncQuestion {
+                target,
+                request_ref,
+                questions,
+            } => {
+                return self.stage_async_question(target, request_ref, questions, observed_at);
             }
             DriverEvent::RequestUserInput {
                 target,
@@ -5610,6 +5649,77 @@ mod tests {
             controller.pump(timestamp()).unwrap();
         }
         controller
+    }
+
+    // TC-ACC-RADIO-003: a native reply may precede the Slack delivery receipt.
+    #[test]
+    fn async_question_closes_the_original_delivered_card_and_preserves_its_sibling() {
+        for observed in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = active_work_controller(&root, &keys, observed);
+            let turn = controller.core.active_turn().unwrap();
+            let target = TurnTarget::new(turn.turn_ref.clone(), turn.turn_generation).unwrap();
+            let questions = [crate::InteractiveQuestion {
+                question_id: id("answer"),
+                text: BoundedText::new("Choose a sample").unwrap(),
+                response_mode: crate::QuestionResponseMode::FreeText,
+                options: vec![],
+                choice_details: None,
+            }];
+            let first = opaque("question-request-first");
+            let sibling = opaque("question-request-sibling");
+            let card = controller
+                .stage_async_question(&target, &first, &questions, &timestamp())
+                .unwrap()
+                .remove(0);
+            controller
+                .stage_async_question(&target, &sibling, &questions, &timestamp())
+                .unwrap();
+            controller.core.invalidate_resolved_server_request(&first);
+            assert!(controller.pump(timestamp()).unwrap().is_empty());
+            let message_id = id("1234567890.000002");
+            controller
+                .record_delivery(
+                    &ProviderDeliveryReceipt::new(
+                        card.presentation_id,
+                        card.job_id,
+                        card.command_id,
+                        DeliveryState::Delivered,
+                        Some(message_id.clone()),
+                        timestamp(),
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+
+            // Retained state must survive reconnect with a late receipt.
+            controller.core =
+                crate::RadioCore::restore(&controller.core.snapshot_bytes().unwrap()).unwrap();
+            let closed = controller.pump(timestamp()).unwrap();
+            assert_eq!(closed.len(), 1);
+            assert_eq!(
+                closed[0].presentation,
+                OutboundPresentation::QuestionClosed {
+                    provider_message_id: message_id
+                }
+            );
+            assert_eq!(
+                ProviderOutboundEnvelope::from_json(&serde_json::to_value(&closed[0]).unwrap())
+                    .unwrap(),
+                closed[0]
+            );
+            assert_eq!(controller.core.async_question_cards.len(), 1);
+            assert!(
+                controller
+                    .core
+                    .async_question_cards
+                    .values()
+                    .all(|card| card.request_ref == sibling && !card.closed)
+            );
+            assert!(controller.pump(timestamp()).unwrap().is_empty());
+        }
     }
 
     fn interrupted_turn(controller: &RadioController<FakeDriver>) -> DriverEventEnvelope {

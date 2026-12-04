@@ -8,15 +8,22 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-27'
-version: 12.0.0
+version: 13.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 11.x
+breaking_change_from: 12.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
+
+## Version 13 shared-bundle review
+
+The shared schema admits the Radio async-question event. Native session
+transport and accepted client inputs retain their existing representations.
+Deploy the Radio driver with its Hub consumer. Existing sessions require no
+migration.
 
 ## Version 12 shared-bundle review
 
