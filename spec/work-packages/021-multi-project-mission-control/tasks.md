@@ -27,6 +27,13 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
    unaffected siblings. Exercise expiration and blocking recovery separately.
    Record actual client coverage and deployed image identity.
 
+**T019 release hold (2026-12-03).** The owner requires the first accepted
+answer to close the question across independent native and Slack clients.
+The installed Codex protocol admitted both concurrent submissions. Hold
+merge, image rebuild and deployment until an upstream version passes the
+two-client race, then complete the long-thread Slack/Desktop qualification.
+See the [qualification record](../../reports/work-packages/WP-021/result.md#continuous-recovery-and-concurrent-answers-2026-12-03).
+
 **T007/T013 issue 113 replay (2026-09-22):** Correct same-route recovery of a
 proven dispatched turn across refreshed plan/driver observations. Test retained
 active work, terminal delivery, repeated recovery, crossed targets and refusal
