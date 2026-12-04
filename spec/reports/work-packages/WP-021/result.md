@@ -12,6 +12,30 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Continuous recovery and concurrent answers (2026-12-03)
+
+The owner retained the first-answer-wins requirement and held merge, image
+rebuild and deployment pending upstream enforcement. On the installed Codex
+app-server 0.172.0, two independent authenticated clients read the same open
+async question in a disposable thread. Both submitted different answers with
+`turn/steer`, the same expected turn and question item, and distinct client
+message IDs. Both operations succeeded. A subsequent `thread/items/list`
+read contained both answers. The published native request checks the expected
+turn and offers no atomic check of the question's unresolved state. This
+case concerns async questions. The native server-request response protocol
+for blocking questions is separate.
+
+The independent recovery regression ran locally with
+`cargo test --locked --offline -p spacesuit-radio --lib long_slack_history_`.
+The real Slack adapter consumed seven synthetic HTTP pages totaling 1,394
+distinct replies plus the parent. The test delivered a newer live input twice
+and reconstructed the controller, encrypted spool and provider connection from
+disk after page three. The first subsequent HTTP request used the third
+page's confirmed timestamp. The seven historical owner inputs and one live
+input were each running or queued once in provider order. The provider was
+simulated. A separate installed app-server fixture emitted nine open async
+questions. The combined installed Slack/Desktop restart journey remains open.
+
 ## Slack input recovery on a populated thread (2026-12-03)
 
 On the installed December 1 Hub, clicking an unanswered question in the

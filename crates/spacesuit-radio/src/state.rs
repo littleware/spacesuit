@@ -1149,7 +1149,7 @@ impl RadioCore {
         Ok(())
     }
 
-    fn waiting_work_count(&self) -> usize {
+    pub(crate) fn waiting_work_count(&self) -> usize {
         self.queue.len()
             + self
                 .jobs

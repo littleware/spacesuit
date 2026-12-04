@@ -8528,6 +8528,35 @@ mod tests {
         }
     }
 
+    // TC-ACC-RADIO-003: a question lookup cannot walk older native turns.
+    #[test]
+    fn current_question_snapshot_only_loads_the_exact_latest_turn() {
+        let (mut driver, wire, target) = home_pending_driver();
+        driver.paged_history = true;
+        let active = driver.active.clone().unwrap();
+        let responses = [
+            json!({"thread":{"id":"home-display-thread","status":{"type":"active"},"turns":[]}}),
+            json!({"data":[{"id":target.turn_ref,"status":"inProgress","itemsView":"notLoaded"}],
+                   "nextCursor":"earlier-turns"}),
+            json!({"data":[{"turnId":target.turn_ref,"item":{"type":"userMessage","id":"u",
+                   "content":[{"type":"text","text":"question context"}]}}],"nextCursor":null}),
+        ];
+        let first = driver.next_request_id;
+        wire.lock().unwrap().inbound.extend(responses.into_iter().enumerate().map(|(index, result)|
+            json!({"id":format!("spacesuit-radio-{}",first+index as u64),"result":result})));
+        let snapshot = driver.current_question_snapshot(&active).unwrap();
+        assert_eq!(snapshot["thread"]["turns"][0]["items"][0]["id"], "u");
+        assert!(driver.take_conversation_messages().is_empty());
+        let wire = wire.lock().unwrap();
+        assert_eq!(wire.outbound.len(), 3);
+        assert_eq!(wire.outbound[1]["params"]["limit"], 1);
+        assert_eq!(wire.outbound[1]["params"]["sortDirection"], "desc");
+        assert_eq!(
+            wire.outbound[2]["params"]["turnId"],
+            target.turn_ref.as_str()
+        );
+    }
+
     #[test]
     fn incomplete_or_repeated_history_pages_never_checkpoint_a_partial_read() {
         let thread = "home-display-thread";

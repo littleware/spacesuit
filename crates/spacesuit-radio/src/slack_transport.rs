@@ -55,7 +55,19 @@ const MAX_QUESTION_PREVIEW_CHARACTERS: usize = 1_500;
 const MAX_SLACK_RETRY_AFTER_SECONDS: u64 = 3_600;
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(250);
 const SLACK_HISTORY_PAGE_LIMIT: usize = 200;
-const MAX_SLACK_HISTORY_PAGES: usize = 5;
+const EXPIRED_HISTORY_CURSOR: &str = "Slack history cursor expired";
+const HISTORY_WALK_STALLED: &str = "Slack history pagination did not advance";
+const HISTORY_BODY_TOO_LARGE: &str = "Slack history page exceeds its byte budget";
+
+/// Used only to cross sparse provider pages at the same durable boundary.
+#[derive(Default)]
+pub(crate) struct SlackHistoryWalk {
+    cursor: Option<String>,
+    seen_cursors: BTreeSet<String>,
+    anchor: Option<Value>,
+    oldest: Option<RadioId>,
+}
+
 const APPROVE_ACTION_ID: &str = "spacesuit_radio_approve";
 const DENY_ACTION_ID: &str = "spacesuit_radio_deny";
 const APPROVAL_MODAL_CALLBACK_ID: &str = "spacesuit_radio_approval_modal";
@@ -1507,12 +1519,21 @@ impl SlackTransport {
                 )
             })
             .and_then(parse_scope_header)?;
-        let value: Value = response
+        let bytes = response
             .body_mut()
             .with_config()
             .limit(MAX_SLACK_FRAME_BYTES as u64)
-            .read_json()
-            .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
+            .read_to_vec()
+            .map_err(|error| match error {
+                ureq::Error::BodyExceedsLimit(_) => malformed_provider(HISTORY_BODY_TOO_LARGE),
+                _ => provider_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    "Slack history page could not be read",
+                ),
+            })?;
+        let value = serde_json::from_slice(&bytes)
+            .map_err(|_| malformed_provider("Slack history response is not JSON"))?;
         Ok(SlackApiResponse {
             value,
             granted_scopes,
@@ -2819,120 +2840,155 @@ impl SlackConnection {
         Ok(())
     }
 
-    /// Reconcile one bounded, complete Slack thread walk. Cursors are kept
-    /// only in this call; only the final message watermark can become durable.
-    pub fn reconcile(
-        &mut self,
-        binding: &ProviderRoute,
-        watermark: Option<&ProviderWatermark>,
-        received_at: RadioTimestamp,
-    ) -> Result<ProviderReconciliation, RadioError> {
-        self.reconcile_with_input_after(binding, watermark, received_at, None)
-    }
-
-    pub(crate) fn reconcile_with_input_after(
+    /// Read and validate a single chronological prefix. Busy threads yield to
+    /// other routes. A persisted timestamp also works after a provider cursor expires.
+    pub(crate) fn reconcile_history_page(
         &mut self,
         binding: &ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         received_at: RadioTimestamp,
         input_after: Option<&RadioTimestamp>,
+        walk: &mut SlackHistoryWalk,
     ) -> Result<ProviderReconciliation, RadioError> {
-        let oldest = watermark
-            .map(|value| value.message_id.as_str())
-            .unwrap_or_else(|| binding.provider_thread_id.as_str());
         let anchor = watermark
-            .map(|value| &value.message_id)
+            .map(|w| &w.message_id)
             .unwrap_or(&binding.provider_thread_id);
-        let mut cursor: Option<String> = None;
-        let mut messages = Vec::new();
-        for page_index in 0..MAX_SLACK_HISTORY_PAGES {
+        if walk.oldest.as_ref() != Some(anchor) {
+            *walk = SlackHistoryWalk {
+                oldest: Some(anchor.clone()),
+                ..Default::default()
+            };
+        }
+        let mut limit = SLACK_HISTORY_PAGE_LIMIT;
+        let mut response = loop {
             let mut request = json!({
-                "channel": binding.conversation_id,
-                "ts": binding.provider_thread_id,
-                "oldest": oldest,
-                "inclusive": true,
-                "limit": SLACK_HISTORY_PAGE_LIMIT,
+                "channel": binding.conversation_id, "ts": binding.provider_thread_id,
+                "oldest": anchor, "inclusive": true, "limit": limit,
             });
-            if let Some(value) = &cursor {
-                request
-                    .as_object_mut()
-                    .expect("history request is an object")
-                    .insert("cursor".to_owned(), Value::String(value.clone()));
+            if let Some(cursor) = &walk.cursor {
+                request["cursor"] = json!(cursor);
             }
-            let mut response = match self
+            match self
                 .transport
                 .call_bot_history("conversations.replies", &request)
             {
-                Ok(response) => response,
+                Ok(response) => break response,
+                Err(error) if error.message() == HISTORY_BODY_TOO_LARGE && limit > 1 => {
+                    limit = limit.div_ceil(2);
+                }
+                Err(error)
+                    if error.message() == EXPIRED_HISTORY_CURSOR && walk.cursor.is_some() =>
+                {
+                    *walk = SlackHistoryWalk {
+                        oldest: Some(anchor.clone()),
+                        ..Default::default()
+                    };
+                    return Err(error);
+                }
                 Err(error) if error.code == RadioErrorCode::ProviderGap => {
                     return Ok(ProviderReconciliation::Gap);
                 }
                 Err(error) => return Err(error),
-            };
-            let page = response
+            }
+        };
+        let next = response
+            .value
+            .pointer("/response_metadata/next_cursor")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if next.len() > 4096 || next.chars().any(char::is_control) {
+            return Err(malformed_provider("Slack history cursor is malformed"));
+        }
+        let more = !next.is_empty() || response.value["has_more"] == true;
+        if !next.is_empty() && !walk.seen_cursors.insert(next.clone()) {
+            *walk = Default::default();
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                HISTORY_WALK_STALLED,
+            ));
+        }
+        let mut rows = std::mem::take(
+            response
                 .value
                 .get_mut("messages")
                 .and_then(Value::as_array_mut)
-                .ok_or_else(|| malformed_provider("Slack history response has no messages"))?;
-            // Slack can prepend the thread parent to every page, in addition
-            // to the requested replies and even when oldest is a later reply.
-            let parent_ts = binding.provider_thread_id.as_str();
-            let has_parent = page.first().is_some_and(|row| row["ts"] == parent_ts);
-            let replies = &page[usize::from(has_parent)..];
-            if replies.len() > SLACK_HISTORY_PAGE_LIMIT
-                || replies.iter().any(|row| row["ts"] == parent_ts)
-            {
-                return Err(malformed_provider(
-                    "Slack history page contains excess replies or a misplaced parent",
-                ));
-            }
-            if has_parent {
-                // These aggregates can change between pages of a live thread.
-                // Keep its original message fields for duplicate/anchor checks.
-                let parent = page[0].as_object_mut().expect("parent has a ts field");
-                for field in [
-                    "reply_count",
-                    "reply_users_count",
-                    "reply_users",
-                    "latest_reply",
-                ] {
-                    parent.remove(field);
-                }
-            }
-            messages.append(page);
-            let next = response
-                .value
-                .pointer("/response_metadata/next_cursor")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let has_more = response
-                .value
-                .get("has_more")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if next.is_empty() {
-                if has_more {
-                    return Ok(ProviderReconciliation::Gap);
-                }
-                break;
-            }
-            if next.len() > 4096 || next.chars().any(char::is_control) {
-                return Err(malformed_provider("Slack history cursor is malformed"));
-            }
-            if page_index + 1 == MAX_SLACK_HISTORY_PAGES {
-                return Ok(ProviderReconciliation::Gap);
-            }
-            cursor = Some(next.to_owned());
+                .ok_or_else(|| malformed_provider("Slack history response has no messages"))?,
+        );
+        let parent = binding.provider_thread_id.as_str();
+        let has_parent = rows.first().is_some_and(|row| row["ts"] == parent);
+        let replies = &rows[usize::from(has_parent)..];
+        if replies.len() > limit || replies.iter().any(|row| row["ts"] == parent) {
+            return Err(malformed_provider(
+                "Slack history page contains excess replies or a misplaced parent",
+            ));
         }
-        normalize_history_messages_after(
-            messages,
+        if has_parent {
+            let parent = rows[0].as_object_mut().expect("parent has a ts field");
+            for field in [
+                "reply_count",
+                "reply_users_count",
+                "reply_users",
+                "latest_reply",
+            ] {
+                parent.remove(field);
+            }
+        }
+        if let Some(previous) = &walk.anchor {
+            rows.push(previous.clone());
+        }
+        let anchor_row = rows.iter().find(|r| r["ts"] == anchor.as_str()).cloned();
+        if anchor_row.is_none()
+            && more
+            && rows.iter().all(|row| row["ts"] == parent)
+            && !next.is_empty()
+            && walk.cursor.as_ref() != Some(&next)
+        {
+            walk.cursor = Some(next);
+            return Ok(ProviderReconciliation::More {
+                items: Vec::new(),
+                watermark: None,
+            });
+        }
+        let result = normalize_history_messages_after(
+            rows,
             binding,
             &self.identity.bot_user_id,
             anchor,
-            watermark.is_none(),
+            watermark.is_none() && walk.anchor.is_none(),
             received_at,
             input_after,
-        )
+        )?;
+        if !more {
+            *walk = Default::default();
+            return Ok(result);
+        }
+        let ProviderReconciliation::Complete {
+            items,
+            watermark: Some(boundary),
+        } = result
+        else {
+            return Ok(ProviderReconciliation::Gap);
+        };
+        if boundary.message_id == *anchor {
+            if next.is_empty() {
+                *walk = Default::default();
+                return Err(provider_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    HISTORY_WALK_STALLED,
+                ));
+            }
+            walk.cursor = Some(next);
+            walk.anchor = anchor_row;
+        } else {
+            *walk = Default::default();
+        }
+        Ok(ProviderReconciliation::More {
+            items,
+            watermark: Some(boundary),
+        })
     }
 
     /// Read one delivery far enough to select a route, but do not normalize it
@@ -8890,23 +8946,32 @@ fn validate_history_api_response(
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(value);
     }
-    if matches!(
-        value.get("error").and_then(Value::as_str),
+    match value.get("error").and_then(Value::as_str) {
+        Some("thread_not_found") => {
+            return Err(provider_error(
+                RadioErrorCode::ProviderGap,
+                false,
+                "Slack no longer has the bound thread",
+            ));
+        }
+        Some("invalid_cursor") => {
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                EXPIRED_HISTORY_CURSOR,
+            ));
+        }
         Some(
-            "access_denied"
-                | "channel_not_found"
-                | "ekm_access_denied"
-                | "missing_scope"
-                | "not_in_channel"
-                | "restricted_action"
-                | "thread_not_found"
-        )
-    ) {
-        return Err(provider_error(
-            RadioErrorCode::ProviderGap,
-            false,
-            "Slack history cannot prove continuity from the durable watermark",
-        ));
+            "access_denied" | "channel_not_found" | "ekm_access_denied" | "missing_scope"
+            | "not_in_channel" | "restricted_action",
+        ) => {
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnauthorized,
+                false,
+                "Slack history access is unavailable",
+            ));
+        }
+        _ => {}
     }
     validate_api_response("conversations.replies", value, retry_after_seconds)
 }
@@ -14475,7 +14540,7 @@ mod tests {
             let mut messages = vec![json!({"type":"message", "ts":root, "user":"U123",
                 "text":"parent", "reply_count":limit * (page + 1)})];
             for i in 0..limit {
-                let index = 2 + page * limit + i;
+                let index = 2 + page * (limit - 1) + i;
                 let user = if i + 1 == limit { "U123" } else { "UOTHER" };
                 messages.push(json!({"type":"message", "ts":ts(index), "thread_ts":root,
                     "user":user, "text":"first line\nsecond line"}));
@@ -14491,16 +14556,40 @@ mod tests {
         let anchor = id(&ts(2));
         let watermark =
             crate::ProviderWatermark::new(anchor.clone(), super::slack_timestamp(&anchor).unwrap());
-        let result = connection
-            .reconcile(
+        let mut walk = super::SlackHistoryWalk::default();
+        let page = connection
+            .reconcile_history_page(
                 &route,
                 Some(&watermark),
                 RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                None,
+                &mut walk,
             )
             .unwrap();
-        let ProviderReconciliation::Complete { items, watermark } = result else {
+        let ProviderReconciliation::More {
+            mut items,
+            watermark: first,
+        } = page
+        else {
+            panic!("expected a durable continuation")
+        };
+        let result = connection
+            .reconcile_history_page(
+                &route,
+                first.as_ref(),
+                RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                None,
+                &mut walk,
+            )
+            .unwrap();
+        let ProviderReconciliation::Complete {
+            items: rest,
+            watermark,
+        } = result
+        else {
             panic!("expected contiguous history")
         };
+        items.extend(rest);
         let ids: Vec<_> = items
             .iter()
             .map(|item| match item {
@@ -14508,11 +14597,11 @@ mod tests {
                 _ => panic!("expected ordinary thread text"),
             })
             .collect();
-        assert_eq!(ids, [ts(limit + 1), ts(2 * limit + 1)]);
-        assert_eq!(watermark.unwrap().message_id, id(&ts(2 * limit + 1)));
+        assert_eq!(ids, [ts(limit + 1), ts(2 * limit)]);
+        assert_eq!(watermark.unwrap().message_id, id(&ts(2 * limit)));
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["oldest"], ts(2));
-        assert_eq!(requests[1]["cursor"], "next");
+        assert_eq!(requests[1]["oldest"], ts(limit + 1));
     }
 
     #[cfg(unix)]
@@ -14534,10 +14623,12 @@ mod tests {
             )]);
             assert!(
                 connection
-                    .reconcile(
+                    .reconcile_history_page(
                         &route,
                         None,
-                        RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
+                        RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                        None,
+                        &mut Default::default()
                     )
                     .is_err()
             );
@@ -15169,11 +15260,15 @@ mod tests {
     }
 
     #[test]
-    fn history_permission_and_retention_failures_have_a_non_retryable_gap_code() {
-        for code in ["missing_scope", "not_in_channel", "thread_not_found"] {
+    fn history_access_loss_is_distinct_from_missing_history() {
+        for (code, expected) in [
+            ("missing_scope", RadioErrorCode::ProviderUnauthorized),
+            ("not_in_channel", RadioErrorCode::ProviderUnauthorized),
+            ("thread_not_found", RadioErrorCode::ProviderGap),
+        ] {
             let error = validate_history_api_response(json!({"ok": false, "error": code}), None)
                 .unwrap_err();
-            assert_eq!(error.code, RadioErrorCode::ProviderGap);
+            assert_eq!(error.code, expected);
             assert!(!error.retryable);
         }
     }

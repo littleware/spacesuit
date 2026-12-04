@@ -19,6 +19,10 @@ pub enum ProviderHistoryItem {
 }
 
 pub enum ProviderReconciliation {
+    More {
+        items: Vec<ProviderHistoryItem>,
+        watermark: Option<ProviderWatermark>,
+    },
     Complete {
         items: Vec<ProviderHistoryItem>,
         watermark: Option<ProviderWatermark>,
@@ -43,6 +47,8 @@ pub trait RadioProviderPort {
             watermark: watermark.cloned(),
         })
     }
+
+    fn reset_history_walk(&mut self) {}
 
     fn poll(
         &mut self,
@@ -83,6 +89,8 @@ pub enum RadioServiceStep {
 pub struct RadioService<D, P> {
     controller: RadioController<D>,
     provider: P,
+    catching_up: bool,
+    history_retry: Option<(std::time::Instant, RadioErrorCode)>,
 }
 
 impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
@@ -92,6 +100,8 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         Ok(Self {
             controller,
             provider,
+            catching_up: false,
+            history_retry: None,
         })
     }
 
@@ -123,20 +133,120 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         {
             presentations += self.acquire_one(acquisition, &observed_at, &mut before_delivery)?;
         }
+        self.begin_catch_up();
+        presentations += self.recover_history_page(observed_at, &mut before_delivery)?;
+        Ok(presentations)
+    }
+
+    pub(crate) fn begin_catch_up(&mut self) {
+        self.provider.reset_history_walk();
+        self.catching_up = true;
+        self.history_retry = None;
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn history_status(&self) -> Option<&'static str> {
         if self.controller.core().reconciliation_gap() {
-            return Ok(presentations);
+            Some("Slack history is missing at the saved position.")
+        } else if self.catching_up {
+            Some(match self.history_retry {
+                Some((_, RadioErrorCode::ProviderUnauthorized)) => {
+                    "Slack history access is unavailable."
+                }
+                Some((_, RadioErrorCode::ProviderRateLimit)) => {
+                    "Slack requested a pause during catch-up."
+                }
+                _ => "Catching up with Slack replies.",
+            })
+        } else {
+            None
+        }
+    }
+
+    fn recover_history_page<F>(
+        &mut self,
+        observed_at: RadioTimestamp,
+        before_delivery: &mut F,
+    ) -> Result<usize, RadioError>
+    where
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
+    {
+        if !self.catching_up
+            || self.controller.core().waiting_work_count() >= crate::MAX_QUEUED_JOBS
+            || self
+                .history_retry
+                .is_some_and(|(when, _)| std::time::Instant::now() < when)
+        {
+            return Ok(0);
         }
         let binding = self.controller.core().binding().provider_route();
         let watermark = self.controller.core().history_watermark().cloned();
-        match self
+        let page = match self
             .provider
-            .reconcile(&binding, watermark.as_ref(), observed_at.clone())?
+            .reconcile(&binding, watermark.as_ref(), observed_at.clone())
         {
+            Ok(page) => page,
+            Err(error) if error.retryable || error.code == RadioErrorCode::ProviderUnauthorized => {
+                let default_delay = if error.code == RadioErrorCode::ProviderUnauthorized {
+                    60
+                } else {
+                    1
+                };
+                self.history_retry = Some((
+                    std::time::Instant::now()
+                        + std::time::Duration::from_secs(
+                            error.retry_after_seconds().unwrap_or(default_delay).max(1),
+                        ),
+                    error.code,
+                ));
+                return Ok(0);
+            }
+            Err(error) => return Err(error),
+        };
+        self.history_retry = None;
+        let more = matches!(page, ProviderReconciliation::More { .. });
+        let mut presentations = 0;
+        match page {
             ProviderReconciliation::Gap => {
                 self.controller.record_history_gap(observed_at)?;
+                self.catching_up = false;
             }
-            ProviderReconciliation::Complete { items, watermark } => {
+            ProviderReconciliation::Complete { items, watermark }
+            | ProviderReconciliation::More { items, watermark } => {
+                // This page proved continuity from the previously missing anchor.
+                // Clear the old fence before admitting the recovered prefix.
+                if self.controller.core().reconciliation_gap() && watermark.is_some() {
+                    self.controller.complete_history_reconciliation(
+                        self.controller.core().history_watermark().cloned(),
+                        observed_at.clone(),
+                    )?;
+                }
+                let mut processed = None;
                 for item in items {
+                    if self.controller.core().waiting_work_count() >= crate::MAX_QUEUED_JOBS {
+                        // Leave the remainder in Slack until the resident queue can drain.
+                        if let Some(boundary) = processed {
+                            self.controller.advance_history_watermark(boundary)?;
+                        }
+                        self.provider.reset_history_walk();
+                        return Ok(presentations);
+                    }
+                    let (message_id, timestamp) = match &item {
+                        ProviderHistoryItem::Delivery(input) => {
+                            (&input.message_id, &input.provider_timestamp)
+                        }
+                        ProviderHistoryItem::AttachmentIntent(input) => {
+                            (&input.message_id, &input.provider_timestamp)
+                        }
+                    };
+                    processed = Some(ProviderWatermark::new(
+                        message_id.clone(),
+                        timestamp.clone(),
+                    ));
                     match item {
                         ProviderHistoryItem::Delivery(envelope) => {
                             let job_id = envelope.job_id.clone();
@@ -146,7 +256,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                             presentations += self.deliver_with_pre_delivery(
                                 immediate,
                                 &observed_at,
-                                &mut before_delivery,
+                                before_delivery,
                             )?;
                         }
                         ProviderHistoryItem::AttachmentIntent(intent) => {
@@ -157,24 +267,28 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                             presentations += self.deliver_with_pre_delivery(
                                 immediate,
                                 &observed_at,
-                                &mut before_delivery,
+                                before_delivery,
                             )?;
                             if acquire
                                 && let Some(acquisition) = self
                                     .controller
                                     .attachment_acquisition(&job_id, &observed_at)?
                             {
-                                presentations += self.acquire_one(
-                                    acquisition,
-                                    &observed_at,
-                                    &mut before_delivery,
-                                )?;
+                                presentations +=
+                                    self.acquire_one(acquisition, &observed_at, before_delivery)?;
                             }
                         }
                     }
                 }
-                self.controller
-                    .complete_history_reconciliation(watermark, observed_at)?;
+                if more {
+                    if let Some(boundary) = watermark {
+                        self.controller.advance_history_watermark(boundary)?;
+                    }
+                } else {
+                    self.controller
+                        .complete_history_reconciliation(watermark, observed_at)?;
+                    self.catching_up = false;
+                }
             }
         }
         Ok(presentations)
@@ -269,7 +383,16 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     {
         let binding = self.controller.core().binding().provider_route();
         let mut presentations = 0;
-        match self.provider.poll(&binding, observed_at.clone())? {
+        let poll = self.provider.poll(&binding, observed_at.clone())?;
+        // Reserve a slot for the next chronological input. Slack retains an
+        // ordinary live reply until we recover it and redelivers unacknowledged events.
+        let history_needs_slot = self.catching_up
+            && self.controller.core().waiting_work_count() >= crate::MAX_QUEUED_JOBS - 1;
+        match poll {
+            ProviderPoll::Delivery(ref envelope)
+                if history_needs_slot
+                    && envelope.action_source == ActionSource::OrdinaryMessage => {}
+            ProviderPoll::AttachmentIntent(_) if history_needs_slot => {}
             ProviderPoll::Delivery(envelope) => {
                 let job_id = envelope.job_id.clone();
                 let watermark = (envelope.action_source != ActionSource::HubAuthoredInteraction)
@@ -284,7 +407,10 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                 // Controller ingress, authorization state, and immediate
                 // outbox are durable before the live Socket acknowledgement.
                 self.provider.acknowledge(&delivery_id)?;
-                if let Some(watermark) = watermark {
+                if !self.catching_up
+                    && !self.controller.core().reconciliation_gap()
+                    && let Some(watermark) = watermark
+                {
                     self.controller.advance_history_watermark(watermark)?;
                 }
                 self.controller.release_ingress(&job_id)?;
@@ -304,7 +430,9 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                 // The encrypted intent and pending job are durable before any
                 // potentially large HTTPS transfer begins.
                 self.provider.acknowledge(&delivery_id)?;
-                self.controller.advance_history_watermark(watermark)?;
+                if !self.catching_up && !self.controller.core().reconciliation_gap() {
+                    self.controller.advance_history_watermark(watermark)?;
+                }
                 presentations +=
                     self.deliver_with_pre_delivery(immediate, &observed_at, &mut before_delivery)?;
                 if acquire
@@ -322,7 +450,12 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             ProviderPoll::Disconnected => return Ok(RadioServiceStep::ProviderDisconnected),
             ProviderPoll::Idle => {}
         }
-        let driver_output = self.controller.pump(observed_at.clone())?;
+        presentations += self.recover_history_page(observed_at.clone(), &mut before_delivery)?;
+        let driver_output = if self.catching_up {
+            self.controller.pump_confirmed(observed_at.clone())?
+        } else {
+            self.controller.pump(observed_at.clone())?
+        };
         presentations +=
             self.deliver_with_pre_delivery(driver_output, &observed_at, &mut before_delivery)?;
         if presentations == 0 {
@@ -558,6 +691,11 @@ mod tests {
 
     #[derive(Default)]
     struct FakeProvider {
+        #[cfg(unix)]
+        slack_history: Option<(
+            crate::slack_transport::SlackConnection,
+            crate::slack_transport::SlackHistoryWalk,
+        )>,
         polls: VecDeque<ProviderPoll>,
         reconciliations: VecDeque<ProviderReconciliation>,
         acknowledged: Vec<RadioId>,
@@ -586,6 +724,10 @@ mod tests {
             watermark: Option<&ProviderWatermark>,
             _observed_at: RadioTimestamp,
         ) -> Result<ProviderReconciliation, RadioError> {
+            #[cfg(unix)]
+            if let Some((slack, walk)) = &mut self.slack_history {
+                return slack.reconcile_history_page(_binding, watermark, _observed_at, None, walk);
+            }
             Ok(self.reconciliations.pop_front().unwrap_or_else(|| {
                 ProviderReconciliation::Complete {
                     items: Vec::new(),
@@ -1534,6 +1676,119 @@ mod tests {
         );
         assert!(!controller.core().reconciliation_gap());
         assert!(provider.acknowledged.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_slack_history_resumes_from_disk_while_newer_live_input_waits() {
+        use serde_json::json;
+        let root = TestRoot::new();
+        let key = MemoryKeyStore(Mutex::new(None));
+        let state = || RadioStateStore::open(root.path().join("state")).unwrap();
+        let spool = |create| EncryptedSpool::open(root.path().join("spool"), &key, create).unwrap();
+        let stamp = |i: usize| format!("1700000000.{i:06}");
+        let mut binding = binding();
+        binding.owner_user_id = id("U123");
+        binding.conversation_id = id("C123");
+        binding.provider_thread_id = id(&stamp(1));
+        let page = |page: usize| {
+            let mut messages = vec![
+                json!({"type":"message","ts":stamp(1),"user":"UBOT","bot_id":"B123","text":"root"}),
+            ];
+            for i in 0..200 {
+                let n = 2 + 199 * page + i;
+                let owner = n > 2 && (n - 2) % 199 == 0;
+                messages.push(json!({"type":"message","ts":stamp(n),"thread_ts":stamp(1),
+                    "user": if owner { "U123" } else { "U999" }, "text":format!("reply {n}")}));
+            }
+            (
+                "conversations.replies",
+                json!({"ok":true,"messages":messages,"has_more": page < 6,
+                "response_metadata":{"next_cursor": if page < 6 { "continue" } else { "" }}}),
+            )
+        };
+        let (connection, first_reads) =
+            crate::slack_transport::project_setup_test_connection((0..3).map(page).collect());
+        let controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            state(),
+            spool(true),
+            root.path().join("staging"),
+            AttachmentDriver,
+        )
+        .unwrap();
+        let mut provider = FakeProvider {
+            slack_history: Some((connection, Default::default())),
+            ..Default::default()
+        };
+        let live = message(&binding, "live", timestamp().as_str());
+        provider
+            .polls
+            .push_back(ProviderPoll::Delivery(Box::new(live.clone())));
+        provider
+            .polls
+            .push_back(ProviderPoll::Delivery(Box::new(live)));
+        let mut service = RadioService::new(controller, provider).unwrap();
+        service.recover(timestamp()).unwrap();
+        service.step(timestamp()).unwrap();
+        service.step(timestamp()).unwrap();
+        assert_eq!(service.provider.acknowledged.len(), 2);
+        assert_eq!(
+            service
+                .controller
+                .core()
+                .history_watermark()
+                .unwrap()
+                .message_id,
+            id(&stamp(599))
+        );
+        assert_eq!(
+            service
+                .controller
+                .core()
+                .job(&id("job-live"))
+                .unwrap()
+                .state,
+            JobState::Queued
+        );
+        drop(service);
+        let first = first_reads.join().unwrap();
+        assert_eq!(first.len(), 3);
+        let controller = RadioController::restore(
+            state(),
+            spool(false),
+            root.path().join("staging"),
+            AttachmentDriver,
+        )
+        .unwrap();
+        let (connection, rest_reads) =
+            crate::slack_transport::project_setup_test_connection((3..7).map(page).collect());
+        let provider = FakeProvider {
+            slack_history: Some((connection, Default::default())),
+            ..Default::default()
+        };
+        let mut service = RadioService::new(controller, provider).unwrap();
+        service.recover(timestamp()).unwrap();
+        while service.catching_up {
+            service.step(timestamp()).unwrap();
+        }
+        let rest = rest_reads.join().unwrap();
+        assert_eq!(rest.len(), 4);
+        assert_eq!(rest[0]["oldest"], stamp(599));
+        assert!(rest[0].get("cursor").is_none());
+        let core = service.controller.core();
+        assert_eq!(
+            core.history_watermark().unwrap().message_id,
+            id(&stamp(1395))
+        );
+        assert!(!core.reconciliation_gap());
+        let queued = core
+            .queued_job_ids()
+            .map(|id| core.job(id).unwrap().message_id.as_str())
+            .collect::<Vec<_>>();
+        let mut expected = (2..=7).map(|i| stamp(2 + i * 199)).collect::<Vec<_>>();
+        expected.push("message-live".into());
+        assert_eq!(queued, expected);
     }
 
     #[test]

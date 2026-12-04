@@ -723,8 +723,11 @@ impl<D: CodexDriverPort> RadioController<D> {
         &mut self,
         watermark: ProviderWatermark,
     ) -> Result<(), RadioError> {
-        self.core.advance_history_watermark(watermark)?;
-        self.state_store.write(&self.core)
+        let mut next = self.core.clone();
+        next.advance_history_watermark(watermark)?;
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(())
     }
 
     pub fn complete_history_reconciliation(
@@ -732,14 +735,19 @@ impl<D: CodexDriverPort> RadioController<D> {
         watermark: Option<ProviderWatermark>,
         observed_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
-        self.core
-            .complete_history_reconciliation(watermark, observed_at)?;
-        self.state_store.write(&self.core)
+        let mut next = self.core.clone();
+        next.complete_history_reconciliation(watermark, observed_at)?;
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(())
     }
 
     pub fn record_history_gap(&mut self, observed_at: RadioTimestamp) -> Result<(), RadioError> {
-        self.core.record_history_gap(observed_at);
-        self.state_store.write(&self.core)
+        let mut next = self.core.clone();
+        next.record_history_gap(observed_at);
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(())
     }
 
     /// Close workload admission first, then best-effort interrupt the exact
@@ -1460,12 +1468,38 @@ impl<D: CodexDriverPort> RadioController<D> {
         &mut self,
         observed_at: RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        self.pump_until(observed_at, false)
+    }
+
+    pub(crate) fn pump_confirmed(
+        &mut self,
+        observed_at: RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        self.pump_until(observed_at, true)
+    }
+
+    fn pump_until(
+        &mut self,
+        observed_at: RadioTimestamp,
+        catching_up: bool,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let confirmed = |core: &RadioCore, id: &RadioId| {
+            !catching_up
+                || core.job(id).is_some_and(|job| {
+                    core.history_watermark().is_some_and(|mark| {
+                        job.provider_timestamp.instant() <= mark.provider_timestamp.instant()
+                    })
+                })
+        };
         let mut outbound = self.expire_pending_ingress(&observed_at)?;
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
         while let Some(job_id) = if self.core.workload_admission_open() {
-            self.core.next_authorized_driver_job_id().cloned()
+            self.core
+                .next_authorized_driver_job_id()
+                .filter(|id| confirmed(&self.core, id))
+                .cloned()
         } else {
             self.core.next_authorized_status_job_id().cloned()
         } {
@@ -1476,6 +1510,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             if self.core.active_turn().is_none()
                 && !self.core.terminal_thread_operation_pending()
                 && let Some(job_id) = next_queued
+                && confirmed(&self.core, &job_id)
             {
                 outbound.extend(self.dispatch_job(job_id, &observed_at)?);
             }

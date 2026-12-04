@@ -718,6 +718,7 @@ impl HubSlackRouter {
             owner_user_id,
             notification_context: None,
             input_after: None,
+            history_walk: Default::default(),
             shared: Rc::clone(&self.shared),
         })
     }
@@ -1351,6 +1352,7 @@ pub struct HubSlackRoutePort {
     owner_user_id: RadioId,
     notification_context: Option<HubNotificationContext>,
     input_after: Option<RadioTimestamp>,
+    history_walk: crate::slack_transport::SlackHistoryWalk,
     shared: Rc<RefCell<HubSlackShared>>,
 }
 
@@ -1404,10 +1406,17 @@ impl RadioProviderPort for HubSlackRoutePort {
         observed_at: RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
         self.validate_binding(binding)?;
-        self.shared
-            .borrow_mut()
-            .connection
-            .reconcile_with_input_after(binding, watermark, observed_at, self.input_after.as_ref())
+        self.shared.borrow_mut().connection.reconcile_history_page(
+            binding,
+            watermark,
+            observed_at,
+            self.input_after.as_ref(),
+            &mut self.history_walk,
+        )
+    }
+
+    fn reset_history_walk(&mut self) {
+        self.history_walk = Default::default();
     }
 
     fn poll(
@@ -3892,7 +3901,12 @@ impl HubLiveSlack {
             runtime_controller_capability.as_ref(),
         )?;
         match routed {
-            HubSlackPumpStep::Disconnected => self.router.reconnect()?,
+            HubSlackPumpStep::Disconnected => {
+                for route in self.services.values_mut() {
+                    route.service.begin_catch_up();
+                }
+                self.router.reconnect()?;
+            }
             HubSlackPumpStep::AppHomeOpened { request } => {
                 match authorize_slack_app_home(
                     &runtime.state,
@@ -9994,7 +10008,8 @@ fn mission_control_snapshot(
                     current_step: summary
                         .as_ref()
                         .and_then(|value| value.current_step.clone()),
-                    blocker: summary.as_ref().and_then(|value| value.blocker.clone()),
+                    blocker: service.and_then(|route| route.service.history_status()).map(str::to_owned)
+                        .or_else(|| summary.as_ref().and_then(|value| value.blocker.clone())),
                     latest: summary.as_ref().and_then(|value| value.latest.clone()),
                     next_step: summary.as_ref().and_then(|value| value.next_step.clone()),
                     model: summary.as_ref().and_then(|value| value.model.clone()),

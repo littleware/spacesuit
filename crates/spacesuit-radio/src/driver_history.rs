@@ -61,38 +61,87 @@ impl NativeCodexDriver {
         )?;
         for turn in &mut turns {
             let id = turn["id"].as_str().ok_or_else(invalid_history)?;
-            let mut items = Vec::new();
-            self.history_pages(
-                "thread/items/list",
-                json!({"threadId":thread,"turnId":id,
-                "deferOutput":{"commandExecution":true,"mcpToolCall":true}}),
-                |mut entry| {
-                    if entry["turnId"] != id || !entry["item"].is_object() {
-                        return Err(invalid_history());
-                    }
-                    let item = entry["item"].take();
-                    match item["type"].as_str().ok_or_else(invalid_history)? {
-                        "userMessage" | "agentMessage" | "contextCompaction" => items.push(item),
-                        "functionCallOutput"
-                            if item["namespace"] == "spacesuit_collaboration"
-                                && item["name"] == "inbox" =>
-                        {
-                            items.push(item)
-                        }
-                        // The conversation reader needs to know that a later item
-                        // sealed an earlier message. It never consumes tool output.
-                        _ if items.last().is_some_and(|i| !i.is_null()) => items.push(Value::Null),
-                        _ => {}
-                    }
-                    Ok(())
-                },
-            )?;
-            turn["items"] = Value::Array(items);
+            turn["items"] = Value::Array(self.read_turn_items(&thread, id)?);
             turn.as_object_mut()
                 .ok_or_else(invalid_history)?
                 .remove("itemsView");
         }
         response["thread"]["turns"] = Value::Array(turns);
+        Ok(response)
+    }
+
+    fn read_turn_items(&mut self, thread: &OpaqueRef, id: &str) -> Result<Vec<Value>, RadioError> {
+        let mut items = Vec::new();
+        self.history_pages(
+            "thread/items/list",
+            json!({"threadId":thread,"turnId":id,
+            "deferOutput":{"commandExecution":true,"mcpToolCall":true}}),
+            |mut entry| {
+                if entry["turnId"] != id || !entry["item"].is_object() {
+                    return Err(invalid_history());
+                }
+                let item = entry["item"].take();
+                match item["type"].as_str().ok_or_else(invalid_history)? {
+                    "userMessage" | "agentMessage" | "contextCompaction" => items.push(item),
+                    "functionCallOutput"
+                        if item["namespace"] == "spacesuit_collaboration"
+                            && item["name"] == "inbox" =>
+                    {
+                        items.push(item)
+                    }
+                    // The conversation reader needs to know that a later item
+                    // sealed an earlier message. It never consumes tool output.
+                    _ if items.last().is_some_and(|i| !i.is_null()) => items.push(Value::Null),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )?;
+        Ok(items)
+    }
+
+    /// Read the latest turn header and items belonging to that turn only. A
+    /// partial snapshot must never enter full-conversation recovery.
+    pub(super) fn current_question_snapshot(
+        &mut self,
+        active: &ActiveDriverTurn,
+    ) -> Result<Value, RadioError> {
+        let thread = &active.thread_ref;
+        if !self.paged_history {
+            return self.request(
+                "thread/read",
+                json!({"threadId":thread,"includeTurns":true}),
+            );
+        }
+        let mut response = self.request_with_timeout(
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":false}),
+            RESPONSE_TIMEOUT,
+        )?;
+        self.validate_thread_identity(&response, thread, "thread/read")?;
+        let mut page = self.request_with_timeout(
+            "thread/turns/list",
+            json!({"threadId":thread,"itemsView":"notLoaded","sortDirection":"desc","limit":1}),
+            RESPONSE_TIMEOUT,
+        )?;
+        let Value::Array(mut turns) = page["data"].take() else {
+            return Err(invalid_history());
+        };
+        if turns.len() > 1 || page.get("nextCursor").is_none() {
+            return Err(invalid_history());
+        }
+        if let Some(turn) = turns.first_mut()
+            && turn["id"] == active.target.turn_ref.as_str()
+            && turn["status"] == "inProgress"
+        {
+            if turn["itemsView"] != "notLoaded" {
+                return Err(invalid_history());
+            }
+            turn["items"] =
+                Value::Array(self.read_turn_items(thread, active.target.turn_ref.as_str())?);
+        }
+        response["thread"]["turns"] = Value::Array(turns);
+        self.observe_async_snapshot(&response)?;
         Ok(response)
     }
 

@@ -307,10 +307,7 @@ impl NativeCodexDriver {
         let Some(pending) = self.pending.get(request).filter(open).cloned() else {
             return Ok(Stale);
         };
-        let snapshot = self.request(
-            "thread/read",
-            json!({"threadId":active.thread_ref, "includeTurns":true}),
-        )?;
+        let snapshot = self.current_question_snapshot(&active)?;
         let Some(items) = active_items(&snapshot, &active) else {
             return Ok(Stale);
         };
