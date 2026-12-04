@@ -826,6 +826,13 @@ single WP-021 result.
 
 ## MODIFIED
 
+- Long-lived delivery updates FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL,
+  SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL
+  and TC-ACC-RADIO-003. Preserve compact individually indexed completed-input
+  receipts to distinguish exact retries and changed content after provider
+  retention. Index only routing and operation identities, digest and disposition.
+  Keep message bodies in the existing expiring spool.
+
 - Issue 180: `FR-CONFIGURATION-POLICY-001-CONFIG`,
   `SPEC-CONFIGURATION-POLICY-001-PLAN`, `TC-CON-CONFIGURATION-POLICY-001`,
   `FR-RADIO-004-AGENT-DRIVER`, `FR-RADIO-011-NOTIFICATIONS`,
