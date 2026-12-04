@@ -27,6 +27,18 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 # TC-ACC-RADIO-003: Operate the multi-project Mission Control journey
 
+### Long-lived Slack task qualification
+
+Cross six real provider pages with distinguishable owner replies on both sides
+of a Hub restart during catch-up. Verify durable ordering once in native
+history and both clients; observe other-route responsiveness. Hold nine or
+more native questions open, answer the ninth and a sibling by choice/write-in,
+resolve another in Desktop and submit a stale form. Verify individual card
+closure, Home reachability, current request authority after expiry, and
+unchanged sibling questions. Test old-format-compatible checkpoint adoption,
+a crash before and after compaction, late duplicates and content conflicts.
+The prior limit tests below describe optional cache/approval behavior only.
+
 ## Project Slack progress selection
 
 Compare a newly registered project with a retained pre-upgrade project. Open
@@ -49,6 +61,10 @@ and answer text with Desktop and observe both clients dismiss each question.
 Answer a third question from Desktop and verify the corresponding Slack card
 loses its action. Exercise reconnect and a stale submission. Include a choice
 longer than a Slack select label and identical titles with distinct identities.
+Race distinct Slack and Desktop answers to one open asynchronous question.
+When both are accepted, compare both native item identities, order and text
+with the Slack transcript. Reobserve those items after restart. Verify one
+card closure, unchanged siblings and zero additional messages on exact retry.
 Verify ordinary replies still queue and a question-shaped assistant text alone
 creates no actionable question.
 

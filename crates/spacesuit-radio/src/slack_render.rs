@@ -57,10 +57,12 @@ fn render_mission_control(
         MissionControlNavigationIntent::Thread {
             project_id,
             codex_thread_id,
+            request_page,
         } => render_thread(
             snapshot,
             exact_project(snapshot, project_id)?,
             codex_thread_id,
+            *request_page,
             view.navigation,
             view.conversation_url,
         )?,
@@ -505,6 +507,7 @@ pub(crate) fn push_task_row(
     let intent = MissionControlNavigationIntent::Thread {
         project_id: &project.project_id,
         codex_thread_id: &agent.codex_thread_id,
+        request_page: 0,
     };
     let mut links = view.task_links.iter().filter(|link| {
         link.project_id == &project.project_id && link.codex_thread_id == &agent.codex_thread_id
@@ -572,12 +575,18 @@ pub(crate) fn unavailable_request_text(count: usize) -> String {
     )
 }
 
-pub(crate) fn push_pending_requests(
+fn push_pending_requests(
     blocks: &mut Vec<Value>,
     agent: &MissionControlAgent,
+    page: usize,
 ) -> Result<(), RadioError> {
     let requests = available_pending_requests(agent)?;
-    for (index, request) in requests.iter().enumerate() {
+    for (index, request) in requests
+        .iter()
+        .enumerate()
+        .skip(page * PENDING_REQUEST_PAGE_SIZE)
+        .take(PENDING_REQUEST_PAGE_SIZE)
+    {
         let kind = match request.kind {
             MissionControlPendingRequestKind::Question => "Question",
             MissionControlPendingRequestKind::Approval => "Approval",
@@ -646,16 +655,21 @@ pub(crate) fn render_thread<'a>(
     snapshot: &MissionControlSnapshot,
     project: &'a MissionControlProject,
     codex_thread_id: &'a RadioId,
+    request_page: usize,
     navigation: &[MissionControlNavigation<'a>],
     conversation_url: Option<&str>,
 ) -> Result<Vec<Value>, RadioError> {
     let agent = exact_agent(project, codex_thread_id)?;
+    let last =
+        available_pending_requests(agent)?.len().saturating_sub(1) / PENDING_REQUEST_PAGE_SIZE;
+    let request_page = request_page.min(last);
     let mut blocks = mission_control_header(snapshot);
     blocks.push(primary_navigation(
         navigation,
         &MissionControlNavigationIntent::Thread {
             project_id: &project.project_id,
             codex_thread_id,
+            request_page,
         },
     )?);
     blocks.push(json!({
@@ -684,7 +698,24 @@ pub(crate) fn render_thread<'a>(
         .map(|element| json!({"type": "actions", "elements": [element]})),
     );
     push_agent_card(&mut blocks, agent, None);
-    push_pending_requests(&mut blocks, agent)?;
+    push_pending_requests(&mut blocks, agent, request_page)?;
+    for (label, page) in [
+        ("Previous requests", request_page.checked_sub(1)),
+        (
+            "More requests",
+            (request_page < last).then_some(request_page + 1),
+        ),
+    ] {
+        if let Some(page) = page {
+            let intent = MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id,
+                request_page: page,
+            };
+            let button = navigation_button(label, navigation_value(navigation, intent)?);
+            blocks.push(json!({"type":"actions","elements":[button]}));
+        }
+    }
     if let Some(url) = conversation_url {
         let mut open = navigation_button(
             "Open task",
@@ -693,6 +724,7 @@ pub(crate) fn render_thread<'a>(
                 MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id,
+                    request_page,
                 },
             )?,
         );
@@ -713,6 +745,7 @@ pub(crate) fn render_thread<'a>(
                 navigation_value(navigation, MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id,
+                    request_page,
                 })?,
             )],
         }));

@@ -35,6 +35,41 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## T019 long-lived Slack task conversations (2026-12-03)
+
+The owner authorized implementation and installed qualification under WP-021's
+accepted entry gates. A chat continues across any number of retained Slack
+replies, native turns and simultaneously open Codex questions. Slack owns
+provider history and Codex owns the current request and accepted answer.
+
+On reconnect, keep the route available, persist accepted inputs before
+acknowledgement, and resume recovery from a confirmed chronological boundary.
+Process further pages fairly and preserve original dispatch order across live
+and recovered messages. Distinguish incomplete recovery, provider access loss
+and genuinely missing history. Budget exhaustion yields or retries.
+
+An exact open question can be selected from its original Slack card or paged
+Home list after cache eviction, authorization expiry or Hub restart. Verify
+the active request when opening and submitting. Issue a fresh short-lived
+submission only after a verified opening. Expired submissions stay expired.
+Handle blocking server requests on their live upstream request and async
+questions against their active native turn. Both surfaces close the answered
+question, while siblings remain available. Approval authority stays separate.
+
+For an asynchronous question, each distinct user message accepted by Codex
+is part of the conversation. When Desktop and Slack answer concurrently,
+preserve both native items in their recorded order, even when the question
+ID or answer text matches. Observing an answer closes the question once.
+Opening or submitting a form after Spacesuit observes resolution is stale.
+An exact Slack redelivery retains its original disposition across restart.
+Blocking server requests and approvals keep their single-response semantics.
+
+Use ordered confirmed native delivery checkpoints plus outstanding receipts.
+Preserve existing current-format attachments and uncertain operations across
+atomic compaction and restart. Never replay completed work or skip previously
+unseen messages. Scope earlier transient-display rules in this package to
+approvals wherever they would make an open question unavailable.
+
 ## Per-project Slack progress preference (2026-11-19)
 
 The owner approved a separate **Show Codex progress in Slack** control in
@@ -798,6 +833,13 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- Long-lived delivery updates FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL,
+  SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL
+  and TC-ACC-RADIO-003. Preserve compact individually indexed completed-input
+  receipts to distinguish exact retries and changed content after provider
+  retention. Index only routing and operation identities, digest and disposition.
+  Keep message bodies in the existing expiring spool.
 
 - Issue 180: `FR-CONFIGURATION-POLICY-001-CONFIG`,
   `SPEC-CONFIGURATION-POLICY-001-PLAN`, `TC-CON-CONFIGURATION-POLICY-001`,

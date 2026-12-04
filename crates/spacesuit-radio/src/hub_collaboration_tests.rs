@@ -511,7 +511,7 @@ fn companion_socket_messages_never_become_ordinary_task_inputs_or_controls() {
                 observed.clone(),
                 &mut runtime.state,
                 &runtime.store,
-                &BTreeMap::new(),
+                &mut BTreeMap::new(),
                 &runtime.mission_control_correlations,
                 None,
             )
@@ -529,7 +529,7 @@ fn companion_socket_messages_never_become_ordinary_task_inputs_or_controls() {
                 observed,
                 &mut runtime.state,
                 &runtime.store,
-                &BTreeMap::new(),
+                &mut BTreeMap::new(),
                 &runtime.mission_control_correlations,
                 None,
             )

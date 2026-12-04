@@ -52,7 +52,7 @@ use crate::controller::provider_questions;
 #[cfg(unix)]
 use crate::driver::{
     DriverMissionControlSnapshot, DriverMissionControlState, PendingDisplayBudget,
-    PendingRequestDisplay, RetainedPendingRequestDisplay,
+    RetainedPendingRequestDisplay,
 };
 #[cfg(unix)]
 use crate::hub_state::{
@@ -81,9 +81,9 @@ use crate::mission_control_correlation::{
 };
 #[cfg(unix)]
 use crate::slack_transport::{
-    SLACK_CREATION_READY_TEXT, SlackCreationReadyUpdate, SlackNewTaskAction, SlackNewTaskRequest,
-    SlackRemotePairDelivery, SlackSettingsAction, SlackSettingsMetadata, SlackSettingsRequest,
-    SlackSettingsViewRef, validate_home_approval_modal, validate_home_question_modal,
+    SLACK_CREATION_READY_TEXT, SlackCreationReadyUpdate, SlackModalRef, SlackNewTaskAction,
+    SlackNewTaskRequest, SlackRemotePairDelivery, SlackSettingsAction, SlackSettingsMetadata,
+    SlackSettingsRequest, validate_home_approval_modal, validate_home_question_modal,
 };
 #[cfg(unix)]
 use crate::state::PendingOwnerRequestKind;
@@ -671,6 +671,28 @@ struct HubSlackShared {
     collaboration_incoming: VecDeque<collaboration::OwnerMessage>,
 }
 
+#[cfg(unix)]
+impl HubSlackShared {
+    fn open_question(
+        &mut self,
+        delivery: &RadioId,
+        trigger: &str,
+        binding: &RadioBinding,
+        service: Option<&mut HubRadioService>,
+        locator: &OpaqueRef,
+        at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let view = self.connection.start_question_view(delivery, trigger)?;
+        let form = service
+            .map(|service| service.open_question(locator, at))
+            .transpose()
+            .map(Option::flatten);
+        self.connection
+            .finish_question_view(&view, &binding.provider_route(), form.as_ref())?;
+        form.map(|_| ())
+    }
+}
+
 /// One ingress reader and output transport shared by every route belonging to
 /// the same Slack installation. Route ports never read from Socket Mode.
 #[cfg(unix)]
@@ -718,6 +740,7 @@ impl HubSlackRouter {
             owner_user_id,
             notification_context: None,
             input_after: None,
+            history_walk: Default::default(),
             shared: Rc::clone(&self.shared),
         })
     }
@@ -759,7 +782,7 @@ impl HubSlackRouter {
         observed_at: RadioTimestamp,
         state: &mut HubState,
         store: &dyn HubStateAccess,
-        services: &BTreeMap<RadioId, HubRadioService>,
+        services: &mut BTreeMap<RadioId, HubRadioService>,
         mission_control_correlations: &MissionControlCorrelationKey,
         runtime_controller_capability: Option<&RuntimeControllerCapabilitySnapshot>,
     ) -> Result<HubSlackPumpStep, RadioError> {
@@ -905,6 +928,20 @@ impl HubSlackRouter {
                                 "Home request has no exact pending interaction",
                             )
                         })?;
+                    if let SlackMissionControlAgentAction::OpenQuestion { trigger_id, .. } =
+                        &request.action
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.open_question(
+                            &delivery_id,
+                            trigger_id.as_str(),
+                            &binding,
+                            services.get_mut(&binding.binding_id),
+                            correlation,
+                            &observed_at,
+                        )?;
+                        return Ok(HubSlackPumpStep::ControllerInteraction { binding });
+                    }
                     let display = services.get(&binding.binding_id).and_then(|service| {
                         service.pending_owner_request_display(correlation, kind, &observed_at)
                     });
@@ -919,30 +956,11 @@ impl HubSlackRouter {
                         return Ok(HubSlackPumpStep::ControllerInteraction { binding });
                     };
                     let mut shared = self.shared.borrow_mut();
-                    match display.payload() {
-                        PendingRequestDisplay::Questions(questions)
-                            if kind == PendingOwnerRequestKind::Question =>
-                        {
-                            shared.connection.open_mission_control_question(
-                                &request,
-                                &binding.provider_route(),
-                                &provider_questions(questions)?,
-                            )?;
-                        }
-                        PendingRequestDisplay::Approval(text)
-                            if kind == PendingOwnerRequestKind::Approval =>
-                        {
-                            shared.connection.open_mission_control_approval(
-                                &request,
-                                &binding.provider_route(),
-                                text,
-                            )?;
-                        }
-                        _ => {
-                            shared.connection.acknowledge(&delivery_id)?;
-                            return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
-                        }
-                    }
+                    shared.connection.open_mission_control_approval(
+                        &request,
+                        &binding.provider_route(),
+                        &display.text,
+                    )?;
                     return Ok(HubSlackPumpStep::ControllerInteraction { binding });
                 }
                 let mut shared = self.shared.borrow_mut();
@@ -1183,27 +1201,13 @@ impl HubSlackRouter {
                 trigger_id,
                 interaction_correlation_ref,
             } => {
-                let display = services.get(&binding.binding_id).and_then(|service| {
-                    service.pending_owner_request_display(
-                        &interaction_correlation_ref,
-                        PendingOwnerRequestKind::Question,
-                        &observed_at,
-                    )
-                });
-                let questions = display
-                    .as_ref()
-                    .and_then(|display| match display.payload() {
-                        PendingRequestDisplay::Questions(questions) => Some(questions),
-                        _ => None,
-                    })
-                    .map(|questions| provider_questions(questions))
-                    .transpose()?;
-                shared.connection.open_thread_question(
+                shared.open_question(
                     &delivery_id,
                     trigger_id.as_str(),
+                    &binding,
+                    services.get_mut(&binding.binding_id),
                     &interaction_correlation_ref,
-                    &binding.provider_route(),
-                    questions.as_deref(),
+                    &observed_at,
                 )?;
                 return Ok(HubSlackPumpStep::ControllerInteraction { binding });
             }
@@ -1351,6 +1355,7 @@ pub struct HubSlackRoutePort {
     owner_user_id: RadioId,
     notification_context: Option<HubNotificationContext>,
     input_after: Option<RadioTimestamp>,
+    history_walk: crate::slack_transport::SlackHistoryWalk,
     shared: Rc<RefCell<HubSlackShared>>,
 }
 
@@ -1404,10 +1409,17 @@ impl RadioProviderPort for HubSlackRoutePort {
         observed_at: RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
         self.validate_binding(binding)?;
-        self.shared
-            .borrow_mut()
-            .connection
-            .reconcile_with_input_after(binding, watermark, observed_at, self.input_after.as_ref())
+        self.shared.borrow_mut().connection.reconcile_history_page(
+            binding,
+            watermark,
+            observed_at,
+            self.input_after.as_ref(),
+            &mut self.history_walk,
+        )
+    }
+
+    fn reset_history_walk(&mut self) {
+        self.history_walk = Default::default();
     }
 
     fn poll(
@@ -2389,7 +2401,7 @@ pub struct HubRadioService {
 
 #[cfg(unix)]
 struct SettingsViewTarget {
-    view: SlackSettingsViewRef,
+    view: SlackModalRef,
     metadata: SlackSettingsMetadata,
     expires_at: u64,
     rendered: Digest,
@@ -2630,7 +2642,7 @@ impl HubRadioService {
                 .recover_for_environment_drain(observed_at, before_delivery)
         } else {
             self.service
-                .recover_with_pre_delivery(observed_at, before_delivery)
+                .begin_recovery_with_pre_delivery(observed_at, before_delivery)
         };
         self.service.provider_mut().notification_context = None;
         if result.is_ok() || draining && result.as_ref().is_err_and(retryable_lifecycle_publication)
@@ -2842,6 +2854,50 @@ impl HubRadioService {
         ))
     }
 
+    fn open_question(
+        &mut self,
+        locator: &OpaqueRef,
+        observed_at: &RadioTimestamp,
+    ) -> Result<Option<(OpaqueRef, Vec<crate::ProviderInteractiveQuestion>)>, RadioError> {
+        let controller = self.service.controller_mut();
+        let Some(request) = controller.core().owner_request_launcher(
+            locator,
+            PendingOwnerRequestKind::Question,
+            observed_at,
+        ) else {
+            return Ok(None);
+        };
+        let target =
+            crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation)?;
+        let questions = if controller.driver().is_async_question(&request.request_ref) {
+            let Some((_, question)) = controller
+                .driver_mut()
+                .current_async_question(&target, &request.request_ref)?
+            else {
+                return Ok(None);
+            };
+            provider_questions(&[question])?
+        } else {
+            let Some(questions) = controller
+                .driver_mut()
+                .current_blocking_question(&request.request_ref, &target)?
+            else {
+                return Ok(None);
+            };
+            provider_questions(&questions)?
+        };
+        let binding = controller.core().binding();
+        validate_home_question_modal(
+            locator,
+            &questions,
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )?;
+        let submission =
+            controller.issue_question_submission(locator, &request.request_ref, observed_at)?;
+        Ok(Some((submission, questions)))
+    }
+
     fn pending_owner_request_display(
         &self,
         correlation: &OpaqueRef,
@@ -2854,12 +2910,6 @@ impl HubRadioService {
             kind,
             observed_at,
         )?;
-        if kind == PendingOwnerRequestKind::Question
-            && !controller.driver().request_user_input_qualified()
-            && !controller.driver().is_async_question(&request.request_ref)
-        {
-            return None;
-        }
         let target =
             crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation).ok()?;
         controller
@@ -2880,56 +2930,38 @@ impl HubRadioService {
                 let target =
                     crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation)
                         .ok()?;
+                if request.kind == PendingOwnerRequestKind::Question {
+                    let preview = controller
+                        .driver()
+                        .pending_question_preview(&request.request_ref, &target)?;
+                    return Some(MissionControlPendingRequest {
+                        kind: MissionControlPendingRequestKind::Question,
+                        preview: preview.to_owned(),
+                        interaction_correlation_ref: request.correlation,
+                    });
+                }
                 let display = controller
                     .driver()
                     .pending_request_display(&request.request_ref, &target)?;
-                let (kind, text) = match (request.kind, display.payload()) {
-                    (
-                        PendingOwnerRequestKind::Question,
-                        PendingRequestDisplay::Questions(questions),
-                    ) => {
-                        if !controller.driver().request_user_input_qualified()
-                            && !controller.driver().is_async_question(&request.request_ref)
-                        {
-                            return None;
-                        }
-                        validate_home_question_modal(
-                            &request.correlation,
-                            &provider_questions(questions).ok()?,
-                            &binding.conversation_id,
-                            &binding.provider_thread_id,
-                        )
-                        .ok()?;
-                        (
-                            MissionControlPendingRequestKind::Question,
-                            questions.first()?.text.as_str(),
-                        )
-                    }
-                    (PendingOwnerRequestKind::Approval, PendingRequestDisplay::Approval(text)) => {
-                        validate_home_approval_modal(
-                            &request.correlation,
-                            text,
-                            &binding.conversation_id,
-                            &binding.provider_thread_id,
-                        )
-                        .ok()?;
-                        (MissionControlPendingRequestKind::Approval, text.as_str())
-                    }
-                    _ => return None,
-                };
-                let mut characters = text.chars();
+                validate_home_approval_modal(
+                    &request.correlation,
+                    &display.text,
+                    &binding.conversation_id,
+                    &binding.provider_thread_id,
+                )
+                .ok()?;
+                let mut characters = display.text.as_str().chars();
                 let mut preview = characters.by_ref().take(240).collect::<String>();
                 if characters.next().is_some() {
                     preview.pop();
                     preview.push('…');
                 }
                 Some(MissionControlPendingRequest {
-                    kind,
+                    kind: MissionControlPendingRequestKind::Approval,
                     preview,
                     interaction_correlation_ref: request.correlation,
                 })
             })
-            .take(8)
             .collect()
     }
 
@@ -3545,6 +3577,8 @@ enum MissionControlViewState {
     Thread {
         project_id: RadioId,
         codex_thread_id: RadioId,
+        #[serde(default, skip_serializing_if = "crate::mission_control::is_first_page")]
+        request_page: usize,
     },
 }
 
@@ -3572,9 +3606,11 @@ impl MissionControlViewState {
             Self::Thread {
                 project_id,
                 codex_thread_id,
+                request_page,
             } => MissionControlNavigationIntent::Thread {
                 project_id,
                 codex_thread_id,
+                request_page: *request_page,
             },
         }
     }
@@ -3597,9 +3633,11 @@ impl MissionControlViewState {
             MissionControlNavigationIntent::Thread {
                 project_id,
                 codex_thread_id,
+                request_page,
             } => Self::Thread {
                 project_id: project_id.clone(),
                 codex_thread_id: codex_thread_id.clone(),
+                request_page,
             },
         }
     }
@@ -3887,12 +3925,17 @@ impl HubLiveSlack {
             observed_at.clone(),
             &mut runtime.state,
             &runtime.store,
-            &self.services,
+            &mut self.services,
             &runtime.mission_control_correlations,
             runtime_controller_capability.as_ref(),
         )?;
         match routed {
-            HubSlackPumpStep::Disconnected => self.router.reconnect()?,
+            HubSlackPumpStep::Disconnected => {
+                for route in self.services.values_mut() {
+                    route.service.begin_catch_up();
+                }
+                self.router.reconnect()?;
+            }
             HubSlackPumpStep::AppHomeOpened { request } => {
                 match authorize_slack_app_home(
                     &runtime.state,
@@ -4595,11 +4638,7 @@ impl HubLiveSlack {
         Ok(())
     }
 
-    fn update_settings_unavailable(
-        &self,
-        view: &SlackSettingsViewRef,
-        metadata: &SlackSettingsMetadata,
-    ) {
+    fn update_settings_unavailable(&self, view: &SlackModalRef, metadata: &SlackSettingsMetadata) {
         // An authenticated stale view may display a refusal, but never current
         // task data or choices, and cannot extend the original view's authority.
         let _ = self.router.shared.borrow().connection.update_settings_view(
@@ -9528,8 +9567,12 @@ fn authorize_mission_control_agent_control_with_key(
                 ));
             }
             unique_mission_control_core(cores, |core| {
-                core.authorized_pending_owner_interaction(correlation, kind, observed_at)
-                    .is_some()
+                if matches!(request.action, ProviderAgentAction::OpenQuestion { .. }) {
+                    core.owner_request_launcher(correlation, kind, observed_at)
+                } else {
+                    core.authorized_pending_owner_interaction(correlation, kind, observed_at)
+                }
+                .is_some()
             })?
         } else {
             if request.action.is_active_turn_control() {
@@ -9994,7 +10037,8 @@ fn mission_control_snapshot(
                     current_step: summary
                         .as_ref()
                         .and_then(|value| value.current_step.clone()),
-                    blocker: summary.as_ref().and_then(|value| value.blocker.clone()),
+                    blocker: service.and_then(|route| route.service.history_status()).map(str::to_owned)
+                        .or_else(|| summary.as_ref().and_then(|value| value.blocker.clone())),
                     latest: summary.as_ref().and_then(|value| value.latest.clone()),
                     next_step: summary.as_ref().and_then(|value| value.next_step.clone()),
                     model: summary.as_ref().and_then(|value| value.model.clone()),
@@ -10330,6 +10374,7 @@ fn mission_control_conversation_attachment<'a>(
     let MissionControlViewState::Thread {
         project_id,
         codex_thread_id,
+        ..
     } = view
     else {
         return None;
@@ -10365,6 +10410,7 @@ fn mission_control_visible_attachments<'a>(
                 &MissionControlViewState::Thread {
                     project_id: project.project_id.clone(),
                     codex_thread_id: task.codex_thread_id.clone(),
+                    request_page: 0,
                 },
             )
         })
@@ -10445,7 +10491,7 @@ fn render_current_mission_control_view(
             intent: source.clone(),
             navigation: &navigation,
             conversation_url: task_links.iter().find(|link| matches!(&source,
-                MissionControlNavigationIntent::Thread { project_id, codex_thread_id }
+                MissionControlNavigationIntent::Thread { project_id, codex_thread_id, .. }
                     if *project_id == link.project_id && *codex_thread_id == link.codex_thread_id
             )).map(|link| link.url),
             observed_at,
@@ -15997,6 +16043,7 @@ mod tests {
             MissionControlViewState::Thread {
                 ref project_id,
                 codex_thread_id: ref selected_thread,
+                request_page: 0,
             } if project_id == &project.project_id && selected_thread == &codex_thread_id
         ));
         let demanded_environment = state
@@ -16036,6 +16083,7 @@ mod tests {
                 &MissionControlViewState::Thread {
                     project_id: RadioId::new("wrong-project").unwrap(),
                     codex_thread_id: codex_thread_id.clone(),
+                    request_page: 0,
                 },
             )
             .is_none()
@@ -16693,7 +16741,7 @@ mod tests {
                 &issued_at,
             )
             .unwrap();
-        let view = SlackSettingsViewRef {
+        let view = SlackModalRef {
             view_id: RadioId::new("settings-view").unwrap(),
             hash: "view-hash".to_owned(),
         };
@@ -17220,14 +17268,15 @@ mod tests {
                 .unwrap(),
                 binding
             );
-            assert!(
+            assert_eq!(
                 authorize(
                     &state,
                     &core,
                     &launcher(kind, correlation.clone()),
                     &expires_at
                 )
-                .is_err()
+                .is_ok(),
+                kind == PendingOwnerRequestKind::Question
             );
             let mut crossed = launcher(kind, correlation.clone());
             crossed.owner_user_id = RadioId::new("other-owner").unwrap();
@@ -21788,7 +21837,7 @@ mod tests {
                     observed.clone(),
                     &mut runtime.state,
                     &runtime.store,
-                    &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                     &runtime.mission_control_correlations,
                     None
                 )
@@ -21830,7 +21879,7 @@ mod tests {
                     observed.clone(),
                     &mut runtime.state,
                     &runtime.store,
-                    &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                     &runtime.mission_control_correlations,
                     None
                 )
@@ -21854,7 +21903,7 @@ mod tests {
                     observed.clone(),
                     &mut runtime.state,
                     &runtime.store,
-                    &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                     &runtime.mission_control_correlations,
                     None
                 )
@@ -22719,6 +22768,7 @@ mod tests {
         let view = MissionControlViewState::Thread {
             project_id: binding.target.project_id.clone(),
             codex_thread_id: thread_id.clone(),
+            request_page: 0,
         };
         let home = |services: &BTreeMap<RadioId, HubRadioService>| {
             let snapshot = mission_control_snapshot(
@@ -23349,7 +23399,7 @@ mod tests {
                     observed.clone(),
                     &mut state,
                     &store,
-                    &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                     &key,
                     None
                 )
@@ -23376,7 +23426,7 @@ mod tests {
                         observed.clone(),
                         &mut state,
                         &store,
-                        &BTreeMap::new(),
+                        &mut BTreeMap::new(),
                         &key,
                         None,
                     )

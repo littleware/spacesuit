@@ -15,6 +15,26 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T019 continuous recovery and question resolution
+
+Give the existing Radio adapter and service a resumable page result. Keep
+ephemeral provider cursors within one recovery walk, restart from a durable
+Slack timestamp, and commit only a contiguous prefix whose dispositions are
+durable. Live input joins the same route ordering. Reduce page size on a byte
+limit and yield on provider backoff. Leave a confirmed gap visible per route.
+
+Use the native active turn to resolve an async question by item and index.
+Keep a stable question locator separate from short-lived, single-use submission
+authority. Blocking forms require a matching live server request even when
+Slack holds the display. Use compact option references and paged selection.
+Approval lifetimes and authority retain their existing rules.
+
+Compact the delivered native prefix only after validating its order, identity
+and content against the existing journal. Carry in-flight output and sparse
+exceptions across the atomic change. Bound active-turn work independently of
+completed chat size. The current task-thread question path supersedes the
+historical display-cache and launcher descriptions below for questions.
+
 ## T019 asynchronous questions
 
 Use the official app-server's completed agent-message question array and its

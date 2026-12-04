@@ -17,6 +17,15 @@ related_adrs: [ADR-022]
 
 # SPEC-RADIO-002-SLACK: Slack Socket Mode provider adapter
 
+### Continuous task recovery
+
+On reconnect, read Slack replies in chronological pages from the verified
+timestamp. Commit each contiguous processed prefix; keep provider cursors
+ephemeral. A continuation yields to live routing and other attachments.
+Independent live input is durably received before acknowledgement and ordered
+behind any outstanding earlier range. A missing anchor or conflicting
+immutable content is distinct from a rate limit or a full page.
+
 ## Overview
 
 This specification realizes the provider boundary in the installation-scoped

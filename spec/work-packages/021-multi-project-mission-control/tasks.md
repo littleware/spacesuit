@@ -11,6 +11,29 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 
 # Tasks: Radio control plane and multi-project Mission Control
 
+## T019 long-thread qualification
+
+1. Validate the amended current checkout against the trusted main revision.
+2. Implement incremental Slack recovery, current-question lookup, active-turn
+   reads and confirmed-prefix compaction. Prove empty/overlapping pages,
+   retry and restart ordering, loss detection, old attachments and concurrent
+   answers with deterministic tests.
+3. On an isolated long task thread, place distinguishable owner inputs before
+   and during catch-up. Restart the Hub while recovery is incomplete. Verify
+   both arrive once in native order, a second chat remains responsive and no
+   completed output is reposted. Record the qualifying page count and restart.
+4. Open more than eight questions concurrently. Check the ninth card, Home
+   selection, option, write-in, Desktop resolution, stale submission and
+   unaffected siblings. Exercise expiration and blocking recovery separately.
+   Record actual client coverage and deployed image identity.
+
+**T019 concurrent replies (2026-12-04).** The owner accepts distinct overlapping
+Desktop and Slack answers as consecutive user messages. Verify both recorded
+native items are projected once in order, the exact question closes once,
+and a retry or an already-stale form produces no additional message.
+Complete the long-thread Slack/Desktop qualification on the installed Codex
+protocol. The December 3 upstream release hold is superseded.
+
 **T007/T013 issue 113 replay (2026-09-22):** Correct same-route recovery of a
 proven dispatched turn across refreshed plan/driver observations. Test retained
 active work, terminal delivery, repeated recovery, crossed targets and refusal

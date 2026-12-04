@@ -210,17 +210,10 @@ impl NativeCodexDriver {
             )
         })?;
         let questions = vec![question];
-        let display = if answered {
-            None
-        } else {
-            self.retain_pending_display(
-                question_display_allocation(&questions, questions.capacity()),
-                || PendingRequestDisplay::Questions(questions.clone()),
-            )
-        };
         self.pending.insert(
             request_ref.clone(),
             PendingRequest {
+                question_preview: Some(question_preview(&questions[0].text)),
                 upstream_id: json!(key),
                 kind: PendingRequestKind::AsyncQuestion(if answered {
                     AsyncQuestionState::Answered
@@ -229,7 +222,7 @@ impl NativeCodexDriver {
                 }),
                 target: active.target.clone(),
                 content_digest,
-                display,
+                display: None,
             },
         );
         let event = if answered {
@@ -282,20 +275,17 @@ impl NativeCodexDriver {
         self.server_request_result(command, target, request, state)
     }
 
-    fn submit_async_answer(
+    pub(crate) fn current_async_question(
         &mut self,
-        command: &RadioId,
         target: &TurnTarget,
         request: &OpaqueRef,
-        answers: &[DriverQuestionAnswer],
-    ) -> Result<DriverServerRequestState, RadioError> {
-        use DriverServerRequestState::{Applied, Denied, Stale};
+    ) -> Result<Option<(String, InteractiveQuestion)>, RadioError> {
         let Some(active) = self
             .active
             .clone()
             .filter(|active| active.target == *target)
         else {
-            return Ok(Stale);
+            return Ok(None);
         };
         let open = |p: &&PendingRequest| {
             p.target == *target
@@ -305,14 +295,11 @@ impl NativeCodexDriver {
                 )
         };
         let Some(pending) = self.pending.get(request).filter(open).cloned() else {
-            return Ok(Stale);
+            return Ok(None);
         };
-        let snapshot = self.request(
-            "thread/read",
-            json!({"threadId":active.thread_ref, "includeTurns":true}),
-        )?;
+        let snapshot = self.current_question_snapshot(&active)?;
         let Some(items) = active_items(&snapshot, &active) else {
-            return Ok(Stale);
+            return Ok(None);
         };
         let key = pending.upstream_id.as_str().unwrap_or_default();
         let Some((_, raw)) = items
@@ -320,15 +307,30 @@ impl NativeCodexDriver {
             .flat_map(question_items)
             .find(|(id, _)| id == key)
         else {
-            return Ok(Stale);
+            return Ok(None);
         };
         // The read also consumes live events and reconciles native replies.
         if !self.target_is_active(target)
             || self.pending.get(request).filter(open).is_none()
             || Digest::of_json(raw).ok().as_ref() != Some(&pending.content_digest)
         {
-            return Ok(Stale);
+            return Ok(None);
         }
+        Ok(Some((key.to_owned(), interactive(raw)?)))
+    }
+
+    fn submit_async_answer(
+        &mut self,
+        command: &RadioId,
+        target: &TurnTarget,
+        request: &OpaqueRef,
+        answers: &[DriverQuestionAnswer],
+    ) -> Result<DriverServerRequestState, RadioError> {
+        use DriverServerRequestState::{Applied, Denied, Stale};
+        let Some((key, question)) = self.current_async_question(target, request)? else {
+            return Ok(Stale);
+        };
+        let thread = self.active_thread_ref()?;
         let [answer] = answers else {
             return Ok(Denied);
         };
@@ -340,7 +342,7 @@ impl NativeCodexDriver {
         }
         let payload = json!([QuestionReply {
             question_item_id: key.to_owned(),
-            question: interactive(raw)?.text.as_str().to_owned(),
+            question: question.text.as_str().to_owned(),
             answer: value.as_str().to_owned()
         }]);
         let text = format!("{REPLY_START}\n{payload}\n{REPLY_END}");
@@ -352,7 +354,7 @@ impl NativeCodexDriver {
             .kind = PendingRequestKind::AsyncQuestion(AsyncQuestionState::Submitted);
         let result = self.request(
             "turn/steer",
-            json!({"threadId":active.thread_ref, "expectedTurnId":target.turn_ref,
+            json!({"threadId":thread, "expectedTurnId":target.turn_ref,
             "clientUserMessageId":command, "input":[{"type":"text","text":text}]}),
         )?;
         Ok(if result["turnId"] == target.turn_ref.as_str() {

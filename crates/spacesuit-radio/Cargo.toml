@@ -21,6 +21,7 @@ spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 ureq.workspace = true
 zeroize.workspace = true
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

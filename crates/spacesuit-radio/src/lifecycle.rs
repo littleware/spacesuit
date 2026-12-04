@@ -247,6 +247,13 @@ fn inspect_state(
     directories.push(path.to_path_buf());
     for entry in read_directory(path)? {
         let name = utf8_name(&entry)?;
+        if matches!(
+            name.as_str(),
+            "radio-state.sqlite" | "radio-state.sqlite-journal"
+        ) {
+            files.push(inspect_file(root, &entry.path(), u64::MAX)?);
+            continue;
+        }
         if !matches!(
             name.as_str(),
             "radio-state.json"

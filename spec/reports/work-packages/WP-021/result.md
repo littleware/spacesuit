@@ -12,6 +12,131 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Continuous recovery and concurrent answers (2026-12-04)
+
+The owner accepted distinct Slack and Desktop submissions to one asynchronous
+question as consecutive user messages. The December 3 upstream release hold
+is superseded. The regression
+`overlapping_slack_and_desktop_answers_preserve_two_items_and_close_only_one_question`
+checks different and identical answer text under distinct native message IDs.
+It checks their order, one closure, an open sibling and suppression of a
+second dispatch on a stale Slack submission.
+
+On the installed Project A app-server and Slack Web, nine questions were open in
+one disposable task. The Hub received 24 synthetic provider messages on that
+task. An owner paste arrived with the Hub stopped. A second paste arrived on
+that task during recovery, and a third went to another task. The qualification
+image used four replies per page on the disposable task only. A real container
+restart occurred after three incomplete Slack API pages. The walk resumed and
+reached the last page. Desktop subsequently showed the two pastes exactly once
+in provider order. The other task received its paste once and returned an
+answer in Slack. All 24 samples remained single copies. The 41 Radio messages
+on the first task had 41 distinct Slack presentation IDs at verification.
+A separate read of the existing long Project A thread retrieved 1,176 distinct
+replies in six production-sized Slack API pages.
+
+On the ninth Slack card, selecting an option created one matching user item
+in Desktop. A write-in on a different card did the same. On a third question,
+an actual Slack form submission and a separate authenticated native client
+sent different replies against the same turn and question. Desktop showed
+two user items with distinct IDs in native acceptance order. Slack displayed
+both in that order and retired the original card. Four other cards remained
+available after an independent native answer closed a fifth question.
+Submitting its already-open Slack form produced no additional native answer.
+Slack App Home listed the four remaining requests, and selecting one opened
+the corresponding options. Desktop history was read through the installed
+Desktop connection. The native overlapping submission used the app-server
+protocol. One browser attempt stayed on the initial loading view. Reopening it succeeded.
+Six subsequent consecutive card opens displayed the correct option and write-in
+controls within 1.5 seconds, including four cancel-and-reopen cycles. The
+source of the single loading-view incident was not established. Physical
+mobile interaction was outside this run.
+
+The workspace at `dc69823` passed 1,719 tests, with 32 ignored. Formatting
+and strict Clippy passed. The focused, simulated 1,394-reply restart, form
+expiration, blocking-request recovery and indexed-receipt checks from the
+December 3 run remain covered by the workspace suite. Local commands included
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings
+cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1
+cargo test --locked --offline -p spacesuit-radio --lib overlapping_slack_and_desktop_answers
+docker restart --time 3 spacesuit-radio-hub
+spacesuit radio status
+```
+
+## Continuous recovery and concurrent answers (2026-12-03)
+
+The owner retained the first-answer-wins requirement and held merge, image
+rebuild and deployment pending upstream enforcement. On the installed Codex
+app-server 0.172.0, two independent authenticated clients read the same open
+async question in a disposable thread. Both submitted different answers with
+`turn/steer`, the same expected turn and question item, and distinct client
+message IDs. Both operations succeeded. A subsequent `thread/items/list`
+read contained both answers. The published native request checks the expected
+turn and offers no atomic check of the question's unresolved state. This
+case concerns async questions. The native server-request response protocol
+for blocking questions is separate.
+
+The Hub now installs the route before polling Slack history. It saves only
+chronological progress that Slack history confirms. A live envelope can be
+accepted during catch-up without advancing that position. Each service step
+can process another page; a provider retry leaves the route available.
+
+- `cargo test --locked --offline -p spacesuit-radio --lib long_slack_history_`
+  exercised seven simulated Slack HTTP pages through the real adapter.
+  They contained 1,394 distinct replies plus the parent, including seven
+  historical owner inputs. A newer live input was delivered twice. The first
+  service process exited after page three, with nine questions open. A second
+  process reopened the encrypted spool and controller state, requested page
+  four using the saved timestamp and completed the walk. All eight owner
+  inputs were running or queued once in provider order. All nine question
+  locators survived. The service dispatched the exact option selected for
+  question eight to the fixture driver before the remaining pages finished.
+  After the original authorization window, question nine still received a
+  fresh submission token.
+- `cargo test --locked --offline -p spacesuit-radio --lib ninth_question_`
+  opened the ninth of twelve async questions using the native source with
+  eight approval displays already resident. App Home exposed nineteen
+  pending requests exactly once across three pages. The Slack transport
+  test opened a loading modal, updated its exact view and hash, and decoded
+  a submitted form with the newly issued token. Separate tests covered
+  write-ins, option integrity, expired forms, two forms open on one Slack
+  question, closing its original card and preserving its siblings.
+- A disposable chat on the installed app-server produced nine simultaneously
+  open async questions. On a separate retained blocking-question chat, a
+  same-connection `thread/resume` replayed the live JSON-RPC request,
+  original request ID and options. The blocking driver test accepts only
+  the exact replay for the selected question.
+- `cargo test --locked --offline -p spacesuit-radio --lib completed_input_index`
+  exercised 32,768 terminal Slack inputs, including Settings. The indexed
+  file grew beyond 4 MiB; the active checkpoint stayed below 4,000 bytes.
+  After reopen, an old exact retry matched and changed content or job
+  identity conflicted. A separate sealed-turn test kept an earlier
+  unconfirmed receipt and pending delivery through compaction, restored
+  confirmed sequence numbers, suppressed a verified late notification and
+  rejected changed content.
+
+Local validation used implementation revision `f5472fb` based on
+`91b5f45`. The workspace passed 1,718 tests with 32 ignored. Radio passed
+552 tests with one ignored. Formatting, strict workspace Clippy and the
+Hub's third-party notice generation passed. Both SQLite packages appeared in the generated
+notices. The commands ran without building or publishing a Hub image.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings
+cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1
+cargo about generate --workspace --all-features --locked --fail --config release/about.toml --output-file "$TMPDIR/THIRD_PARTY_NOTICES.txt" release/third-party-notices.hbs
+```
+
+The combined Slack Web and Codex Desktop journey, simultaneous submissions
+on an enforcing upstream, and responsiveness of a second live chat during a
+Hub restart remain release checks. The installed Project A Hub stayed on
+`spacesuit-radio-hub:local-253db9b`. The earlier live acceptance on that
+image is recorded below.
+
 ## Slack input recovery on a populated thread (2026-12-03)
 
 On the installed December 1 Hub, clicking an unanswered question in the
