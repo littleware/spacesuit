@@ -8488,6 +8488,109 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_slack_and_desktop_answers_preserve_two_items_and_close_only_one_question() {
+        // Two native items may have the same question ID and even the same answer.
+        for desktop_answer in ["Desktop choice", "Slack choice"] {
+            let (mut driver, wire, target) = home_pending_driver();
+            let thread = "home-display-thread";
+            let question = json!({"type":"agentMessage","id":"question-item","delivery":"async","completedAtMs":1,
+                "questions":[{"title":"Which?","options":["Slack choice","Desktop choice"]},{"title":"Sibling?"}]});
+            let snapshot = json!({"thread":{"id":thread,"status":{"type":"active"},"turns":[
+                {"id":target.turn_ref,"status":"inProgress","items":[question]}]}});
+            driver.observe_async_snapshot(&snapshot).unwrap();
+            let opened: Vec<_> = driver
+                .buffered_events
+                .drain(..)
+                .map(|e| {
+                    let DriverEvent::AsyncQuestion { request_ref, .. } = e.event else {
+                        panic!("expected open question")
+                    };
+                    request_ref
+                })
+                .collect();
+            assert_eq!(opened.len(), 2);
+            let reply = |item: &str, text: &str| {
+                let body = json!([{"questionItemId":json!(["request_user_input_async","question-item",0]).to_string(),
+                    "question":"Which?","answer":text}]);
+                json!({"method":"item/completed","params":{"threadId":thread,"turnId":target.turn_ref,
+                    "item":{"type":"userMessage","id":item,"content":[{"type":"text",
+                    "text":format!("<send_user_message_question_reply>\n{body}\n</send_user_message_question_reply>")}]}}})
+            };
+            let seq = driver.next_request_id;
+            wire.lock().unwrap().inbound.extend([
+                json!({"id":format!("spacesuit-radio-{seq}"),"result":snapshot}),
+                reply("first-native-user-item", desktop_answer),
+                reply("second-native-user-item", "Slack choice"),
+                json!({"id":format!("spacesuit-radio-{}",seq+1),"result":{"turnId":target.turn_ref}}),
+            ]);
+            let answer = crate::DriverQuestionAnswer {
+                question_id: id("answer"),
+                values: vec![BoundedText::new("Slack choice").unwrap()],
+            };
+            let result = driver
+                .resolve_request_user_input(
+                    &id("slack-answer"),
+                    &target,
+                    &opened[0],
+                    std::slice::from_ref(&answer),
+                )
+                .unwrap();
+            assert!(matches!(
+                result.event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Applied,
+                    ..
+                }
+            ));
+            let items = driver.take_conversation_messages();
+            let replies: Vec<_> = items
+                .iter()
+                .filter_map(|item| {
+                    super::async_questions::answer_text(item.text.as_str())
+                        .map(|text| (&item.item_ref, text))
+                })
+                .collect();
+            assert_eq!(replies.len(), 2);
+            assert_ne!(replies[0].0, replies[1].0);
+            assert_eq!(replies[0].1, desktop_answer);
+            assert_eq!(replies[1].1, "Slack choice");
+            let resolved: Vec<_> = driver
+                .buffered_events
+                .drain(..)
+                .filter_map(|e| match e.event {
+                    DriverEvent::ServerRequestResolved { request_ref, .. } => Some(request_ref),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(resolved, opened[..1]);
+            assert!(
+                driver
+                    .pending_question_preview(&opened[1], &target)
+                    .is_some()
+            );
+            let retry = driver
+                .resolve_request_user_input(&id("slack-answer"), &target, &opened[0], &[answer])
+                .unwrap();
+            assert!(matches!(
+                retry.event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Stale,
+                    ..
+                }
+            ));
+            assert_eq!(
+                wire.lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .filter(|frame| frame["method"] == "turn/steer")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn async_question_preflight_observes_a_desktop_answer_without_steering() {
         let (mut driver, wire, target) = home_pending_driver();
         let raw = json!({"type":"agentMessage","id":"async-form","text":"Enter a note","delivery":"async",
