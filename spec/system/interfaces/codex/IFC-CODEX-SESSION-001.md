@@ -8,15 +8,19 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-27'
-version: 13.0.0
+version: 14.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 12.x
+breaking_change_from: 13.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
+
+## Version 14 Slack follow-up delivery
+
+The shared schema now includes native queue admission and its receipt. Session launch and transport remain wire-compatible.
 
 ## Version 13 shared-bundle review
 
