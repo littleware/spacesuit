@@ -954,7 +954,7 @@ impl RadioCore {
             .map(|attachment| attachment.owned_ref.clone())
             .collect();
         job.transition(JobState::Normalized)?;
-        let action = match self.authorize(&envelope) {
+        let action = match self.authorize(envelope) {
             Ok(action) => action,
             Err(error) => {
                 self.jobs
@@ -3031,6 +3031,11 @@ impl RadioCore {
         receipts
     }
 
+    #[cfg(test)]
+    pub(crate) fn jobs_for_test(&self) -> impl Iterator<Item = &RadioJob> {
+        self.jobs.values()
+    }
+
     pub fn job(&self, job_id: &RadioId) -> Option<&RadioJob> {
         self.jobs.get(job_id)
     }
@@ -4529,7 +4534,8 @@ mod tests {
                 "job-waiting",
                 "message-waiting",
                 "2026-08-23T18:00:00Z",
-                message("queued work"),
+                InboundAction::message(None, vec![crate::InboundAttachment::text_fixture()])
+                    .unwrap(),
             ))
             .unwrap();
         assert!(

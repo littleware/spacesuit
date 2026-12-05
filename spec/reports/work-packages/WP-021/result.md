@@ -12,6 +12,34 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Slack follow-up ordering and the native pending list (2026-12-05)
+
+The prior WP-021 contract required ordinary messages to wait in the Hub FIFO.
+An owner could post to Slack while a native turn was active, yet Codex received
+the text only after that turn’s final report. The old tests asserted that wait.
+
+Trusted full canonical validation passed at `3b1a140` against `8fc83c1`
+before implementation. The ARM64 candidate built from `b571be0` was exercised
+on an isolated Project A task with Codex 0.172.0. In two active turns, an original
+Slack Web question appeared once in the same Desktop turn above the final
+report and once in Slack above the matching report. The connected-route run
+observed the native user item within 1.84 seconds of starting the Slack send.
+Its Slack report followed its question by 77.8 seconds.
+
+Two explicit Slack queue requests appeared in Desktop’s pending list. The
+owner-side Desktop controls edited one and deleted the other. Only the edited
+text ran in the next turn and its result reached Slack. A separate run edited
+and removed submissions through the native API with the same outcome.
+A duplicate Slack delivery and a frozen stale target are covered locally.
+The seven-page recovery test with nine open questions and a process restart
+checks native dispatch sequence across recovered and live text.
+
+Local acceptance used `cargo fmt --all -- --check`,
+`cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1`
+and `cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings`.
+The suite passed 1,722 tests with 32 ignored. The live tests used Slack Web
+and macOS Desktop.
+
 ## Desktop question closure under native notification traffic (2026-12-04)
 
 On the locally built ARM64 Hub from merged revision `e64d625`, a Slack

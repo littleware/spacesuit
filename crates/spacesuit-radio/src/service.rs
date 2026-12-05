@@ -1739,6 +1739,23 @@ mod tests {
                         .unwrap(),
                     ]);
                 }
+                if let DriverCommand::SteerTurn { target, .. } = &envelope.command {
+                    return Ok(vec![
+                        DriverEventEnvelope::new_thread(
+                            command,
+                            0,
+                            driver_route(),
+                            envelope.binding.thread_ref().unwrap().clone(),
+                            target.turn_generation,
+                            DriverEvent::ControlResult {
+                                target: target.clone(),
+                                state: crate::DriverControlState::Applied,
+                            },
+                            timestamp(),
+                        )
+                        .unwrap(),
+                    ]);
+                }
                 let mut events = AttachmentDriver.dispatch(envelope)?;
                 for n in 1..=9 {
                     let target =
@@ -1856,7 +1873,7 @@ mod tests {
                     .job(&id("job-live"))
                     .unwrap()
                     .state,
-                JobState::Queued
+                JobState::Authorized
             );
             assert_eq!(
                 service
@@ -1982,13 +1999,29 @@ mod tests {
             id(&stamp(1395))
         );
         assert!(!core.reconciliation_gap());
-        let queued = core
-            .queued_job_ids()
-            .map(|id| core.job(id).unwrap().message_id.as_str())
-            .collect::<Vec<_>>();
-        let mut expected = (2..=7).map(|i| stamp(2 + i * 199)).collect::<Vec<_>>();
+        let mut expected = (1..=7).map(|i| stamp(2 + i * 199)).collect::<Vec<_>>();
         expected.push("message-live".into());
-        assert_eq!(queued, expected);
+        let mut submissions: Vec<_> = core
+            .jobs_for_test()
+            .filter(|job| {
+                expected
+                    .iter()
+                    .any(|message| message == job.message_id.as_str())
+            })
+            .collect();
+        submissions.sort_by_key(|job| job.driver_sequence.unwrap());
+        assert_eq!(
+            submissions
+                .iter()
+                .map(|job| job.message_id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            submissions[1..]
+                .iter()
+                .all(|job| job.state == JobState::Succeeded)
+        );
     }
 
     #[test]

@@ -662,6 +662,24 @@ pub struct InboundAttachment {
 }
 
 impl InboundAttachment {
+    #[cfg(test)]
+    pub(crate) fn text_fixture() -> Self {
+        Self {
+            attachment_id: RadioId::new("fixture-file").unwrap(),
+            owned_ref: OpaqueRef::new(format!(
+                "radio-attachment-v1.{}.{}",
+                "a".repeat(32),
+                "b".repeat(32)
+            ))
+            .unwrap(),
+            content_digest: Digest::of_text("test"),
+            byte_length: 4,
+            media_class: MediaClass::Text,
+            display_name: "fixture.txt".into(),
+            display_name_untrusted: true,
+        }
+    }
+
     fn validate(&self) -> Result<(), RadioError> {
         if self.byte_length > MAX_ATTACHMENT_BYTES {
             return Err(malformed("inbound attachment exceeds its byte bound"));

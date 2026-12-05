@@ -6681,6 +6681,49 @@ mod tests {
     }
 
     #[test]
+    fn native_queue_requires_the_exact_submission_receipt_and_keeps_client_identity() {
+        let thread = OpaqueRef::new("native-queue-thread").unwrap();
+        for returned_id in ["queue-command", "different-command"] {
+            let (mut driver, wire, binding) =
+                driver(vec![json!({"id":"spacesuit-radio-1","result":{
+                    "queuedSubmission":{"id":"native-entry","clientUserMessageId":returned_id}
+                }})]);
+            driver.attached_thread = Some((thread.clone(), 1));
+            let command = DriverCommandEnvelope::new(
+                id("queue-command"),
+                id("queue-retry"),
+                1,
+                DriverBinding::Existing(
+                    crate::ExistingDriverThreadBinding::from_new(binding, thread.clone(), 1)
+                        .unwrap(),
+                ),
+                DriverCommand::QueueMessage {
+                    text: BoundedText::new("save this text").unwrap(),
+                },
+            )
+            .unwrap();
+            let result = driver.dispatch(command.clone());
+            if returned_id == "queue-command" {
+                assert!(matches!(
+                    result.unwrap()[0].event,
+                    DriverEvent::QueueAccepted
+                ));
+                assert!(driver.dispatch(command).is_ok());
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(
+                wire.lock().unwrap().outbound.as_slice(),
+                &[json!({
+                    "id":"spacesuit-radio-1","method":"thread/queue/add","params":{
+                        "threadId":thread,"clientUserMessageId":"queue-command","input":[{"type":"text","text":"save this text"}]
+                    }
+                })]
+            );
+        }
+    }
+
+    #[test]
     fn user_steer_emits_exact_owned_turn_request_and_accepts_correlated_result() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";

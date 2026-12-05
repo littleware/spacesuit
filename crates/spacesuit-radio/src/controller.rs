@@ -5963,20 +5963,38 @@ mod tests {
 
     #[test]
     fn held_control_checks_actual_turn_and_writer_before_io() {
-        for (field, value) in [
-            ("radioJobId", serde_json::json!("another-job")),
-            ("turnRef", serde_json::json!("another-turn-reference")),
-            ("turnGeneration", serde_json::json!(2)),
-            ("radioFence", serde_json::json!(2)),
+        for (field, value, action) in [
+            (
+                "radioJobId",
+                serde_json::json!("another-job"),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnRef",
+                serde_json::json!("another-turn-reference"),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnGeneration",
+                serde_json::json!(2),
+                InboundAction::interrupt(),
+            ),
+            (
+                "radioFence",
+                serde_json::json!(2),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnRef",
+                serde_json::json!("completed-turn-reference"),
+                InboundAction::message(Some(BoundedText::new("status update?").unwrap()), vec![])
+                    .unwrap(),
+            ),
         ] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
             let mut controller = active_work_controller(&root, &keys, true);
-            let ingress = action_ingress(
-                controller.core.binding(),
-                "held-control",
-                InboundAction::interrupt(),
-            );
+            let ingress = action_ingress(controller.core.binding(), "held-control", action);
             controller.ingest(ingress, timestamp()).unwrap();
             let mut snapshot: serde_json::Value =
                 serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
@@ -7107,7 +7125,7 @@ mod tests {
                     "progress-queued",
                     InboundAction::message(
                         Some(BoundedText::new("continue later").unwrap()),
-                        vec![],
+                        vec![crate::InboundAttachment::text_fixture()],
                     )
                     .unwrap(),
                 ),
@@ -7611,7 +7629,7 @@ mod tests {
                     "queued-after-restart",
                     InboundAction::message(
                         Some(BoundedText::new("queued work").unwrap()),
-                        Vec::new(),
+                        vec![crate::InboundAttachment::text_fixture()],
                     )
                     .unwrap(),
                 ),
