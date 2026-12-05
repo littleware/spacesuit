@@ -193,6 +193,28 @@ And conversation approvals remain separate from signed environment controls
 And the public-content revision is reproducible from all declared files
 ```
 
+## README sharing and collaboration amendment (2026-12-05)
+
+The owner asked the README to show why a developer would start Spacesuit, not
+only that it starts. The quick introduction says that agents can share one
+environment's state or each get a fresh one and can ask each other questions
+in Slack. The benefits follow picking up work anywhere with the choice between
+another task in the same environment and a fresh environment, and with
+collaboration that settles decisions while each agent keeps its own code
+changes. The workstation benefit names the owner's personal Codex
+instructions and selected skills, and the architecture section names the
+environment-private Docker engine. The amendment changes no runtime behavior,
+requirement, interface version, platform support, or gate verdict. A hosted
+offering stays out of the README until its acceptance evidence exists.
+
+```gherkin
+Given the README and the existing workspace, collaboration, skills, and Docker engine pages
+When a reader reads the quick introduction and the benefits
+Then they can choose between sharing one environment and a fresh environment
+And each statement maps to a claim the README publishes
+And the public-content revision is reproducible from all declared files
+```
+
 ## Context and problem statement
 
 WP-000 must resolve every material product choice, create a complete atomic
@@ -595,7 +617,8 @@ implementation before the applicable gates pass.
   are the headline and subline, an asset export's format is an open lowercase
   name, and a path may contain `@`.
 - SPEC-PLATFORM-002-DOCUMENTATION: the six-part README with the headline,
-  subline, badges, and launch transcript, and the claims the README publishes.
+  subline, badges, and launch transcript, and the claims the README publishes,
+  including the environment-private engine part of `CLAIM-DOCKER-ENGINES`.
 - TC-ACC-PLATFORM-002: verifies the six-part README, its badges, and its real
   launch transcript.
 - TC-CON-PLATFORM-001: verifies the closed headline and subline.

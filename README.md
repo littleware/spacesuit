@@ -19,8 +19,10 @@ Spacesuit gives your coding agents a complete, reproducible workstation for a
 real project, with exactly the access you allow. It works alongside the
 official Codex apps: start a task in Codex Desktop, pick it up in the Codex
 CLI, on your phone with Codex Remote, or in Slack, and open the same workspace
-in VS Code. [Read the docs](docs/README.md) or visit
-[spacesuit.dev](https://spacesuit.dev).
+in VS Code. Hand a second agent the exact state the first one is working in,
+or give each agent a fresh workspace of its own, and let them ask each other
+questions in Slack while you follow along. [Read the docs](docs/README.md) or
+visit [spacesuit.dev](https://spacesuit.dev).
 
 ```text
 $ spacesuit launch
@@ -41,23 +43,30 @@ Spacesuit environment is ready.
   notifies you when an agent needs an answer or an approval, so you do not
   have to keep checking. Your computer opens every connection, so you need no
   public endpoint, VPN, port forwarding, or Spacesuit cloud service.
+- **Share a workspace, or keep agents apart.** Start another task in the
+  same environment and the new agent sees the first one's uncommitted
+  changes, running services, and test data, so it can work on a bug exactly
+  as it is. Start a fresh environment instead and each agent gets its own
+  checkout, so two approaches do not overwrite each other. Attach VS Code to
+  either one and work in the same files, Git state, processes, and services
+  as the agent, with nothing to copy.
+- **Agents that talk to each other.** Turn on collaboration and the agents on
+  a project, including ones in separate environments, can ask each other
+  questions in a private Slack discussion that you can read and join. They
+  can settle a decision together while each keeps its own code changes.
 - **Built for your project.** Give the agent the repository, compilers,
   language servers, browsers, databases, services, tests, instructions,
-  skills, and MCP servers the project needs. The environment is defined with
-  the project, so every new one starts the same way.
+  skills, and MCP servers the project needs. Your personal `AGENTS.md`
+  instructions come along, and you can add your own skills or a team's
+  skills pinned to an exact Git revision. The environment is defined with the
+  project, so every new one starts the same way.
 - **You set the rules.** Host files, credentials, network routes, ports,
   container engines, devices, and external targets are available only when
   you allow them, and `spacesuit policy` shows exactly what the environment
   can reach.
-- **One workspace for you and the agent.** Attach VS Code to the same files,
-  Git state, processes, and services, with nothing to copy between
-  workspaces.
 - **Done? Delete it.** Everything the agent installs, downloads, caches, and
   writes inside the environment goes away with `spacesuit remove`. There are
   no stray files to hunt down on your computer.
-- **Agents that talk to each other.** Turn on collaboration and the agents on
-  a project can ask each other questions in a Slack discussion that you can
-  read and join.
 
 ## What carries across interfaces
 
@@ -88,7 +97,11 @@ agent run inside the project environment. Spacesuit does not replace Codex or
 silently run those tools directly on your computer. The starter configuration
 lets the project use your container engine for convenience, which Spacesuit
 reports as broad access; [how Spacesuit works](docs/concepts/how-it-works.md)
-explains how to restrict it and how the network rules are enforced.
+explains how to restrict it and how the network rules are enforced. With the
+default Docker runtime you can instead give the project its own
+[private Docker Engine](docs/guides/docker-and-registry.md#environment-private-engine),
+so the agent can build images and run containerized tests with no control
+over the engine and containers on your computer.
 
 ## Get started
 

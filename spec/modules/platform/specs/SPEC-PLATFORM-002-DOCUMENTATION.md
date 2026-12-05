@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-13'
+updated: '2026-12-05'
 implements:
 - FR-PLATFORM-001-SCOPE
 - FR-PLATFORM-002-PLATFORM
@@ -84,17 +84,24 @@ The README uses this order and purpose:
 1. **Quick introduction:** the full logo (symbol and wordmark) in its light and
    dark versions, the exact headline and subline, the license, CLI language,
    and supported-platform badges, one short benefit-led paragraph that says
-   "coding agents", names the official Codex clients, Slack, and VS Code, and
-   links to the documentation index and the project site, `spacesuit.dev`, and
-   one launch transcript captured from a real `spacesuit launch` run.
+   "coding agents", names the official Codex clients, Slack, and VS Code, says
+   that agents can share one environment's state or each get a fresh one and
+   can ask each other questions in Slack, and links to the documentation index
+   and the project site, `spacesuit.dev`, and one launch transcript captured
+   from a real `spacesuit launch` run.
 2. **What Spacesuit does:** concise user benefits, led by picking up the same
    work anywhere: the official Codex clients, the owner's phone through Codex
    Remote, and Slack, which notifies the owner when an agent needs an answer or
    an approval, without a public endpoint, VPN, port forwarding, or Spacesuit
-   cloud service. The other benefits are a workstation built for the project,
-   owner-set outside access, one workspace shared by the agent and the
-   developer through VS Code, cleanup by removing the environment, and optional
-   agent collaboration over Slack.
+   cloud service. The other benefits are the choice between another task in
+   the same environment, which sees its uncommitted changes and running
+   services, and a fresh environment with its own checkout, together with one
+   workspace shared by the agent and the developer through VS Code; optional
+   agent collaboration over Slack, including between separate environments,
+   that settles decisions while each agent keeps its own code changes; a
+   workstation built for the project, carrying the owner's personal Codex
+   instructions and selected skills; owner-set outside access; and cleanup by
+   removing the environment.
 3. **What carries across interfaces:** the same workspace; the same Codex
    thread, never rebuilt from Slack history or replayed prompts and without a
    promise of simultaneous connections; and the requirement that the computer
@@ -103,8 +110,9 @@ The README uses this order and purpose:
    creation and verification of the environment, and the official Codex, VS
    Code, phone, or Slack entry paths. It preserves the exact official-Codex and
    no-host-fallback boundary, states that the starter configuration's
-   container-engine access is broad, and links to the full architecture
-   documentation.
+   container-engine access is broad and that the local Docker runtime can give
+   the project its own private engine instead, and links to the full
+   architecture documentation.
 5. **Get started:** channel-neutral verified installation guidance, the
    canonical `doctor inspect`, `init`, `policy`, and bare `spacesuit` path, and
    links to the complete first-project, Slack, and configuration guides.
@@ -204,12 +212,14 @@ patterns in `IFC-PLATFORM-PUBLIC-CONTENT-001`. The table defines editorial
 ownership; it does not relabel work-package contributions to a gate.
 
 The root README publishes only `CLAIM-AGENT-COLLABORATION`,
-`CLAIM-EXPLICIT-AUTHORITY`, `CLAIM-MANAGED-WORKSPACE`, `CLAIM-NATIVE-MACOS`,
-`CLAIM-NATIVE-WINDOWS`, `CLAIM-OFFICIAL-CODEX-BOUNDARY`,
+`CLAIM-DOCKER-ENGINES`, `CLAIM-EXPLICIT-AUTHORITY`, `CLAIM-MANAGED-WORKSPACE`,
+`CLAIM-NATIVE-MACOS`, `CLAIM-NATIVE-WINDOWS`, `CLAIM-OFFICIAL-CODEX-BOUNDARY`,
 `CLAIM-OPERATIONS-RECOVERY`, `CLAIM-PRODUCT-PROMISE`,
 `CLAIM-PRODUCT-WORKSTATION`, and `CLAIM-SLACK-RADIO`. The supported-platform
-badge carries the two platform claims, and the cleanup benefit carries only
-the removal part of `CLAIM-OPERATIONS-RECOVERY`. The root gives Slack and
+badge carries the two platform claims, the cleanup benefit carries only
+the removal part of `CLAIM-OPERATIONS-RECOVERY`, and the private-engine
+sentence carries only the environment-private engine part of
+`CLAIM-DOCKER-ENGINES`. The root gives Slack and
 collaboration concise benefits and routes their mechanics to focused
 documentation. Every other claim is sourced from its focused page and is
 reachable through the documentation index; completeness does not require

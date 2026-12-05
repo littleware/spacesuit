@@ -1,5 +1,5 @@
 contractVersion: "3.0.0"
-contentRevision: sha256:f86b5e6168fddaf77a0b0c6904e117c7bb3b13e10fc4f4462dc08026d0cfcc97
+contentRevision: sha256:902177ac448e8b918b2f3c1befb8d23158141c564415809ed862d4d25113dc0e
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -9,7 +9,7 @@ pages:
     kind: "readme"
     purpose: "Concise final-product overview: the headline, benefits led by picking up the same work anywhere, what carries across interfaces, the core mechanism, the first-session route, and focused documentation."
     ownerWorkPackage: "WP-000"
-    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-DOCKER-ENGINES", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-DOCS-INDEX"
     path: "docs/README.md"
     kind: "readme"
