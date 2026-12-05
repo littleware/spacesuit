@@ -123,9 +123,10 @@ provider adapters require separate rate/capability qualification.
    membership, unfurl, and unrecognized subtypes. Reconciliation never executes
    a revised history body when the original accepted bytes cannot be proven.
 4. Interpret ordinary original owner content as one `message` action with
-   optional bounded attachments. A root message starts a Codex thread; a reply
-   queues a later turn for its exact attachment and is never silently converted
-   to steering. After optional leading whitespace, an exact `/command` or exact
+   optional bounded attachments. A root message starts a Codex thread; an ordinary text reply steers the active turn or resumes an idle chat.
+   An exact leading app mention followed by `queue <text>` submits text to
+   the attached Codex thread’s native pending list. Messages carrying files
+   continue through the complete staged attachment path. After optional leading whitespace, an exact `/command` or exact
    leading app mention is parsed against the reviewed command-disposition table
    generated from the pinned Codex source. A supported form normalizes to the
    corresponding closed thread, status, catalog, steer, interrupt, or cancel

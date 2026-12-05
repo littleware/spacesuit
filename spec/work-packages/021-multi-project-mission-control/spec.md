@@ -28,12 +28,22 @@ requirements_impacted:
 - NFR-PLATFORM-PRIV-002
 - NFR-PLATFORM-REL-003
 - NFR-PLATFORM-SEC-003
-use_cases_impacted: [UC-MISSION-CONTROL-001]
+use_cases_impacted: [UC-MISSION-CONTROL-001, UC-RADIO-001]
 requires_arb_review: true
 security_sensitive: true
 ---
 
 # Feature specification: Radio control plane and multi-project Mission Control
+
+## T019 Slack follow-up delivery (2026-12-05)
+
+Send ordinary owner text to the attached active Codex turn immediately by
+default. An idle chat starts its next turn. The owner can explicitly queue a
+text follow-up with `@spacesuit queue <text>`. Codex owns that pending entry
+and its contents, order, edits, removal and promotion across clients. The Hub
+records Slack delivery identity. An acknowledged entry never needs a second
+Hub scheduler or a replay of its original text. Existing attachment staging
+and typed question/approval responses keep their own admission paths.
 
 ## T019 long-lived Slack task conversations (2026-12-03)
 
@@ -114,7 +124,7 @@ async question, its owner can select an offered option or enter an original
 answer in Spacesuit. Codex Desktop shows the accepted answer in that same chat
 during the active turn. Both clients close the exact answered question. An
 answer from Desktop also closes its Spacesuit control. Other pending questions
-stay actionable. Ordinary Slack replies retain their existing queue semantics.
+stay actionable. Ordinary Slack text follows the current Slack follow-up delivery rules.
 
 ## Issue 180 structured questions (2026-10-07)
 
@@ -833,6 +843,8 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- UC-RADIO-001 follows the active turn and shares the native Codex pending list.
 
 - Long-lived delivery updates FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL,
   SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL

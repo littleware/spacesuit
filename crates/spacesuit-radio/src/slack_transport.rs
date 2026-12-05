@@ -6623,6 +6623,10 @@ fn active_turn_blocks(
                     "value": interrupt_correlation.as_str()
                 }
             ]
+        },
+        {
+            "type": "context",
+            "elements": [{"type": "mrkdwn", "text": "Reply to send now. To save a message for a later turn, mention the app and type `queue` followed by your message."}]
         }
     ])
 }

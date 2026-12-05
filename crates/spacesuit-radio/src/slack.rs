@@ -351,6 +351,9 @@ fn command_and_argument(command: &str) -> Result<(&str, Option<&str>), RadioErro
 }
 
 fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
+    if let Some(text) = required_text_argument(command, "queue") {
+        return InboundAction::message(Some(text?), Vec::new());
+    }
     if let Some(text) = required_text_argument(command, "new") {
         return text.map(|text| InboundAction::NewThread { text });
     }

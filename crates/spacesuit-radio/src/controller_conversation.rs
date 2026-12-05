@@ -246,8 +246,12 @@ impl<D: CodexDriverPort> RadioController<D> {
                 .as_ref()
                 .and_then(|id| RadioId::new(id.as_str()).ok())
         {
-            self.command_action(&command)?
-                .is_some_and(|kind| kind != crate::ActionKind::RequestUserInputResponse)
+            self.command_action(&command)?.is_some_and(|kind| {
+                !matches!(
+                    kind,
+                    crate::ActionKind::RequestUserInputResponse | crate::ActionKind::QueueMessage
+                )
+            })
         } else {
             false
         };

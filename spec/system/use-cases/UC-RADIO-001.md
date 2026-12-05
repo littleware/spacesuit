@@ -144,8 +144,8 @@ sequenceDiagram
    app-server, and every model-generated tool remain inside the selected
    environment.
 7. Correlated progress and final results are projected to the same Slack
-   thread. An ordinary bound-owner response resumes the opaque Codex thread as a
-   later turn. Explicit steer or interrupt atomically targets the exact active
+   thread. Ordinary owner text steers the exact active turn or resumes the idle
+   thread. An explicit queue request appears in Codex’s shared pending list. Explicit steer or interrupt atomically targets the exact active
    generation; named-job cancel removes an exact queued job or uses the same
    interrupt operation for that exact active job.
 8. App-server thread state plus the bounded Hub journal record are the

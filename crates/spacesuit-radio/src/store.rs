@@ -725,7 +725,7 @@ mod tests {
                 if n % 2 == 0 {
                     crate::ActionKind::SetModel
                 } else {
-                    crate::ActionKind::Message
+                    crate::ActionKind::FollowUp
                 }
             );
             for (key, content) in [

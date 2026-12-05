@@ -13905,7 +13905,7 @@ mod tests {
         .unwrap();
         controller
             .ingest(
-                restart_probe_ingress(&active_binding, "restart-queued", "2026-08-30T18:00:01Z"),
+                waiting_file_ingress(&active_binding, "restart-queued", "2026-08-30T18:00:01Z"),
                 RadioTimestamp::new("2026-08-30T18:00:04Z").unwrap(),
             )
             .unwrap();
@@ -14227,6 +14227,20 @@ mod tests {
             binding.target.driver_compatibility_key.clone(),
         )
         .unwrap()
+    }
+
+    fn waiting_file_ingress(
+        binding: &RadioBinding,
+        suffix: &str,
+        at: &str,
+    ) -> ProviderInboundEnvelope {
+        let mut input = restart_probe_ingress(binding, suffix, at);
+        input.action = InboundAction::message(
+            input.action.text().cloned(),
+            vec![crate::InboundAttachment::text_fixture()],
+        )
+        .unwrap();
+        input
     }
 
     fn restart_probe_ingress(
@@ -17563,7 +17577,7 @@ mod tests {
         state
             .set_default_environment(&binding.target.project_id, &binding.target.environment_id)
             .unwrap();
-        core.ingest(restart_probe_ingress(
+        core.ingest(waiting_file_ingress(
             &binding,
             "recovery-queued",
             "2026-08-30T01:00:01Z",
@@ -20186,7 +20200,7 @@ mod tests {
             .unwrap();
         controller
             .ingest(
-                restart_probe_ingress(&binding, "policy-queued", "2026-08-30T01:00:01Z"),
+                waiting_file_ingress(&binding, "policy-queued", "2026-08-30T01:00:01Z"),
                 observed_at.clone(),
             )
             .unwrap();
@@ -22727,7 +22741,7 @@ mod tests {
         let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
         let (_, queued_output) = controller
             .ingest(
-                restart_probe_ingress(&binding, "native-progress-queued", "2026-08-30T01:00:01Z"),
+                waiting_file_ingress(&binding, "native-progress-queued", "2026-08-30T01:00:01Z"),
                 observed_at.clone(),
             )
             .unwrap();
@@ -22936,7 +22950,7 @@ mod tests {
             RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap(),
         )
         .unwrap();
-        core.ingest(restart_probe_ingress(
+        core.ingest(waiting_file_ingress(
             &binding,
             "held-for-relaunch",
             "2026-08-30T01:01:00Z",

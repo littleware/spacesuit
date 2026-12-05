@@ -2033,6 +2033,7 @@ impl NativeCodexDriver {
             DriverCommand::ListModels => vec![self.list_models(&envelope)?],
             DriverCommand::SetModel { model_id } => vec![self.set_model(&envelope, model_id)?],
             DriverCommand::SetEffort { effort } => vec![self.set_effort(&envelope, effort)?],
+            DriverCommand::QueueMessage { text } => vec![self.queue_message(&envelope, text)?],
             DriverCommand::SteerTurn { target, text } => {
                 vec![self.steer(&envelope.command_id, target, text)?]
             }
@@ -3438,6 +3439,46 @@ impl NativeCodexDriver {
             input.push(json!({ "type": "text", "text": BoundedText::new(note)?.as_str() }));
         }
         Ok(input)
+    }
+
+    fn queue_message(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+        text: &BoundedText,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread, generation) = Self::bound_thread(envelope)?;
+        let response = self.request(
+            "thread/queue/add",
+            json!({
+                "threadId": thread.as_str(),
+                "clientUserMessageId": envelope.command_id.as_str(),
+                "input": [{"type": "text", "text": text.as_str()}]
+            }),
+        )?;
+        if response
+            .pointer("/queuedSubmission/clientUserMessageId")
+            .and_then(Value::as_str)
+            != Some(envelope.command_id.as_str())
+            || response
+                .pointer("/queuedSubmission/id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "Codex did not confirm the queued follow-up identity",
+            ));
+        }
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread,
+            generation,
+            DriverEvent::QueueAccepted,
+            now(),
+        )
     }
 
     fn steer(
@@ -6637,6 +6678,49 @@ mod tests {
                 "params":{"threadId":thread}
             })]
         );
+    }
+
+    #[test]
+    fn native_queue_requires_the_exact_submission_receipt_and_keeps_client_identity() {
+        let thread = OpaqueRef::new("native-queue-thread").unwrap();
+        for returned_id in ["queue-command", "different-command"] {
+            let (mut driver, wire, binding) =
+                driver(vec![json!({"id":"spacesuit-radio-1","result":{
+                    "queuedSubmission":{"id":"native-entry","clientUserMessageId":returned_id}
+                }})]);
+            driver.attached_thread = Some((thread.clone(), 1));
+            let command = DriverCommandEnvelope::new(
+                id("queue-command"),
+                id("queue-retry"),
+                1,
+                DriverBinding::Existing(
+                    crate::ExistingDriverThreadBinding::from_new(binding, thread.clone(), 1)
+                        .unwrap(),
+                ),
+                DriverCommand::QueueMessage {
+                    text: BoundedText::new("save this text").unwrap(),
+                },
+            )
+            .unwrap();
+            let result = driver.dispatch(command.clone());
+            if returned_id == "queue-command" {
+                assert!(matches!(
+                    result.unwrap()[0].event,
+                    DriverEvent::QueueAccepted
+                ));
+                assert!(driver.dispatch(command).is_ok());
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(
+                wire.lock().unwrap().outbound.as_slice(),
+                &[json!({
+                    "id":"spacesuit-radio-1","method":"thread/queue/add","params":{
+                        "threadId":thread,"clientUserMessageId":"queue-command","input":[{"type":"text","text":"save this text"}]
+                    }
+                })]
+            );
+        }
     }
 
     #[test]

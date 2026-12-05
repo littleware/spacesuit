@@ -529,12 +529,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             uncertain_before
                 .first()
                 .and_then(|job_id| core.job(job_id))
-                .filter(|job| {
-                    matches!(
-                        job.action_kind,
-                        crate::ActionKind::Message | crate::ActionKind::NewThread
-                    )
-                })
+                .filter(|job| job.starts_turn())
                 .and_then(|job| job.command_id.clone())
         } else {
             None
@@ -589,10 +584,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         if retained
             && let Some(command_id) = &recovery_command_id
             && let Some(job) = core.job_by_command_id(command_id)
-            && matches!(
-                job.action_kind,
-                crate::ActionKind::Message | crate::ActionKind::NewThread
-            )
+            && job.starts_turn()
         {
             controller.driver.restore_result_drop(
                 command_id,
@@ -1633,13 +1625,13 @@ impl<D: CodexDriverPort> RadioController<D> {
         }
         if self.core.workload_admission_open() {
             let next_queued = self.core.queued_job_ids().next().cloned();
-            if self.core.active_turn().is_none()
-                && !self.core.terminal_thread_operation_pending()
+            if !self.core.terminal_thread_operation_pending()
                 && let Some(job_id) = next_queued
-                && self
-                    .core
-                    .job(&job_id)
-                    .is_some_and(|job| confirmed(&self.core, job))
+                && self.core.job(&job_id).is_some_and(|job| {
+                    confirmed(&self.core, job)
+                        && (self.core.active_turn().is_none()
+                            || job.action_kind == crate::ActionKind::FollowUp)
+                })
             {
                 outbound.extend(self.dispatch_job(job_id, &observed_at)?);
             }
@@ -1850,12 +1842,12 @@ impl<D: CodexDriverPort> RadioController<D> {
             }
             return self.fail_attachment_dispatch(&job_id, &envelope, observed_at);
         }
-        let job = self
-            .core
-            .job(&job_id)
-            .cloned()
-            .ok_or_else(|| unknown_job("queued Radio job disappeared"))?;
-        if job.action_kind == crate::ActionKind::Message
+        let job = self.core.prepare_dispatch(&job_id)?;
+        if job.state == JobState::Queued
+            && matches!(
+                job.action_kind,
+                crate::ActionKind::Message | crate::ActionKind::FollowUp
+            )
             && self.core.thread_lifecycle().is_terminal()
         {
             self.core.cancel_tombstoned_continuation(&job_id)?;
@@ -2441,6 +2433,16 @@ impl<D: CodexDriverPort> RadioController<D> {
                 }
                 terminal = native_settings && !applied;
             }
+            DriverEvent::QueueAccepted => {
+                if command_job.action_kind != crate::ActionKind::QueueMessage {
+                    return Err(integrity(
+                        "native queue receipt did not match a queue submission",
+                    ));
+                }
+                self.core
+                    .complete_driver_command(&command_job.job_id, true)?;
+                command_complete = true;
+            }
             DriverEvent::ControlResult { target, state } => {
                 command_complete = true;
                 self.ensure_control_target(&command_job, target)?;
@@ -2451,7 +2453,13 @@ impl<D: CodexDriverPort> RadioController<D> {
                 if *state != DriverControlState::Applied {
                     output = Some((
                         OutboundPresentation::Failure {
-                            text: bounded("Codex refused the Radio control request.")?,
+                            text: bounded(
+                                if command_job.action_kind == crate::ActionKind::FollowUp {
+                                    "Codex could not confirm delivery of your message to the active turn. Check the chat before resending."
+                                } else {
+                                    "Codex refused the Radio control request."
+                                },
+                            )?,
                         },
                         NotificationHint::Attention,
                         "control-refused",
@@ -2798,6 +2806,17 @@ impl<D: CodexDriverPort> RadioController<D> {
             TurnTarget::new(target.turn_ref.clone(), target.turn_generation)
         };
         match action {
+            InboundAction::Message {
+                text: Some(text), ..
+            } if job.action_kind == crate::ActionKind::QueueMessage => {
+                Ok(DriverCommand::QueueMessage { text: text.clone() })
+            }
+            InboundAction::Message {
+                text: Some(text), ..
+            } if job.control_target.is_some() => Ok(DriverCommand::SteerTurn {
+                target: target()?,
+                text: text.clone(),
+            }),
             InboundAction::Message { .. } => {
                 let attachments = action
                     .attachments()
@@ -3777,7 +3796,23 @@ mod tests {
                 self.pending.push_back(event);
                 return Ok(Vec::new());
             }
-            if let DriverCommand::InterruptTurn { target } = &envelope.command {
+            if let DriverCommand::QueueMessage { .. } = &envelope.command {
+                return Ok(vec![
+                    DriverEventEnvelope::new_thread(
+                        envelope.command_id,
+                        0,
+                        &self.route,
+                        envelope.binding.thread_ref().unwrap().clone(),
+                        envelope.expected_thread_generation,
+                        DriverEvent::QueueAccepted,
+                        timestamp(),
+                    )
+                    .unwrap(),
+                ]);
+            }
+            if let DriverCommand::InterruptTurn { target }
+            | DriverCommand::SteerTurn { target, .. } = &envelope.command
+            {
                 let thread_ref = envelope
                     .binding
                     .thread_ref()
@@ -5928,20 +5963,38 @@ mod tests {
 
     #[test]
     fn held_control_checks_actual_turn_and_writer_before_io() {
-        for (field, value) in [
-            ("radioJobId", serde_json::json!("another-job")),
-            ("turnRef", serde_json::json!("another-turn-reference")),
-            ("turnGeneration", serde_json::json!(2)),
-            ("radioFence", serde_json::json!(2)),
+        for (field, value, action) in [
+            (
+                "radioJobId",
+                serde_json::json!("another-job"),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnRef",
+                serde_json::json!("another-turn-reference"),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnGeneration",
+                serde_json::json!(2),
+                InboundAction::interrupt(),
+            ),
+            (
+                "radioFence",
+                serde_json::json!(2),
+                InboundAction::interrupt(),
+            ),
+            (
+                "turnRef",
+                serde_json::json!("completed-turn-reference"),
+                InboundAction::message(Some(BoundedText::new("status update?").unwrap()), vec![])
+                    .unwrap(),
+            ),
         ] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
             let mut controller = active_work_controller(&root, &keys, true);
-            let ingress = action_ingress(
-                controller.core.binding(),
-                "held-control",
-                InboundAction::interrupt(),
-            );
+            let ingress = action_ingress(controller.core.binding(), "held-control", action);
             controller.ingest(ingress, timestamp()).unwrap();
             let mut snapshot: serde_json::Value =
                 serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
@@ -6634,6 +6687,70 @@ mod tests {
     }
 
     #[test]
+    fn slack_follow_ups_select_the_active_turn_and_the_native_queue_independently() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut driver = FakeDriver::new();
+        driver.complete_immediately = false;
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let follow_up = |suffix: &str, body: &str| {
+            let (source, action) = crate::parse_slack_message(
+                crate::SlackEventKind::Message,
+                body,
+                &id("bot"),
+                vec![],
+            )
+            .unwrap();
+            let mut input = action_ingress(&binding, suffix, action);
+            input.action_source = source;
+            input
+        };
+        // The second input arrives while the native start is still unobserved.
+        let early = follow_up("two", "What is the status?");
+        controller.ingest(early.clone(), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let active = controller.core.active_turn().unwrap().clone();
+        controller.pump(timestamp()).unwrap();
+        let queued = follow_up("three", "<@bot> queue Save this for later");
+        controller.ingest(queued.clone(), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        controller
+            .ingest(follow_up("four", "Please clarify"), timestamp())
+            .unwrap();
+        controller.pump(timestamp()).unwrap();
+        let sent = &controller.driver.dispatched;
+        assert_eq!(sent.len(), 4);
+        assert!(matches!(&sent[0].command, DriverCommand::StartTurn { .. }));
+        assert!(
+            matches!(&sent[1].command, DriverCommand::SteerTurn { target,text } if target.turn_ref==active.turn_ref && text.as_str()=="What is the status?")
+        );
+        assert!(
+            matches!(&sent[2].command, DriverCommand::QueueMessage {text} if text.as_str()=="Save this for later")
+        );
+        assert!(
+            matches!(&sent[3].command, DriverCommand::SteerTurn {target,text} if target.turn_ref==active.turn_ref && text.as_str()=="Please clarify")
+        );
+        assert_eq!(controller.core.active_turn(), Some(&active));
+        for retry in [early, queued] {
+            assert_eq!(
+                controller.ingest(retry, timestamp()).unwrap().0.disposition,
+                AcknowledgementDisposition::Duplicate
+            );
+        }
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(controller.driver.dispatched.len(), 4);
+    }
+
+    #[test]
     fn cancelling_queued_work_releases_only_that_jobs_ingress() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
@@ -7008,7 +7125,7 @@ mod tests {
                     "progress-queued",
                     InboundAction::message(
                         Some(BoundedText::new("continue later").unwrap()),
-                        vec![],
+                        vec![crate::InboundAttachment::text_fixture()],
                     )
                     .unwrap(),
                 ),
@@ -7512,7 +7629,7 @@ mod tests {
                     "queued-after-restart",
                     InboundAction::message(
                         Some(BoundedText::new("queued work").unwrap()),
-                        Vec::new(),
+                        vec![crate::InboundAttachment::text_fixture()],
                     )
                     .unwrap(),
                 ),
