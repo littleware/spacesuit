@@ -15,6 +15,19 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T019 Slack follow-up delivery
+
+Keep ordinary text as authenticated message input. Reuse the existing
+expected-turn steer and stable client message identity when an active turn is
+known. Persist its exact target before dispatch. Fail visibly on an ambiguous
+or stale submission and never replay it into a successor. Existing pending
+Hub work keeps its recorded disposition. At idle use the existing start/resume
+path. A text-command message selects native queue admission on the exact bound
+thread. Use the official `thread/queue/add` operation and verify the returned
+client identity. Codex owns subsequent editing, deletion and execution.
+Use the existing driver, journal and transcript projection. No new store,
+process, dependency, or scheduling loop is required.
+
 ## T019 continuous recovery and question resolution
 
 Give the existing Radio adapter and service a resumable page result. Keep

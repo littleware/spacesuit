@@ -825,9 +825,11 @@
           "then": {
             "properties": {
               "actionSource": {
-                "const": "ordinary-message"
+                "enum": ["ordinary-message", "text-command"]
               }
             },
+            "if": { "properties": { "actionSource": { "const": "text-command" } } },
+            "then": { "properties": { "action": { "required": ["text"], "not": { "required": ["attachments"] } } } },
             "not": {
               "required": [
                 "interactionCorrelationRef"

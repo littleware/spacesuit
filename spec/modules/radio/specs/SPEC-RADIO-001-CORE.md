@@ -170,9 +170,8 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
    shell, or accept lifecycle requests. No direct Docker exec, engine socket,
    sidecar provider relay, or second app-server participates.
 9. Serialize Radio-local commands, events, and interactions for each writable
-    Codex thread under one fenced Radio lease. While a turn runs, ordinary
-    messages queue as later turns; only typed steer or interrupt targets the
-    exact active turn. Admit an official-client or Radio read/resume against the
+    Codex thread under one fenced Radio lease. During an active turn, ordinary owner text steers its exact generation.
+    Explicitly queued text goes directly to the native shared pending list. Admit an official-client or Radio read/resume against the
     exact thread without requiring another client to disconnect, without a
     client-ownership lock, and without waiting for an active turn or pending
     request to finish. The authoritative app-server may keep several clients

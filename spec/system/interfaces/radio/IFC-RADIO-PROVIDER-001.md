@@ -125,7 +125,8 @@ foreign collision fails visibly. Provider message envelope versions are unchange
 - INV-4: Conversation work selects exactly one closed action: `message`,
   `status`, `new-thread`, `fork-thread`, `archive-thread`, `delete-thread`,
   `list-models`, `set-model`, `set-effort`, `steer`, `interrupt`, `cancel`,
-  `inner-approval-response`, or `request-user-input-response`. New-thread
+  `inner-approval-response`, or `request-user-input-response`. A text-command `message` with text alone selects explicit native queue
+  admission. An ordinary-message `message` selects default delivery. New-thread
   carries text, set-model carries modelId and set-effort carries effort.
   Resume and environment lifecycle use the separate Hub interaction family,
   because they must be resolved before an attached execution route exists.

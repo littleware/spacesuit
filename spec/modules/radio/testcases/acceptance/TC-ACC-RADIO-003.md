@@ -69,7 +69,11 @@ Race distinct Slack and Desktop answers to one open asynchronous question.
 When both are accepted, compare both native item identities, order and text
 with the Slack transcript. Reobserve those items after restart. Verify one
 card closure, unchanged siblings and zero additional messages on exact retry.
-Verify ordinary replies still queue and a question-shaped assistant text alone
+Send an ordinary status question while a turn runs. Verify its user item
+precedes that turn’s final report in Slack and Desktop. Submit explicit queue
+input during the same turn. Verify Desktop sees the pending entry and its
+edited text runs once in a later turn. Delete another pending entry and verify
+it stays deleted across reconnection. Question-shaped assistant prose alone
 creates no actionable question.
 
 ## Recovery of a large native chat

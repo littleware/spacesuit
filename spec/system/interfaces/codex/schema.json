@@ -737,6 +737,15 @@
         "effort": { "$ref": "#/$defs/Id" }
       }
     },
+    "QueueMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "queue-message" },
+        "text": { "$ref": "#/$defs/BoundedText" }
+      }
+    },
     "SteerTurn": {
       "type": "object",
       "additionalProperties": false,
@@ -811,6 +820,7 @@
         { "$ref": "#/$defs/ListModels" },
         { "$ref": "#/$defs/SetModel" },
         { "$ref": "#/$defs/SetEffort" },
+        { "$ref": "#/$defs/QueueMessage" },
         { "$ref": "#/$defs/SteerTurn" },
         { "$ref": "#/$defs/InterruptTurn" },
         { "$ref": "#/$defs/ResolveInnerApproval" },
@@ -1089,6 +1099,12 @@
     },
     "DriverEvent": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "queue-accepted" } }
+        },
         {
           "type": "object",
           "additionalProperties": false,
