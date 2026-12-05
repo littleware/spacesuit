@@ -28,7 +28,7 @@ requirements_impacted:
 - NFR-PLATFORM-PRIV-002
 - NFR-PLATFORM-REL-003
 - NFR-PLATFORM-SEC-003
-use_cases_impacted: [UC-MISSION-CONTROL-001]
+use_cases_impacted: [UC-MISSION-CONTROL-001, UC-RADIO-001]
 requires_arb_review: true
 security_sensitive: true
 ---
@@ -843,6 +843,8 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- UC-RADIO-001 follows the active turn and shares the native Codex pending list.
 
 - Long-lived delivery updates FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL,
   SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL

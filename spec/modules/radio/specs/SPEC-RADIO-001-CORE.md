@@ -34,7 +34,9 @@ turn, item and lossless text-part identities for stable provider delivery IDs.
 The existing journal retains only those IDs/content digests; the existing
 outbox retains pending bodies. Commit delivery checkpoints with staged output,
 recover orphan metadata, and order retries by the saved message sequence.
-Native client IDs matching Radio jobs suppress only those input echoes.
+Native client IDs matching Radio jobs suppress input echoes. An explicit
+queue request is separate from the eventual native user message. Project
+that message in its turn with the text retained by Codex, including edits.
 An entire assistant commentary item first observed with Slack progress off
 receives its ordinary durable part checkpoints without enqueuing a provider
 post. All parts of a final answer are delivered. The existing digest and
