@@ -201,10 +201,12 @@ environment's state or each get a fresh one and can ask each other questions
 in Slack. The benefits follow picking up work anywhere with the choice between
 another task in the same environment and a fresh environment that starts from
 the project's selected source, and with collaboration in which agents agree on
-an interface and implement it in their own workspaces. The workstation benefit
-names the owner's personal Codex instructions, copied at local launch or
-reconnect, and selected skills, and the architecture section names the
-environment-private Docker engine. The amendment changes no runtime behavior,
+an interface and implement it in their own workspaces. A benefit next to that
+choice presents the environment-private Docker engine on Docker Desktop for
+building and running containers, shared by the tasks in its environment, and
+the architecture section names it as the alternative to broad host-engine
+access. The workstation benefit names the owner's personal Codex instructions,
+copied at local launch or reconnect, and selected skills. The amendment changes no runtime behavior,
 requirement, interface version, platform support, or gate verdict. A hosted
 offering stays out of the README until its acceptance evidence exists.
 

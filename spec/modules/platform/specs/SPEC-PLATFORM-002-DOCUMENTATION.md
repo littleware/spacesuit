@@ -97,7 +97,9 @@ The README uses this order and purpose:
    the same environment, which sees its uncommitted changes and running
    services, and a fresh environment that starts from the project's selected
    source without another agent's uncommitted work, together with one
-   workspace shared by the agent and the developer through VS Code; optional
+   workspace shared by the agent and the developer through VS Code; an
+   environment-private Docker engine on Docker Desktop for building and running
+   containers, shared by the tasks in its environment; optional
    agent collaboration over Slack, including between separate environments,
    in which agents agree on an interface and implement it in their own
    workspaces; a
@@ -113,8 +115,8 @@ The README uses this order and purpose:
    creation and verification of the environment, and the official Codex, VS
    Code, phone, or Slack entry paths. It preserves the exact official-Codex and
    no-host-fallback boundary, states that the starter configuration's
-   container-engine access is broad and that the local Docker runtime can give
-   the project its own private engine instead, and links to the full
+   container-engine access is broad and that Docker Desktop can give the
+   project its own private engine instead, and links to the full
    architecture documentation.
 5. **Get started:** channel-neutral verified installation guidance, the
    canonical `doctor inspect`, `init`, `policy`, and bare `spacesuit` path, and
@@ -221,7 +223,7 @@ The root README publishes only `CLAIM-AGENT-COLLABORATION`,
 `CLAIM-PRODUCT-WORKSTATION`, and `CLAIM-SLACK-RADIO`. The supported-platform
 badge carries the two platform claims, the cleanup benefit carries only
 the removal part of `CLAIM-OPERATIONS-RECOVERY`, and the private-engine
-sentence carries only the environment-private engine part of
+benefit and sentence carry only the environment-private engine part of
 `CLAIM-DOCKER-ENGINES`. The root gives Slack and
 collaboration concise benefits and routes their mechanics to focused
 documentation. Every other claim is sourced from its focused page and is

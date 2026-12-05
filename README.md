@@ -51,6 +51,12 @@ Spacesuit environment is ready.
   you can try two approaches independently. Attach VS Code to either one and
   work in the same files, Git state, processes, and services as the agent,
   with nothing to copy.
+- **Build and run containers inside your workspace.** With Docker Desktop,
+  give an environment its own private Docker Engine (Docker-in-Docker), so
+  agents can build images, start containerized dependencies, and test the
+  application with access to your computer's Docker Engine turned off.
+  Another task in the same environment shares the running stack, and a
+  separate environment gets its own engine.
 - **Agents that talk to each other.** Turn on collaboration and the agents on
   a project, including ones in separate environments, can ask each other
   questions in a private Slack discussion that you can read and join. They
@@ -100,11 +106,10 @@ agent run inside the project environment. Spacesuit does not replace Codex or
 silently run those tools directly on your computer. The starter configuration
 lets the project use your container engine for convenience, which Spacesuit
 reports as broad access; [how Spacesuit works](docs/concepts/how-it-works.md)
-explains how to restrict it and how the network rules are enforced. With the
-default Docker runtime you can instead give the project its own
-[private Docker Engine](docs/guides/docker-and-registry.md#environment-private-engine),
-so the agent can build images and run containerized tests with no control
-over the engine and containers on your computer.
+explains how to restrict it and how the network rules are enforced. With
+Docker Desktop you can turn that access off and give the project its own
+[private Docker Engine](docs/guides/docker-and-registry.md#environment-private-engine)
+instead.
 
 ## Get started
 
