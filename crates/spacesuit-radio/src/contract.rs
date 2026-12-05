@@ -940,6 +940,8 @@ pub enum InboundAction {
 #[serde(rename_all = "kebab-case")]
 pub enum ActionKind {
     Message,
+    FollowUp,
+    QueueMessage,
     NewThread,
     ForkThread,
     Status,
@@ -1286,9 +1288,7 @@ impl ProviderInboundEnvelope {
             ActionSource::OrdinaryMessage => {
                 matches!(self.action, InboundAction::Message { .. }) && !correlated
             }
-            ActionSource::TextCommand => {
-                !matches!(self.action, InboundAction::Message { .. }) && !correlated
-            }
+            ActionSource::TextCommand => self.action.attachments().is_empty() && !correlated,
             ActionSource::HubAuthoredInteraction => {
                 !matches!(self.action, InboundAction::Message { .. }) && correlated
             }

@@ -2033,6 +2033,7 @@ impl NativeCodexDriver {
             DriverCommand::ListModels => vec![self.list_models(&envelope)?],
             DriverCommand::SetModel { model_id } => vec![self.set_model(&envelope, model_id)?],
             DriverCommand::SetEffort { effort } => vec![self.set_effort(&envelope, effort)?],
+            DriverCommand::QueueMessage { text } => vec![self.queue_message(&envelope, text)?],
             DriverCommand::SteerTurn { target, text } => {
                 vec![self.steer(&envelope.command_id, target, text)?]
             }
@@ -3438,6 +3439,46 @@ impl NativeCodexDriver {
             input.push(json!({ "type": "text", "text": BoundedText::new(note)?.as_str() }));
         }
         Ok(input)
+    }
+
+    fn queue_message(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+        text: &BoundedText,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread, generation) = Self::bound_thread(envelope)?;
+        let response = self.request(
+            "thread/queue/add",
+            json!({
+                "threadId": thread.as_str(),
+                "clientUserMessageId": envelope.command_id.as_str(),
+                "input": [{"type": "text", "text": text.as_str()}]
+            }),
+        )?;
+        if response
+            .pointer("/queuedSubmission/clientUserMessageId")
+            .and_then(Value::as_str)
+            != Some(envelope.command_id.as_str())
+            || response
+                .pointer("/queuedSubmission/id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "Codex did not confirm the queued follow-up identity",
+            ));
+        }
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread,
+            generation,
+            DriverEvent::QueueAccepted,
+            now(),
+        )
     }
 
     fn steer(

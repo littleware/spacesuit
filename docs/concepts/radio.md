@@ -58,8 +58,8 @@ work; reactions and messages from other users or bots never become commands.
 
 An authorized top-level message in a registered project channel starts a new
 Codex thread; an ordinary reply resumes that exact thread.
-If a turn is already running, the message queues as the next turn unless the
-owner explicitly selects the steer action. Fixed controller-authored Steer and
+If a turn is running, ordinary text steers it immediately. To schedule a later
+turn, use `@spacesuit queue <text>`. Codex shares that pending item with Desktop. Fixed controller-authored Steer and
 Interrupt controls target the exact active turn; Steer opens a bounded text
 modal and Interrupt accepts no caller text. The Hub controller renders native
 inner approvals as signed Block Kit actions and G1R-accepted experimental

@@ -268,8 +268,10 @@ opens a text field. The answer appears in the same Codex Desktop chat while
 the turn is running. Answering in either client closes that question in both.
 If Codex asks several questions, each has its own card.
 
-While a turn is active, ordinary new messages queue in accepted local order.
-They are never injected into a running terminal process. Fixed
+While a turn is active, send an ordinary text reply to speak to Codex immediately.
+To save text for a later turn, mention the app and type `queue` followed by your
+message. It appears in Desktop’s pending list, where you can edit or remove it.
+Replies with files go through attachment staging and begin a later turn. Fixed
 controller-authored Steer and Interrupt controls target only the exact active
 turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
@@ -482,6 +484,7 @@ lowercase command:
 @spacesuit status
 @spacesuit /status
 @spacesuit steer Focus on the database transaction boundary.
+@spacesuit queue Summarize the test results in the next turn.
 @spacesuit interrupt
 @spacesuit cancel radio-job-01J...
 ```
