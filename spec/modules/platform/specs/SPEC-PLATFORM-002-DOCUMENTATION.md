@@ -95,12 +95,15 @@ The README uses this order and purpose:
    an approval, without a public endpoint, VPN, port forwarding, or Spacesuit
    cloud service. The other benefits are the choice between another task in
    the same environment, which sees its uncommitted changes and running
-   services, and a fresh environment with its own checkout, together with one
+   services, and a fresh environment that starts from the project's selected
+   source without another agent's uncommitted work, together with one
    workspace shared by the agent and the developer through VS Code; optional
    agent collaboration over Slack, including between separate environments,
-   that settles decisions while each agent keeps its own code changes; a
+   in which agents agree on an interface and implement it in their own
+   workspaces; a
    workstation built for the project, carrying the owner's personal Codex
-   instructions and selected skills; owner-set outside access; and cleanup by
+   instructions from local launch or reconnect and selected skills; owner-set
+   outside access; and cleanup by
    removing the environment.
 3. **What carries across interfaces:** the same workspace; the same Codex
    thread, never rebuilt from Slack history or replayed prompts and without a

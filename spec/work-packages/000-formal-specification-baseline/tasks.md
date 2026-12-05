@@ -309,7 +309,7 @@ base-image build failure; neither full specification tooling nor release accepta
   - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
   - Tests: ["TC-ACC-PLATFORM-002"]
 - Steps:
-  1. Add the choice between another task in the same environment and a fresh environment to the introduction and benefits, state that collaborating agents keep their own code changes, name personal instructions and selected skills, and name the environment-private Docker engine.
+  1. Add the choice between another task in the same environment and a fresh environment to the introduction and benefits, state that collaborating agents agree on an interface and implement it in their own workspaces, name personal instructions and selected skills, and name the environment-private Docker engine.
   2. Amend the README rules, publish the private-engine part of `CLAIM-DOCKER-ENGINES`, and recompute `contentRevision`.
   3. Run the manifest schema, digest, revision, punctuation, and link checks.
 - Definition of done:

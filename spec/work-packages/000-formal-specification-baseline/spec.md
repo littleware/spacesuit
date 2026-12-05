@@ -199,10 +199,11 @@ The owner asked the README to show why a developer would start Spacesuit, not
 only that it starts. The quick introduction says that agents can share one
 environment's state or each get a fresh one and can ask each other questions
 in Slack. The benefits follow picking up work anywhere with the choice between
-another task in the same environment and a fresh environment, and with
-collaboration that settles decisions while each agent keeps its own code
-changes. The workstation benefit names the owner's personal Codex
-instructions and selected skills, and the architecture section names the
+another task in the same environment and a fresh environment that starts from
+the project's selected source, and with collaboration in which agents agree on
+an interface and implement it in their own workspaces. The workstation benefit
+names the owner's personal Codex instructions, copied at local launch or
+reconnect, and selected skills, and the architecture section names the
 environment-private Docker engine. The amendment changes no runtime behavior,
 requirement, interface version, platform support, or gate verdict. A hosted
 offering stays out of the README until its acceptance evidence exists.

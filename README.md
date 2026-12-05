@@ -46,20 +46,23 @@ Spacesuit environment is ready.
 - **Share a workspace, or keep agents apart.** Start another task in the
   same environment and the new agent sees the first one's uncommitted
   changes, running services, and test data, so it can work on a bug exactly
-  as it is. Start a fresh environment instead and each agent gets its own
-  checkout, so two approaches do not overwrite each other. Attach VS Code to
-  either one and work in the same files, Git state, processes, and services
-  as the agent, with nothing to copy.
+  as it is. Start a fresh environment instead and it begins from the
+  project's selected source, without another agent's uncommitted work, so
+  you can try two approaches independently. Attach VS Code to either one and
+  work in the same files, Git state, processes, and services as the agent,
+  with nothing to copy.
 - **Agents that talk to each other.** Turn on collaboration and the agents on
   a project, including ones in separate environments, can ask each other
   questions in a private Slack discussion that you can read and join. They
-  can settle a decision together while each keeps its own code changes.
+  can agree on an interface there, then implement it in their own
+  workspaces.
 - **Built for your project.** Give the agent the repository, compilers,
   language servers, browsers, databases, services, tests, instructions,
   skills, and MCP servers the project needs. Your personal `AGENTS.md`
-  instructions come along, and you can add your own skills or a team's
-  skills pinned to an exact Git revision. The environment is defined with the
-  project, so every new one starts the same way.
+  instructions come along when you launch or reconnect locally, and you can
+  add your own skills or a team's skills pinned to an exact Git revision. The
+  environment is defined with the project, so every new one starts the same
+  way.
 - **You set the rules.** Host files, credentials, network routes, ports,
   container engines, devices, and external targets are available only when
   you allow them, and `spacesuit policy` shows exactly what the environment
