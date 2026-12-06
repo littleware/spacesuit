@@ -1392,6 +1392,10 @@ impl Drop for HubSlackRoutePort {
 
 #[cfg(unix)]
 impl RadioProviderPort for HubSlackRoutePort {
+    fn history_cutover(&self, observed_at: &RadioTimestamp) -> Result<RadioTimestamp, RadioError> {
+        self.shared.borrow().connection.history_cutover(observed_at)
+    }
+
     fn capabilities(
         &mut self,
         provider: &crate::ProviderIdentity,
@@ -1407,12 +1411,14 @@ impl RadioProviderPort for HubSlackRoutePort {
         binding: &crate::ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         observed_at: RadioTimestamp,
+        until: &RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
         self.validate_binding(binding)?;
         self.shared.borrow_mut().connection.reconcile_history_page(
             binding,
             watermark,
             observed_at,
+            until,
             self.input_after.as_ref(),
             &mut self.history_walk,
         )
@@ -3787,6 +3793,11 @@ impl HubLiveSlack {
             let router = connect_hub_slack_router(&runtime.state, &config.secrets_root, &id)?;
             (id, router)
         };
+        router
+            .shared
+            .borrow_mut()
+            .connection
+            .use_reply_quota(&config.state_root)?;
         let runtime_controller = RuntimeControllerWorker::start(config.runtime_controller.clone())?;
         Ok(Some(Self {
             provider_registration_id,
@@ -3931,10 +3942,10 @@ impl HubLiveSlack {
         )?;
         match routed {
             HubSlackPumpStep::Disconnected => {
-                for route in self.services.values_mut() {
-                    route.service.begin_catch_up();
-                }
                 self.router.reconnect()?;
+                for route in self.services.values_mut() {
+                    route.service.begin_catch_up(&observed_at)?;
+                }
             }
             HubSlackPumpStep::AppHomeOpened { request } => {
                 match authorize_slack_app_home(

@@ -770,6 +770,33 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(())
     }
 
+    pub(crate) fn start_history_interval(
+        &mut self,
+        until: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if self.core.history_until.is_none() {
+            let mut next = self.core.clone();
+            next.history_until = Some(until);
+            self.state_store.write(&next)?;
+            self.core = next;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish_history_interval(
+        &mut self,
+        watermark: Option<ProviderWatermark>,
+        observed_at: RadioTimestamp,
+        next_until: Option<RadioTimestamp>,
+    ) -> Result<(), RadioError> {
+        let mut next = self.core.clone();
+        next.complete_history_reconciliation(watermark, observed_at)?;
+        next.history_until = next_until;
+        self.state_store.write(&next)?;
+        self.core = next;
+        Ok(())
+    }
+
     pub fn record_history_gap(&mut self, observed_at: RadioTimestamp) -> Result<(), RadioError> {
         let mut next = self.core.clone();
         next.record_history_gap(observed_at);

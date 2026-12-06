@@ -42,7 +42,7 @@ use crate::{
     ProviderReconciliation, ProviderRoute, ProviderWatermark, RadioError, RadioErrorCode, RadioId,
     RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind, escape_slack_text,
     parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_hub_resume,
-    parse_slack_message, validate_slack_scopes,
+    parse_slack_message,
 };
 
 const SLACK_API_ROOT: &str = "https://slack.com/api";
@@ -567,6 +567,7 @@ pub struct SlackTransport {
     agent: ureq::Agent,
     file_agent: ureq::Agent,
     credentials: std::sync::Arc<SlackCredentials>,
+    reply_cooldown: Option<crate::store::SlackReplyCooldown>,
     #[cfg(test)]
     test_api_root: Option<String>,
 }
@@ -577,9 +578,12 @@ pub struct SlackConnection {
     identity: SlackAuthIdentity,
     application_id: Option<RadioId>,
     accepted_capabilities: Option<crate::AcceptedProviderCapabilities>,
+    // Upper end of Slack's HTTP Date second, advanced with monotonic time.
+    provider_clock: Option<(jiff::Timestamp, Instant)>,
 }
 
 struct SlackApiResponse {
+    server_date: Option<jiff::Timestamp>,
     value: Value,
     granted_scopes: BTreeSet<String>,
     retry_after_seconds: Option<u64>,
@@ -876,6 +880,35 @@ pub enum SlackRouteReceive {
 }
 
 impl SlackTransport {
+    pub(crate) fn use_reply_quota(&mut self, root: &std::path::Path, team: &str, app: &str) {
+        self.reply_cooldown = Some(crate::store::SlackReplyCooldown::new(root, team, app));
+    }
+
+    fn admit_reply_read(&self, method: &str) -> Result<(), RadioError> {
+        if method == "conversations.replies"
+            && let Some(quota) = &self.reply_cooldown
+        {
+            let remaining = quota.remaining(None)?;
+            if remaining > 0 {
+                return Err(rate_limit_error(
+                    "Slack requested a pause before reading replies",
+                    Some(remaining),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn persist_reply_limit(&self, method: &str, error: &RadioError) -> Result<(), RadioError> {
+        if method == "conversations.replies"
+            && error.code == RadioErrorCode::ProviderRateLimit
+            && let Some(quota) = &self.reply_cooldown
+        {
+            quota.remaining(Some(error.retry_after_seconds().unwrap_or(1)))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn for_collaboration(credentials: SlackCredentials) -> Self {
         let mut transport = Self::new(credentials);
         transport.agent = ureq::Agent::config_builder()
@@ -902,33 +935,45 @@ impl SlackTransport {
         ),
     > {
         use spacesuit_collaboration_protocol::communication::Submission;
-        let response = self.call_raw_classified(
-            method,
-            &self.credentials.bot_token,
-            body,
-            Some(timeout.min(Duration::from_secs(5))),
-            86_400,
-        )?;
-        ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)
-            .map_err(|error| (error, Submission::Possible))?;
-        // Preserve successful native coordinates even when Slack warns about
-        // metadata. The scoped adapter reports a confirmed partial publication.
-        if response.value.get("ok").and_then(Value::as_bool) == Some(true) {
-            Ok(response.value)
-        } else {
-            validate_api_response(method, response.value, response.retry_after_seconds).map_err(
-                |error| {
-                    let submission = match error.code {
-                        RadioErrorCode::ProviderRateLimit => Submission::NotSubmitted,
-                        RadioErrorCode::ProviderUnauthorized | RadioErrorCode::Malformed => {
-                            Submission::Rejected
-                        }
-                        _ => Submission::Possible,
-                    };
-                    (error, submission)
-                },
-            )
+        self.admit_reply_read(method)
+            .map_err(|e| (e, Submission::NotSubmitted))?;
+        let result =
+            (|| {
+                let response = self.call_raw_classified(
+                    method,
+                    &self.credentials.bot_token,
+                    body,
+                    Some(timeout.min(Duration::from_secs(5))),
+                    if method == "conversations.replies" {
+                        u64::MAX
+                    } else {
+                        86_400
+                    },
+                )?;
+                ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)
+                    .map_err(|error| (error, Submission::Possible))?;
+                // Preserve successful native coordinates even when Slack warns about
+                // metadata. The scoped adapter reports a confirmed partial publication.
+                if response.value.get("ok").and_then(Value::as_bool) == Some(true) {
+                    Ok(response.value)
+                } else {
+                    validate_api_response(method, response.value, response.retry_after_seconds)
+                        .map_err(|error| {
+                            let submission = match error.code {
+                                RadioErrorCode::ProviderRateLimit => Submission::NotSubmitted,
+                                RadioErrorCode::ProviderUnauthorized
+                                | RadioErrorCode::Malformed => Submission::Rejected,
+                                _ => Submission::Possible,
+                            };
+                            (error, submission)
+                        })
+                }
+            })();
+        if let Err((error, _)) = &result {
+            self.persist_reply_limit(method, error)
+                .map_err(|e| (e, Submission::NotSubmitted))?;
         }
+        result
     }
 
     #[must_use]
@@ -946,19 +991,33 @@ impl SlackTransport {
                 .build()
                 .into(),
             credentials: std::sync::Arc::new(credentials),
+            reply_cooldown: None,
             #[cfg(test)]
             test_api_root: None,
         }
     }
 
     pub fn probe_bot(&self) -> Result<SlackAuthIdentity, RadioError> {
+        self.probe_bot_with_clock().map(|(identity, _)| identity)
+    }
+
+    fn probe_bot_with_clock(
+        &self,
+    ) -> Result<(SlackAuthIdentity, (jiff::Timestamp, Instant)), RadioError> {
+        let started = Instant::now();
         let response = self.call_bot("auth.test", &json!({}))?;
         ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)?;
-        Ok(SlackAuthIdentity {
-            team_id: json_id(&response.value, "/team_id")?,
-            bot_user_id: json_id(&response.value, "/user_id")?,
-            bot_id: json_id(&response.value, "/bot_id")?,
-        })
+        let date = response
+            .server_date
+            .ok_or_else(|| malformed_provider("Slack authentication has no valid server time"))?;
+        Ok((
+            SlackAuthIdentity {
+                team_id: json_id(&response.value, "/team_id")?,
+                bot_user_id: json_id(&response.value, "/user_id")?,
+                bot_id: json_id(&response.value, "/bot_id")?,
+            },
+            (date, started),
+        ))
     }
 
     pub fn connect_socket(&self) -> Result<SlackSocket, RadioError> {
@@ -968,18 +1027,9 @@ impl SlackTransport {
     }
 
     pub fn connect(self) -> Result<SlackConnection, RadioError> {
-        let bot = self.call_bot("auth.test", &json!({}))?;
+        let (identity, clock) = self.probe_bot_with_clock()?;
         let app = self.call_app("apps.connections.open", &json!({}))?;
-        validate_slack_scopes(
-            app.granted_scopes.iter().map(String::as_str),
-            bot.granted_scopes.iter().map(String::as_str),
-            std::iter::empty(),
-        )?;
-        let identity = SlackAuthIdentity {
-            team_id: json_id(&bot.value, "/team_id")?,
-            bot_user_id: json_id(&bot.value, "/user_id")?,
-            bot_id: json_id(&bot.value, "/bot_id")?,
-        };
+        ensure_scope_equality(&app.granted_scopes, &APP_TOKEN_SCOPES)?;
         let mut socket = socket_from_open_response(&app.value)?;
         let application_id = authenticate_socket_application(&mut socket)?;
         Ok(SlackConnection {
@@ -988,6 +1038,7 @@ impl SlackTransport {
             identity,
             application_id: Some(application_id),
             accepted_capabilities: None,
+            provider_clock: Some(clock),
         })
     }
 
@@ -1418,6 +1469,7 @@ impl SlackTransport {
             .read_json()
             .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
         Ok(SlackApiResponse {
+            server_date: None,
             value: validate_api_response(method, value, retry_after_seconds)?,
             granted_scopes,
             retry_after_seconds,
@@ -1429,11 +1481,18 @@ impl SlackTransport {
         method: &'static str,
         body: &Value,
     ) -> Result<SlackApiResponse, RadioError> {
-        let mut response = self.call_history_raw(method, &self.credentials.bot_token, body)?;
-        ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)?;
-        response.value =
-            validate_history_api_response(response.value, response.retry_after_seconds)?;
-        Ok(response)
+        self.admit_reply_read(method)?;
+        let result = (|| {
+            let mut response = self.call_history_raw(method, &self.credentials.bot_token, body)?;
+            ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)?;
+            response.value =
+                validate_history_api_response(response.value, response.retry_after_seconds)?;
+            Ok(response)
+        })();
+        if let Err(error) = &result {
+            self.persist_reply_limit(method, error)?;
+        }
+        result
     }
 
     fn call_history_raw(
@@ -1482,12 +1541,21 @@ impl SlackTransport {
             .query("oldest", oldest)
             .query("inclusive", if inclusive { "true" } else { "false" })
             .query("limit", &limit);
+        if let Some(latest) = object.get("latest").and_then(Value::as_str) {
+            request = request.query("latest", latest);
+        }
         if let Some(cursor) = cursor {
             request = request.query("cursor", cursor);
         }
         let mut response = request.call().map_err(map_http_error)?;
-        validate_http_status(&response)?;
-        let retry_after_seconds = retry_after_seconds(&response)?;
+        let retry_after_seconds = parse_retry_after_with_limit(
+            response
+                .headers()
+                .get("retry-after")
+                .and_then(|header| header.to_str().ok()),
+            u64::MAX,
+        )?;
+        validate_http_status_code(response.status().as_u16(), retry_after_seconds)?;
         let granted_scopes = response
             .headers()
             .get("x-oauth-scopes")
@@ -1516,6 +1584,7 @@ impl SlackTransport {
         let value = serde_json::from_slice(&bytes)
             .map_err(|_| malformed_provider("Slack history response is not JSON"))?;
         Ok(SlackApiResponse {
+            server_date: None,
             value,
             granted_scopes,
             retry_after_seconds,
@@ -1648,6 +1717,16 @@ impl SlackTransport {
                     )
                 })
                 .and_then(parse_scope_header)?;
+            let server_date = if method == "auth.test" {
+                response
+                    .headers()
+                    .get("date")
+                    .and_then(|header| header.to_str().ok())
+                    .and_then(|date| jiff::fmt::rfc2822::parse(date).ok())
+                    .map(|date| date.timestamp())
+            } else {
+                None
+            };
             let value: Value = response
                 .body_mut()
                 .with_config()
@@ -1655,6 +1734,7 @@ impl SlackTransport {
                 .read_json()
                 .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
             Ok(SlackApiResponse {
+                server_date,
                 value,
                 granted_scopes,
                 retry_after_seconds,
@@ -2769,6 +2849,7 @@ impl SlackConnection {
         Self {
             transport: SlackTransport {
                 test_api_root: None,
+                reply_cooldown: None,
                 agent: agent.clone(),
                 file_agent: agent,
                 credentials: SlackCredentials::new(
@@ -2788,6 +2869,7 @@ impl SlackConnection {
             identity,
             application_id: Some(application_id),
             accepted_capabilities: None,
+            provider_clock: None,
         }
     }
 
@@ -2800,7 +2882,7 @@ impl SlackConnection {
     /// exact installed Slack identity. Socket URLs are intentionally
     /// short-lived and never become durable controller state.
     pub fn reconnect(&mut self) -> Result<(), RadioError> {
-        let identity = self.transport.probe_bot()?;
+        let (identity, clock) = self.transport.probe_bot_with_clock()?;
         if identity != self.identity {
             return Err(provider_error(
                 RadioErrorCode::Identity,
@@ -2818,7 +2900,46 @@ impl SlackConnection {
             ));
         }
         self.socket = socket;
+        self.provider_clock = Some(clock);
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transport_for_test_quota(
+        &mut self,
+        root: &std::path::Path,
+        team: &str,
+        app: &str,
+    ) {
+        self.transport.use_reply_quota(root, team, app);
+    }
+
+    pub(crate) fn use_reply_quota(&mut self, root: &std::path::Path) -> Result<(), RadioError> {
+        let app = self
+            .application_id
+            .as_ref()
+            .ok_or_else(|| malformed_provider("Slack application is unverified"))?;
+        self.transport
+            .use_reply_quota(root, self.identity.team_id.as_str(), app.as_str());
+        Ok(())
+    }
+
+    pub(crate) fn history_cutover(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Result<RadioTimestamp, RadioError> {
+        let Some((date, started)) = self.provider_clock else {
+            // Only the local test connection uses an injected provider clock.
+            return Ok(observed_at.clone());
+        };
+        // HTTP Date has one-second resolution. Include the whole second and
+        // the request round trip, so a fast Slack clock cannot hide offline input.
+        let upper = date
+            .checked_add(started.elapsed() + Duration::from_secs(1))
+            .map_err(|_| {
+                malformed_provider("Slack recovery time is outside the supported range")
+            })?;
+        RadioTimestamp::new(upper.to_string())
     }
 
     /// Read and validate a single chronological prefix. Busy threads yield to
@@ -2828,6 +2949,7 @@ impl SlackConnection {
         binding: &ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         received_at: RadioTimestamp,
+        until: &RadioTimestamp,
         input_after: Option<&RadioTimestamp>,
         walk: &mut SlackHistoryWalk,
     ) -> Result<ProviderReconciliation, RadioError> {
@@ -2840,11 +2962,13 @@ impl SlackConnection {
                 ..Default::default()
             };
         }
+        let end = until.instant().max(slack_timestamp(anchor)?.instant());
+        let latest = format!("{}.{:06}", end.as_second(), end.subsec_microsecond());
         let mut limit = SLACK_HISTORY_PAGE_LIMIT;
         let mut response = loop {
             let mut request = json!({
                 "channel": binding.conversation_id, "ts": binding.provider_thread_id,
-                "oldest": anchor, "inclusive": true, "limit": limit,
+                "oldest": anchor, "latest": latest, "inclusive": true, "limit": limit,
             });
             if let Some(cursor) = &walk.cursor {
                 request["cursor"] = json!(cursor);
@@ -2904,6 +3028,14 @@ impl SlackConnection {
             return Err(malformed_provider(
                 "Slack history page contains excess replies or a misplaced parent",
             ));
+        }
+        for reply in replies {
+            let stamp = slack_timestamp(&json_id(reply, "/ts")?)?.instant();
+            if stamp > end {
+                return Err(malformed_provider(
+                    "Slack returned a reply beyond the requested interval",
+                ));
+            }
         }
         if has_parent {
             let parent = rows[0].as_object_mut().expect("parent has a ts field");
@@ -8667,7 +8799,12 @@ pub(crate) fn project_setup_test_connection(
                 continue;
             } // Effect happened; reply was lost.
             let body = serde_json::to_vec(&response).unwrap();
-            write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nx-oauth-scopes: {}\r\nRetry-After: 7\r\nConnection: close\r\n\r\n", body.len(), BOT_TOKEN_SCOPES.join(",")).unwrap();
+            let (status, retry_after) = match response.get("test_http_429").and_then(Value::as_u64)
+            {
+                Some(seconds) => ("429 Too Many Requests", seconds),
+                None => ("200 OK", 7),
+            };
+            write!(reader.get_mut(), "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nx-oauth-scopes: {}\r\nRetry-After: {retry_after}\r\nConnection: close\r\n\r\n", body.len(), BOT_TOKEN_SCOPES.join(",")).unwrap();
             reader.get_mut().write_all(&body).unwrap();
         }
         requests
@@ -14654,6 +14791,7 @@ mod tests {
                 &route,
                 Some(&watermark),
                 RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                &RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
                 None,
                 &mut walk,
             )
@@ -14670,6 +14808,7 @@ mod tests {
                 &route,
                 first.as_ref(),
                 RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                &RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
                 None,
                 &mut walk,
             )
@@ -14719,6 +14858,7 @@ mod tests {
                         &route,
                         None,
                         RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                        &RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
                         None,
                         &mut Default::default()
                     )
