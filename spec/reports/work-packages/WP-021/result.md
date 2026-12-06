@@ -58,8 +58,9 @@ also confirmed the existing visible stale-target rejection when that turn
 ended before deferred steering. The successful ordering run kept the target
 active through recovery.
 
-Trusted full validation passed at `827a100` against `c98619d` before
-implementation. Local acceptance at `d94c467` used `cargo fmt --all -- --check`,
+Trusted full validation passed before implementation on the tree published at
+`9b91150` against `c98619d`. Local acceptance on the tree published at
+`294059b` used `cargo fmt --all -- --check`,
 `cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1`
 and `cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings`.
 The workspace suite passed 1,723 tests with 32 ignored. The external gateway
