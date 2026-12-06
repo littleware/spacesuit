@@ -277,6 +277,10 @@ pub struct RadioJob {
 }
 
 impl RadioJob {
+    pub(crate) fn provider_order(&self) -> (jiff::Timestamp, &RadioId) {
+        (self.provider_timestamp.instant(), &self.message_id)
+    }
+
     pub(crate) fn starts_turn(&self) -> bool {
         matches!(
             self.action_kind,
@@ -1539,8 +1543,7 @@ impl RadioCore {
                 .jobs
                 .get(queued_id)
                 .expect("queued Radio job remains in the job map");
-            (job.provider_timestamp.instant(), &job.message_id)
-                < (queued.provider_timestamp.instant(), &queued.message_id)
+            job.provider_order() < queued.provider_order()
         });
         self.queue
             .insert(position.unwrap_or(self.queue.len()), job.job_id.clone());
@@ -3080,10 +3083,7 @@ impl RadioCore {
         self.jobs
             .values()
             .filter(|job| job.state == JobState::Authorized && eligible(job))
-            .min_by(|left, right| {
-                (left.provider_timestamp.instant(), &left.message_id)
-                    .cmp(&(right.provider_timestamp.instant(), &right.message_id))
-            })
+            .min_by(|left, right| left.provider_order().cmp(&right.provider_order()))
             .map(|job| &job.job_id)
     }
 

@@ -1642,8 +1642,23 @@ impl<D: CodexDriverPort> RadioController<D> {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
         while let Some(job_id) = if self.core.workload_admission_open() {
+            // A reply received at idle enters the FIFO. A reply received after
+            // native turn observation already has a steer target. Dispatch
+            // these ordinary replies in the same Slack order across both states.
+            let queued = self
+                .core
+                .queued_job_ids()
+                .next()
+                .and_then(|id| self.core.job(id));
             self.core
-                .next_authorized_driver_job(|job| confirmed(&self.core, job))
+                .next_authorized_driver_job(|job| {
+                    confirmed(&self.core, job)
+                        && !(job.action_kind == crate::ActionKind::FollowUp
+                            && queued.is_some_and(|earlier| {
+                                earlier.action_kind == crate::ActionKind::FollowUp
+                                    && earlier.provider_order() < job.provider_order()
+                            }))
+                })
                 .cloned()
         } else {
             self.core.next_authorized_status_job_id().cloned()
@@ -6746,6 +6761,11 @@ mod tests {
         controller.ingest(early.clone(), timestamp()).unwrap();
         controller.pump(timestamp()).unwrap();
         let active = controller.core.active_turn().unwrap().clone();
+        // A later input sees the active turn while the older input is still queued.
+        let mut later = follow_up("later", "Another update");
+        later.provider_timestamp = RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap();
+        controller.ingest(later, timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
         controller.pump(timestamp()).unwrap();
         let queued = follow_up("three", "<@bot> queue Save this for later");
         controller.ingest(queued.clone(), timestamp()).unwrap();
@@ -6755,16 +6775,19 @@ mod tests {
             .unwrap();
         controller.pump(timestamp()).unwrap();
         let sent = &controller.driver.dispatched;
-        assert_eq!(sent.len(), 4);
+        assert_eq!(sent.len(), 5);
         assert!(matches!(&sent[0].command, DriverCommand::StartTurn { .. }));
         assert!(
             matches!(&sent[1].command, DriverCommand::SteerTurn { target,text } if target.turn_ref==active.turn_ref && text.as_str()=="What is the status?")
         );
         assert!(
-            matches!(&sent[2].command, DriverCommand::QueueMessage {text} if text.as_str()=="Save this for later")
+            matches!(&sent[2].command, DriverCommand::SteerTurn { target,text } if target.turn_ref==active.turn_ref && text.as_str()=="Another update")
         );
         assert!(
-            matches!(&sent[3].command, DriverCommand::SteerTurn {target,text} if target.turn_ref==active.turn_ref && text.as_str()=="Please clarify")
+            matches!(&sent[3].command, DriverCommand::QueueMessage {text} if text.as_str()=="Save this for later")
+        );
+        assert!(
+            matches!(&sent[4].command, DriverCommand::SteerTurn {target,text} if target.turn_ref==active.turn_ref && text.as_str()=="Please clarify")
         );
         assert_eq!(controller.core.active_turn(), Some(&active));
         for retry in [early, queued] {
@@ -6774,7 +6797,7 @@ mod tests {
             );
         }
         controller.pump(timestamp()).unwrap();
-        assert_eq!(controller.driver.dispatched.len(), 4);
+        assert_eq!(controller.driver.dispatched.len(), 5);
     }
 
     #[test]
