@@ -66,6 +66,56 @@ pub(crate) struct SlackHistoryWalk {
     seen_cursors: BTreeSet<String>,
     anchor: Option<Value>,
     oldest: Option<RadioId>,
+    // Some bounded Slack responses contain the newest slice first. Only
+    // timestamps are retained while dividing such a range into ordered reads.
+    subrange_ends: Vec<jiff::Timestamp>,
+    scanned_through: Option<jiff::Timestamp>,
+}
+
+impl SlackHistoryWalk {
+    fn reset_page(&mut self, anchor: &RadioId) {
+        self.oldest = Some(anchor.clone());
+        self.cursor = None;
+        self.seen_cursors.clear();
+        self.anchor = None;
+    }
+
+    fn split_before_newer_page(
+        &mut self,
+        anchor: &RadioId,
+        start: jiff::Timestamp,
+        end: jiff::Timestamp,
+        earliest: jiff::Timestamp,
+    ) -> Result<(), RadioError> {
+        let lower = self
+            .scanned_through
+            .unwrap_or(start)
+            .max(start)
+            .as_microsecond();
+        let upper = end.as_microsecond();
+        // Try the first actual reply once. A quiet thread often fits in two
+        // reads. Halving subsequent subdivisions bounds the stack by the
+        // width of a Slack timestamp, independent of the number of replies.
+        let split = if self.subrange_ends.is_empty()
+            && earliest.as_microsecond() > lower
+            && earliest.as_microsecond() < upper
+        {
+            earliest.as_microsecond()
+        } else {
+            lower.midpoint(upper)
+        };
+        if split <= lower || split >= upper {
+            return Err(malformed_provider(
+                "Slack returned an inconsistent full time range",
+            ));
+        }
+        self.subrange_ends.push(
+            jiff::Timestamp::from_microsecond(split)
+                .map_err(|_| malformed_provider("invalid Slack history range"))?,
+        );
+        self.reset_page(anchor);
+        Ok(())
+    }
 }
 
 const APPROVE_ACTION_ID: &str = "spacesuit_radio_approve";
@@ -2957,12 +3007,14 @@ impl SlackConnection {
             .map(|w| &w.message_id)
             .unwrap_or(&binding.provider_thread_id);
         if walk.oldest.as_ref() != Some(anchor) {
-            *walk = SlackHistoryWalk {
-                oldest: Some(anchor.clone()),
-                ..Default::default()
-            };
+            walk.reset_page(anchor);
         }
-        let end = until.instant().max(slack_timestamp(anchor)?.instant());
+        let start = slack_timestamp(anchor)?.instant();
+        let end = walk
+            .subrange_ends
+            .last()
+            .copied()
+            .unwrap_or_else(|| until.instant().max(start));
         let latest = format!("{}.{:06}", end.as_second(), end.subsec_microsecond());
         let mut limit = SLACK_HISTORY_PAGE_LIMIT;
         let mut response = loop {
@@ -2984,10 +3036,7 @@ impl SlackConnection {
                 Err(error)
                     if error.message() == EXPIRED_HISTORY_CURSOR && walk.cursor.is_some() =>
                 {
-                    *walk = SlackHistoryWalk {
-                        oldest: Some(anchor.clone()),
-                        ..Default::default()
-                    };
+                    walk.reset_page(anchor);
                     return Err(error);
                 }
                 Err(error) if error.code == RadioErrorCode::ProviderGap => {
@@ -3029,13 +3078,27 @@ impl SlackConnection {
                 "Slack history page contains excess replies or a misplaced parent",
             ));
         }
+        let mut earliest = None;
         for reply in replies {
             let stamp = slack_timestamp(&json_id(reply, "/ts")?)?.instant();
-            if stamp > end {
+            earliest = Some(earliest.map_or(stamp, |t: jiff::Timestamp| t.min(stamp)));
+            if stamp < start || stamp > end {
                 return Err(malformed_provider(
                     "Slack returned a reply beyond the requested interval",
                 ));
             }
+        }
+        // Slack may return the parent as metadata on every page. Its presence
+        // alone cannot establish that this is the oldest slice of replies.
+        if more
+            && let Some(first) = earliest
+            && first > start
+        {
+            walk.split_before_newer_page(anchor, start, end, first)?;
+            return Ok(ProviderReconciliation::More {
+                items: Vec::new(),
+                watermark: None,
+            });
         }
         if has_parent {
             let parent = rows[0].as_object_mut().expect("parent has a ts field");
@@ -3077,6 +3140,13 @@ impl SlackConnection {
             input_after,
         )?;
         if !more {
+            if let Some(completed) = walk.subrange_ends.pop()
+                && let ProviderReconciliation::Complete { items, watermark } = result
+            {
+                walk.scanned_through = Some(completed);
+                walk.reset_page(anchor);
+                return Ok(ProviderReconciliation::More { items, watermark });
+            }
             *walk = Default::default();
             return Ok(result);
         }
@@ -3099,7 +3169,7 @@ impl SlackConnection {
             walk.cursor = Some(next);
             walk.anchor = anchor_row;
         } else {
-            *walk = Default::default();
+            walk.reset_page(&boundary.message_id);
         }
         Ok(ProviderReconciliation::More {
             items,
@@ -14833,6 +14903,59 @@ mod tests {
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["oldest"], ts(2));
         assert_eq!(requests[1]["oldest"], ts(limit + 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_history_recovers_the_earliest_prefix_when_slack_returns_newer_replies_first() {
+        let route = binding();
+        let root = route.provider_thread_id.as_str();
+        let stamp = |n| format!("1700000000.{n:06}");
+        let parent =
+            json!({"type":"message","ts":root,"user":"UBOT","bot_id":"B123","text":"root"});
+        let page = |indices: &[u32], more| {
+            let mut rows = vec![parent.clone()];
+            rows.extend(indices.iter().map(|n| {
+                json!({"type":"message", "thread_ts":root,
+                "user":"U123","ts":stamp(n),"text":format!("reply {n}")})
+            }));
+            (
+                "conversations.replies",
+                json!({"ok":true, "messages":rows, "has_more":more}),
+            )
+        };
+        let (mut connection, wire) = super::project_setup_test_connection(vec![
+            page(&[3, 4, 5], true),
+            page(&[2, 3], false),
+            page(&[3, 4, 5], false),
+        ]);
+        let at = |n| super::slack_timestamp(&id(&stamp(n))).unwrap();
+        let mut checkpoint = Some(crate::ProviderWatermark::new(id(&stamp(2)), at(2)));
+        let mut walk = Default::default();
+        let mut seen = vec![];
+        for _ in 0..3 {
+            let result = connection
+                .reconcile_history_page(&route, checkpoint.as_ref(), at(9), &at(9), None, &mut walk)
+                .unwrap();
+            let (items, watermark) = match result {
+                ProviderReconciliation::More { items, watermark }
+                | ProviderReconciliation::Complete { items, watermark } => (items, watermark),
+                ProviderReconciliation::Gap => panic!("retained anchor must be recovered"),
+            };
+            checkpoint = watermark.or(checkpoint);
+            for item in items {
+                let ProviderHistoryItem::Delivery(input) = item else {
+                    panic!("expected text")
+                };
+                seen.push(input.message_id);
+            }
+        }
+        assert_eq!(seen, [id(&stamp(3)), id(&stamp(4)), id(&stamp(5))]);
+        let calls = wire.join().unwrap();
+        for (call, (lower, upper)) in calls.iter().zip([(2, 9), (2, 3), (3, 9)]) {
+            assert_eq!(call["oldest"], stamp(lower));
+            assert_eq!(call["latest"], stamp(upper));
+        }
     }
 
     #[cfg(unix)]

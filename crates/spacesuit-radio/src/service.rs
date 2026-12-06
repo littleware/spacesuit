@@ -1898,7 +1898,7 @@ mod tests {
                         .collect(),
                 );
             connection.use_reply_quota(root).unwrap();
-            let controller = RadioController::create(
+            let mut controller = RadioController::create(
                 RadioCore::new(binding.clone()),
                 state(),
                 spool(true),
@@ -1906,6 +1906,9 @@ mod tests {
                 QuestionDriver,
             )
             .unwrap();
+            controller
+                .advance_history_watermark(ProviderWatermark::new(id(&stamp(2)), cutoff(2)))
+                .unwrap();
             let mut provider = FakeProvider {
                 slack_history: Some((connection, Default::default())),
                 ..Default::default()
@@ -1922,7 +1925,15 @@ mod tests {
             service
                 .begin_recovery_with_pre_delivery(cutoff(1395), |_, _, _| Ok(()))
                 .unwrap();
-            assert!(service.controller.core().history_watermark().is_none());
+            assert_eq!(
+                service
+                    .controller
+                    .core()
+                    .history_watermark()
+                    .unwrap()
+                    .message_id,
+                id(&stamp(2))
+            );
             service.step(timestamp()).unwrap();
             service.step(timestamp()).unwrap();
             service.step(timestamp()).unwrap();
