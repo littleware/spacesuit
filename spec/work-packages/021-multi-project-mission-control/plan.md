@@ -15,6 +15,16 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T019 bounded Slack gap recovery
+
+Keep the unfinished upper boundary alongside the route's existing durable
+watermark. Send both time bounds on every page, including retries and cursor
+recovery. Use a provider-confirmed cutover so a difference between the Hub and
+Slack clocks cannot omit an offline message. Keep one shared durable UTC
+not-before deadline per Slack app, workspace and affected reply-read method.
+Check it before transport I/O, including immediately after process restart.
+Keep normal Socket Mode intake, live delivery and other methods independent.
+
 ## T019 Slack follow-up delivery
 
 Keep ordinary text as authenticated message input. Reuse the existing
