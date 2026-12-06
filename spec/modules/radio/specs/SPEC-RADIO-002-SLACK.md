@@ -26,6 +26,14 @@ Independent live input is durably received before acknowledgement and ordered
 behind any outstanding earlier range. A missing anchor or conflicting
 immutable content is distinct from a rate limit or a full page.
 
+Persist the inclusive upper boundary of an unfinished interval before its
+first page. Resume from the confirmed message watermark using the original
+upper bound. Close each bounded walk before covering any subsequent outage.
+Use provider time or an exact provider head for the handoff to live input.
+Slack reply reads for the same app and workspace share a durable absolute
+retry deadline. Persist a 429 deadline before yielding and consult it before
+the next request across reconnects and restarts.
+
 ## Overview
 
 This specification realizes the provider boundary in the installation-scoped

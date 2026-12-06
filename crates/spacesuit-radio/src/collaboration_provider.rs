@@ -124,6 +124,10 @@ impl SlackCollaborationProvider {
     pub fn new(credentials: SlackCredentials, binding: Binding) -> Result<Self, Failure> {
         Self::with_transport(SlackTransport::for_collaboration(credentials), binding)
     }
+    pub fn use_hub_reply_quota(&mut self, root: &std::path::Path) {
+        self.transport
+            .use_reply_quota(root, &self.binding.tenant_id, &self.binding.application_id);
+    }
     pub(crate) fn with_transport(
         transport: SlackTransport,
         binding: Binding,

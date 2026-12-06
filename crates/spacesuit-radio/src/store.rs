@@ -21,6 +21,81 @@ fn integrity_error(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
 }
 
+/// The Hub and its Slack provider workers use the same method quota. Only a
+/// provider throttle creates a row. SQLite serializes overlapping responses.
+#[derive(Clone)]
+pub(crate) struct SlackReplyCooldown {
+    root: PathBuf,
+    scope: String,
+}
+
+impl SlackReplyCooldown {
+    pub(crate) fn new(root: &Path, team: &str, app: &str) -> Self {
+        Self {
+            root: root.to_owned(),
+            scope: format!("{team}/{app}"),
+        }
+    }
+
+    pub(crate) fn remaining(&self, delay: Option<u64>) -> Result<u64, RadioError> {
+        const FILE: &str = "slack-replies.sqlite";
+        inspect_optional_directory(&self.root)?;
+        let path = self.root.join(FILE);
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            reject_link_or_non_file(&self.root.join(format!("{FILE}{suffix}")))?;
+        }
+        if delay.is_none()
+            && !path
+                .try_exists()
+                .map_err(|_| storage_error("Slack quota state is unavailable"))?
+        {
+            return Ok(0);
+        }
+        let failed = |_| storage_error("Slack reply quota state is unavailable");
+        let db = Connection::open_with_flags(
+            path,
+            if delay.is_some() {
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+            } else {
+                OpenFlags::SQLITE_OPEN_READ_ONLY
+            },
+        )
+        .map_err(failed)?;
+        let now = jiff::Timestamp::now().as_millisecond();
+        if let Some(seconds) = delay {
+            let until = now
+                .saturating_add(i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX))
+                .saturating_add(1);
+            db.execute_batch(
+                "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS cooldown (
+                scope TEXT PRIMARY KEY NOT NULL, until_ms INTEGER NOT NULL
+            ) STRICT;",
+            )
+            .map_err(failed)?;
+            db.execute(
+                "INSERT INTO cooldown VALUES (?1, ?2) ON CONFLICT(scope)
+                DO UPDATE SET until_ms = max(until_ms, excluded.until_ms)",
+                params![self.scope, until],
+            )
+            .map_err(failed)?;
+        }
+        let until: Option<i64> = db
+            .query_row(
+                "SELECT until_ms FROM cooldown WHERE scope=?1",
+                [&self.scope],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        Ok(until
+            .unwrap_or(0)
+            .saturating_sub(now)
+            .max(0)
+            .unsigned_abs()
+            .div_ceil(1000))
+    }
+}
+
 /// One ordered digest replaces the individually confirmed parts of a sealed native turn.
 pub(crate) struct NativeTurnCheckpoint {
     pub thread: crate::OpaqueRef,

@@ -35,6 +35,17 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## T019 bounded Slack gap recovery
+
+The owner authorized this amendment, implementation, end-to-end qualification,
+merge and installed Project A rollout under the existing WP-021 gates. Recover from
+the last verified per-thread position to a fixed upper boundary established
+when live intake resumes. Preserve unfinished intervals and committed pages
+over Hub restarts. A later outage adds coverage after the original interval.
+A newer live prompt remains eligible for ordered delivery. Slack's reply-read
+retry deadline applies across attached chats for the same app and workspace
+and survives Hub restart. Other methods remain usable.
+
 ## T019 Slack follow-up delivery (2026-12-05)
 
 Send ordinary owner text to the attached active Codex turn immediately by
@@ -843,6 +854,9 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- FR-RADIO-002-SLACK-SOCKET, SPEC-RADIO-002-SLACK and TC-INT-RADIO-001
+  bound reconnect reads and preserve Slack reply throttling across restart.
 
 - UC-RADIO-001 follows the active turn and shares the native Codex pending list.
 

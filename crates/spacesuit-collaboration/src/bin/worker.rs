@@ -17,6 +17,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("invalid worker invocation".into());
     }
     let root = std::path::Path::new(root);
+    let state_root = std::env::current_dir()?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some(call) = read_frame::<WorkerCall>(&mut input)? {
@@ -29,7 +30,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 credentials,
                 call.binding.clone(),
             ) {
-                Ok(mut provider) => spacesuit_collaboration::execute(&call, &mut provider),
+                Ok(mut provider) => {
+                    provider.use_hub_reply_quota(&state_root);
+                    spacesuit_collaboration::execute(&call, &mut provider)
+                }
                 Err(error) => call.response(WorkerOutcome::Agent(Outcome::Error(error)), None),
             },
             Err(_) => call.response(

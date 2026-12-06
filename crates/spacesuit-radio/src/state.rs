@@ -277,6 +277,10 @@ pub struct RadioJob {
 }
 
 impl RadioJob {
+    pub(crate) fn provider_order(&self) -> (jiff::Timestamp, &RadioId) {
+        (self.provider_timestamp.instant(), &self.message_id)
+    }
+
     pub(crate) fn starts_turn(&self) -> bool {
         matches!(
             self.action_kind,
@@ -462,6 +466,8 @@ struct RadioCoreSnapshot {
     enabled: bool,
     enforcement_healthy: bool,
     history_watermark: Option<ProviderWatermark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_until: Option<RadioTimestamp>,
     reconciliation_gap: bool,
     last_reconciled_at: Option<RadioTimestamp>,
     logical_messages: Vec<LogicalMessageRecord>,
@@ -509,6 +515,7 @@ pub struct RadioCore {
     enabled: bool,
     enforcement_healthy: bool,
     history_watermark: Option<ProviderWatermark>,
+    pub(crate) history_until: Option<RadioTimestamp>,
     reconciliation_gap: bool,
     last_reconciled_at: Option<RadioTimestamp>,
     logical_messages: BTreeMap<LogicalMessageKey, LogicalMessage>,
@@ -543,6 +550,7 @@ impl RadioCore {
             enabled: true,
             enforcement_healthy: true,
             history_watermark: None,
+            history_until: None,
             reconciliation_gap: false,
             last_reconciled_at: None,
             logical_messages: BTreeMap::new(),
@@ -1535,8 +1543,7 @@ impl RadioCore {
                 .jobs
                 .get(queued_id)
                 .expect("queued Radio job remains in the job map");
-            (job.provider_timestamp.instant(), &job.message_id)
-                < (queued.provider_timestamp.instant(), &queued.message_id)
+            job.provider_order() < queued.provider_order()
         });
         self.queue
             .insert(position.unwrap_or(self.queue.len()), job.job_id.clone());
@@ -2644,6 +2651,7 @@ impl RadioCore {
             enabled: self.enabled,
             enforcement_healthy: self.enforcement_healthy,
             history_watermark: self.history_watermark.clone(),
+            history_until: self.history_until.clone(),
             reconciliation_gap: self.reconciliation_gap,
             last_reconciled_at: self.last_reconciled_at.clone(),
             logical_messages: self
@@ -2883,6 +2891,7 @@ impl RadioCore {
             enabled: snapshot.enabled,
             enforcement_healthy: snapshot.enforcement_healthy,
             history_watermark: snapshot.history_watermark,
+            history_until: snapshot.history_until,
             reconciliation_gap: snapshot.reconciliation_gap,
             last_reconciled_at: snapshot.last_reconciled_at,
             logical_messages,
@@ -3074,10 +3083,7 @@ impl RadioCore {
         self.jobs
             .values()
             .filter(|job| job.state == JobState::Authorized && eligible(job))
-            .min_by(|left, right| {
-                (left.provider_timestamp.instant(), &left.message_id)
-                    .cmp(&(right.provider_timestamp.instant(), &right.message_id))
-            })
+            .min_by(|left, right| left.provider_order().cmp(&right.provider_order()))
             .map(|job| &job.job_id)
     }
 
