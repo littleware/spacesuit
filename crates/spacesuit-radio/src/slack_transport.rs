@@ -14910,14 +14910,14 @@ mod tests {
     fn bounded_history_recovers_the_earliest_prefix_when_slack_returns_newer_replies_first() {
         let route = binding();
         let root = route.provider_thread_id.as_str();
-        let stamp = |n| format!("1700000000.{n:06}");
+        let stamp = |n: u32| format!("1700000000.{n:06}");
         let parent =
             json!({"type":"message","ts":root,"user":"UBOT","bot_id":"B123","text":"root"});
         let page = |indices: &[u32], more| {
             let mut rows = vec![parent.clone()];
             rows.extend(indices.iter().map(|n| {
                 json!({"type":"message", "thread_ts":root,
-                "user":"U123","ts":stamp(n),"text":format!("reply {n}")})
+                "user":"U123","ts":stamp(*n),"text":format!("reply {n}")})
             }));
             (
                 "conversations.replies",
