@@ -855,6 +855,9 @@ single WP-021 result.
 
 ## MODIFIED
 
+- FR-RADIO-002-SLACK-SOCKET, SPEC-RADIO-002-SLACK and TC-INT-RADIO-001
+  bound reconnect reads and preserve Slack reply throttling across restart.
+
 - UC-RADIO-001 follows the active turn and shares the native Codex pending list.
 
 - Long-lived delivery updates FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL,
