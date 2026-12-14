@@ -52,6 +52,32 @@ Codex keyring-only or ephemeral authentication has no file to project. Select
 the upstream file store or name an explicit official auth file when this
 projection is required.
 
+## GitHub CLI and connector
+
+Agents use the GitHub CLI (`gh`) in the environment by default. The
+Spacesuit base image includes it. For private repositories, supply
+`authentication.hosts.github.com.github_token` as shown below or use
+`gh auth login` inside the environment. An SSH key used for cloning
+does not sign in the CLI.
+
+Check the account and repository from an environment terminal. Replace
+`OWNER/REPO` with the intended repository.
+
+```console
+gh api user --jq .login
+gh repo view OWNER/REPO --json nameWithOwner
+```
+
+For a private repository, a 404 can mean the selected identity lacks access.
+Check the owner, repository and permissions before retrying. Spacesuit
+does not switch accounts on failure. Use `gh pr view 42 --repo OWNER/REPO`
+to target a pull request independently of the current checkout.
+
+The optional [GitHub connector](../reference/configuration.md#github-access)
+uses the GitHub account connected to Codex. It can differ from the CLI
+account. Set `agents.codex.github_connector: true` to enable it for this
+project. The setting grants no repository permissions or network access.
+
 ## Git workspace authentication
 
 A remote workspace names its credential-free URL and starting ref directly:

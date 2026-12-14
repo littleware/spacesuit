@@ -189,6 +189,11 @@
         "service_tier": { "$ref": "#/$defs/non_empty" },
         "commit_attribution": { "$ref": "#/$defs/commit_attribution" },
         "multi_agent": { "type": "boolean", "default": false },
+        "github_connector": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable Codex's GitHub connector for this project. By default agents use the environment's GitHub CLI (gh). An explicit value overrides the native GitHub app setting."
+        },
         "statusline": { "$ref": "#/$defs/codex_statusline" },
         "configuration": {
           "type": "object",

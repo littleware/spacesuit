@@ -87,6 +87,11 @@ container:
 # baseline; verified updates can advance the runtime inside the same container.
 agents:
   codex:
+    # Use the environment's GitHub CLI (gh) by default. Authenticate gh inside
+    # the environment or supply github_token below. Set true to also offer
+    # the GitHub connector, which uses its own connected account.
+    github_connector: false
+
     # Prepare the latest verified official stable Codex release in the
     # background. Defaults to true; an explicit false disables automatic updates.
     auto_update: true

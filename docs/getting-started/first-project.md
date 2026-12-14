@@ -81,6 +81,11 @@ because a remote moved.
 import, or synchronization of the host checkout. Use separately named
 environments when several revisions must exist at once.
 
+For GitHub issues and pull requests, agents use the environment's GitHub
+CLI (`gh`) by default. [Configure CLI access or opt into the GitHub
+connector](../guides/auth-and-git.md#github-cli-and-connector) before
+working with private repositories.
+
 ## 4. Define the workstation
 
 The Compose `spacesuit` service selects either the project-agnostic Spacesuit

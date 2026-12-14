@@ -216,6 +216,33 @@ without requiring equal release strings. Controller and image releases are
 independent; launch performs no remote version lookup when the selected image
 already exists locally.
 
+### GitHub access
+
+Spacesuit defaults to the environment's GitHub CLI (`gh`) in both new and
+existing projects. To make Codex's GitHub connector available alongside
+`gh`, set `github_connector` to `true` in `.devcontainer/spacesuit.yaml`.
+
+```yaml
+agents:
+  codex:
+    github_connector: true
+```
+
+`agents.codex.github_connector` accepts a boolean. An explicit choice wins
+over the GitHub app's native `enabled` setting under
+`agents.codex.configuration.apps`. If the typed field is absent, an explicit
+native choice still applies. If both are absent, the connector is off.
+Other apps, individual tool policies and Git credentials are unchanged.
+Enabling the connector still requires a connected account with access to
+the repository. See [GitHub authentication](../guides/auth-and-git.md#github-cli-and-connector).
+
+After upgrading, run `spacesuit launch` from the project directory to apply
+the new default. Slack and `--registered-project` launches use the saved
+definition until it is refreshed. Local launch refreshes it automatically
+unless `project.registration.autoUpdate` is false. In that case, run
+`spacesuit project register` to save the change. Older Spacesuit builds
+reject the new key. Remove it before rolling back.
+
 ## Project inputs
 
 The public file can select:

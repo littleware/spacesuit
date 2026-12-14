@@ -8,6 +8,8 @@ container:
     host: raw
 agents:
   codex:
+    # gh is the default. Set true to also enable Codex's GitHub connector.
+    # github_connector: false
     configuration:
       approval_policy: never
       sandbox_mode: danger-full-access
