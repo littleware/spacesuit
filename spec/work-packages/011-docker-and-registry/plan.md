@@ -5,7 +5,7 @@ title: Docker authority private engine and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-23'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/011-docker-and-registry/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -54,6 +54,8 @@ retained reuse and the existing default-deny smoke, then run workspace checks
 and record one concise result. Prior unrelated G6 evidence remains accepted.
 
 1. Bind runtime and engine identity; realize explicit host deny/raw.
+   Apply the primary container's engine selection to managed SSH sessions,
+   including retained environments. Verify the daemon identity over SSH.
 2. Realize the exact environment-private rootless engine lifecycle.
 3. Render and inspect the supported runtime-security intent; reject arbitrary custom
    seccomp, private user namespace, implicit privilege widening, unknown Linux
