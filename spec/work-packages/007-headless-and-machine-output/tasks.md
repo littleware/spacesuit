@@ -75,7 +75,7 @@ plan_ref: spec/work-packages/007-headless-and-machine-output/plan.md
   - Interfaces: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
   - Tests: [TC-CON-CODEX-001, TC-CON-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-001]
 - Steps:
-  1. Run format, Clippy, all Rust tests, focused specification tooling validation, and
+  1. Run format, Clippy, all Rust tests, the focused contract checks, and
      bounded repository/secret/content checks.
   2. Run one disposable native-Windows Docker smoke and verify exact cleanup.
   3. Squash-merge one WP-007 PR, run one quick two-cell Mac Cargo workflow
