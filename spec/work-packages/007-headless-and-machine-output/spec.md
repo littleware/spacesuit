@@ -5,7 +5,7 @@ title: Headless and machine-output foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-12-14'
 modules_touched: [codex, host-control, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
 requirements_impacted:
@@ -61,9 +61,10 @@ invent another Codex protocol or runtime.
 - Render JSON as one terminal versioned value and JSONL as contiguous
   versioned records. Machine stdout contains only payload; bounded safe
   controller diagnostics use stderr.
-- Extend the Docker adapter only enough to start a literal argv in the already
-  proven primary container and return the supervised child. Revalidate exact
-  ownership and running state first.
+- Revalidate ownership and running state before starting literal argv in the
+  primary container. Supervise the Docker client as a transport. On loss of
+  that transport, preserve unknown command completion unless a numeric result
+  was already observed. Never replay the command.
 - Add focused unit/contract tests and one bounded native-Windows local smoke.
 
 ## Explicitly deferred
@@ -171,3 +172,17 @@ result, never raw child or model output.
 - Added public data: only Rust representations/renderers of the already-frozen
   headless and machine schemas.
 - Added runtime dependencies: none; every first-party runtime change is Rust.
+
+## ADDED
+
+No new API, cancellation service or persistent run state.
+
+## MODIFIED
+
+- FR-CODEX-004-HEADLESS, SPEC-CODEX-001-SESSION and TC-CON-CODEX-001
+  distinguish a Docker transport outcome from the observed command result.
+  T003 covers foreground interruption, deadlines and output limits.
+
+## REMOVED
+
+No command or machine-output variant is removed.
