@@ -1,5 +1,49 @@
 # Release preparation
 
+## Replacing a local source build
+
+Use a clean checkout of the exact commit on `origin/main`. Before changing
+the active CLI, Controller or Radio Hub, run this read-only installation
+check with Python 3.11+, Git 2.38+ and the Docker engine that runs Spacesuit.
+
+```sh
+git fetch origin main
+python3 -B release/check_local_upgrade.py
+```
+
+The check reports the installed CLI revision and reads the revision label
+of each installed service image, including stopped containers. Legacy
+`local-<commit>` tags also work when the abbreviation resolves uniquely.
+Check that the reported services match the installation. Include separately
+managed components with `--component name=commit` for each. Check other
+engines and remote installations separately. A source label is a claim
+about the build. Verify the image identity against the build record.
+
+The check compares Git trees using an in-memory merge of each installed
+revision into the candidate. Squash merges can therefore pass even when
+their commit IDs differ. It never changes the checkout or installation.
+Git can write temporary merge objects to its object database.
+
+- Exit 0 means Git found no outstanding changes. Still test the installed
+  behavior, especially after a revert or a migration.
+- Exit 1 lists differences or conflicts. Stop the upgrade. For each path,
+  compare the common base, installed revision and candidate. Locate the
+  merged PR and run its regression checks. Bring any missing fix through
+  a focused PR. Proceed only after recording how each difference was
+  resolved, including intentionally superseded changes.
+- Exit 2 means the comparison was incomplete. Restore the missing source
+  history or correct the installation identity and repeat the check.
+
+For each source-built component record its commit, PRs, image or executable
+digest and test outcome. Build from the verified checkout. Set
+`org.opencontainers.image.revision` to the full source commit on each locally
+built image. Keep previous binaries and image digests available for rollback.
+After replacement, verify the reported revisions, reconnect to retained
+projects and exercise the affected operations. Keep credentials and private
+project details out of the record. This local check grants no release approval.
+
+## Staging release assets
+
 `stage.py` implements the asset-transfer and retry part of WP-017 T009.
 With GitHub CLI authentication already configured, verify an existing release
 against a flat directory containing its complete intended asset set:

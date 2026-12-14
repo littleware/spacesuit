@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-11-19'
 implements:
 - FR-BACKEND-DOCKER-001-REALIZE
 - FR-BACKEND-DOCKER-002-ENGINE
@@ -105,7 +105,10 @@ readiness. Every namespace replacement retains fresh restricted admission.
    resolved plan through provider request and every authority observation,
    expose only that endpoint, and report administrative host authority. Never
    describe the environment as isolated while that endpoint is usable. Reject
-   a dropped or mismatched identity before accepting provider success. For
+   a dropped or mismatched identity before accepting provider success.
+   Managed SSH sessions select the same default Docker endpoint as the
+   primary container. A granted private engine takes precedence, raw-only
+   selects the host engine, and denying both supplies no engine endpoint.
    For explicit private-engine allow,
    create environment-scoped engine storage, socket, lifecycle,
    BuildKit/buildx/Compose support, limits, and configured persistence; denial

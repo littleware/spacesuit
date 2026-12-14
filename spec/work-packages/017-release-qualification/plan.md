@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -680,3 +680,23 @@ duplicate descriptor, then replay the failing parallel suite and native ARM
 core tests. This is a bounded implementation correction to the existing
 concurrency contract, with no new interface, wait policy or runtime component.
 Keep product corrections and any tap/harness corrections in separate PRs.
+
+
+## T009 local source upgrade review
+
+Before replacing a developer installation from source, identify the installed
+CLI, Controller and Radio Hub revisions and the exact clean candidate from
+upstream main. Record any additional installed components, local changes and
+their PRs. A branch name or successful build alone does not establish coverage.
+
+Use the release helper to compare installed Git trees with the candidate.
+Require explicit review of any changes that would remain after a three-way
+merge, including conflicts and missing source history. Verify the affected
+behavior and retain the previous binaries and images until the replacement
+passes. After merging, compare the exact upstream tree and repeat the local
+checks. This procedure makes no distribution or signing claim. The published
+release gates remain unchanged.
+
+Test with disposable Git histories for ancestry, squash merges, an omitted
+change, overlapping edits and unknown revisions. Reject dirty or stale
+candidates. Check the local installation without changing its state.
