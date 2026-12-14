@@ -129,11 +129,13 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    the outer environment or rewrite an existing thread's permission choices.
    Resolve the GitHub app's `enabled` key under `codex.configuration.apps`
    after public overrides. Use `agents.codex.github_connector` first, then
-   an explicit upstream boolean for this app, then false. Create only missing
+   an explicit upstream boolean for this app, then true. Create only missing
    tables and preserve app policies and unrelated keys. Reject non-table
    parents and non-boolean selections with `CFG_SCHEMA_INVALID`. Project this
-   through the normal Codex TOML path. Do not probe GitHub at compile time or
-   fall back to a connected account when `gh` lacks access.
+   through the normal Codex TOML path. Codex owns account selection and
+   tool use. Do not probe GitHub at compile time, require a CLI token,
+   switch identities or retry a failed operation on another account.
+   Git transport and independently authenticated `gh` remain available.
    Include the resolved GitHub app selection in the existing effective input
    comparison. A saved expansion without this choice must differ from the
    new default even with identical project YAML. Never read the mutable

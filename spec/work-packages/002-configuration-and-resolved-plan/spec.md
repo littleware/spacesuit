@@ -37,8 +37,9 @@ security_sensitive: true
 
 The owner authorized the 2026-12-14 GitHub default amendment under the
 accepted WP-001/G1 prerequisite. A connected GitHub account can differ from
-the project's CLI identity. Use `gh` by default in new and existing projects
-and let the owner opt into Codex's GitHub connector. This change covers the
+the project's CLI identity. Enable Codex's GitHub connector by default for
+new and existing projects. Allow owners to opt out and use authenticated
+`gh`. No CLI token is required for connector use. This change covers the
 existing project compiler, schema, tests, configuration reference, Git guide
 and examples. Include the resolved flag in the existing local comparison
 under FR-PROJECTIONS-005-REFRESH AC-8. Authentication, grants and workspace

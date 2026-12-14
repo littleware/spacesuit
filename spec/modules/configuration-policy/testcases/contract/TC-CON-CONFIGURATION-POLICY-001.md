@@ -51,10 +51,13 @@ automated_by: []
    malformed upstream structures without silently replacing them.
    For GitHub, compile absent and empty parents, explicit true/false, a raw
    app choice and a typed override. Verify the projected GitHub app flag
-   defaults off and only its enabled key changes. Preserve sibling apps,
+   defaults on and only its enabled key changes. Preserve sibling apps,
    tool policies and global controls. Reject malformed tables and non-boolean
-   choices. Verify the default and opt-in with a connected Codex runtime,
-   including a read-only CLI lookup under the default. Compare identical
+   choices. Both examples must work without a GitHub CLI token. Verify
+   the default and opt-out with a connected Codex runtime. Exercise a
+   private PR read through each authorized login and confirm a separate
+   authenticated CLI lookup with the connector off. Distinguish a connected
+   login from an installation grant on the repository owner. Compare identical
    authored YAML with and without the resolved flag in saved preparation.
    Require refresh for the missing flag and reuse once the settings match.
 3. Feed malformed, unsupported-version, unknown-field, contradictory, and

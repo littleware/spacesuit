@@ -115,7 +115,7 @@ plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
   - New project configurations resolve to YOLO defaults unless explicitly
     overridden, and the resolved values reach existing Codex materialization.
 
-### T007 - Default to the GitHub CLI
+### T007 - Enable the GitHub connector by default
 - Depends on: ["T006"]
 - Impacts:
   - Requirements: ["FR-CONFIGURATION-POLICY-001-CONFIG"]
@@ -127,8 +127,9 @@ plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
   2. Implement the optional boolean and its expansion. Test omission, both
      choices, overrides, malformed inputs, preservation of adjacent settings
      and refresh when only the compiled default changed.
-  3. Document opt-in and migration, validate the examples and run the package
-     commands and full specification tooling checks. Record the result.
+  3. Document account selection, repository grants, opt-out and migration.
+     Validate both examples without a CLI token. Run the package commands
+     and full specification tooling checks. Record the result.
 - Definition of done:
-  - The project defaults to `gh` and explicit connector selection reaches
-    Codex without changing credentials or other app settings.
+  - The connector defaults on and explicit opt-outs reach Codex without
+    changing credentials or other app settings.

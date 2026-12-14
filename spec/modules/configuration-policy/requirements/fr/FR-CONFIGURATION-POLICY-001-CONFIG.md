@@ -175,10 +175,11 @@ existing upstream-shaped configuration object.
 ```gherkin
 Given a project has no explicit GitHub connector selection
 When Spacesuit compiles it for a new or existing environment
-Then Codex's GitHub connector defaults off so agents can use the environment's gh
+Then Codex's GitHub connector is enabled by default for supported GitHub operations
+And the connector requires no GitHub CLI token in the environment
 And agents.codex.github_connector explicitly enables or disables that connector
 And an explicit per-app enabled boolean is preserved when the typed setting is absent
-And other app controls, credentials and network authority remain unchanged
+And other app controls, Git transport, gh authentication and network authority remain unchanged
 ```
 
 ## Validation rules

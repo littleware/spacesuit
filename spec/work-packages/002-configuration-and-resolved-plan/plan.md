@@ -37,13 +37,15 @@ rollout_strategy: big-bang
 For the 2026-12-14 amendment, resolve the GitHub connector once alongside
 other typed Codex settings. Use the existing configuration projection across
 providers. No new process, store, dependency, credential lookup or network
-grant is needed. Version 13 of IFC-CONFIGURATION-POLICY-PLAN-001 changes a
-default. Keep explicit opt-ins and test that the compiler cannot accidentally
+grant is needed. Version 13 of IFC-CONFIGURATION-POLICY-PLAN-001 makes the
+enabled default explicit and changes the input fingerprint. Keep explicit
+opt-outs and test that the compiler cannot accidentally
 enable other apps or overwrite their policies. Verify both settings through
 the projected TOML and check tool availability with Codex. Document the
-change in the Git guide, configuration reference and examples. Owners can
-restore connector access with the boolean opt-in. Remove that key before
-using an older strict reader.
+login and repository grants in the Git guide, configuration reference and
+examples. Keep Git authentication separate and CLI token delivery optional.
+Owners can opt out with the boolean. Remove that key before using an older
+strict reader.
 
 For the owner-directed 2026-09-10 correction, add the two existing Codex
 permission defaults during public-project expansion only when each key is
