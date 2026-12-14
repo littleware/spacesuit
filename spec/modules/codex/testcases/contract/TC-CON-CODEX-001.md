@@ -107,8 +107,13 @@ candidate release.
    resume, interactive `/resume`, and fork with the qualified client/runtime.
    Verify saved task permissions remain authoritative, an active command
    completes once on the same app-server, and a subsequent prompt has a visible
-   result. Spacesuit supplies no native approval or sandbox override. Explicit
-   user options remain literal, and the outer containment plan stays unchanged.
+   result. On new prepared and registered-only launches verify the selected
+   project approvals, sandbox and nested permission profile in the client.
+   Explicit options follow project defaults. Explicit resume and fork must
+   omit project permission overrides. Keep host settings and outer containment
+   unchanged. Confirm doctor accepts an observed attachment only while the
+   client executable, release, compute, generation and runtime still match.
+   Exercise a changed executable and stale environment binding independently.
 9. Update an owned environment with the verified complete official package.
    Test arbitrary additional and renamed files, removed optional helpers, safe
    internal links, and new optional upstream metadata without changing Spacesuit

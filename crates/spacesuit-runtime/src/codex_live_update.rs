@@ -15,6 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spacesuit_core::{
+    codex::{CodexError, CodexErrorCode},
     configuration::Digest,
     host_control::{HostControlError, Id},
 };
@@ -262,6 +263,8 @@ fn notify<P: RuntimeProvider + ?Sized>(
 ) -> Result<Option<Vec<String>>, &'static str> {
     let command = notice.command()?;
     let message = notice.message()?;
+    // The notice identifies the installed release, including after a live swap.
+    let paged = is_newer("0.172.0", &notice.release) == Some(false);
     crate::app_server_session(provider, resources, process, |request| {
         let mut threads = notice.threads.clone();
         if threads.is_empty() {
@@ -282,39 +285,8 @@ fn notify<P: RuntimeProvider + ?Sized>(
         }
         let mut remaining = Vec::new();
         for id in &threads {
-            // Resume attaches the existing durable thread; it never runs the model.
-            let response = request("thread/resume", &json!({"threadId":id}))?;
-            if response
-                .pointer("/thread/status/type")
-                .and_then(Value::as_str)
-                != Some("idle")
-            {
+            if !notify_thread(request, id, paged, &message, &command)? {
                 remaining.push(id.clone());
-                continue;
-            }
-            let history = request("thread/read", &json!({"threadId":id,"includeTurns":true}))?;
-            // Reconcile a lost acknowledgement from retained official history.
-            // Codex renders a shell-prefixed command in history. Confirm the
-            // actual fixed output and successful user-shell item instead.
-            // Never log or persist the surrounding conversation.
-            if !contains_notice(&history, &message) {
-                if history
-                    .pointer("/thread/status/type")
-                    .and_then(Value::as_str)
-                    != Some("idle")
-                {
-                    remaining.push(id.clone());
-                    continue;
-                }
-                request(
-                    "thread/shellCommand",
-                    &json!({"threadId":id,"command":command}),
-                )?;
-                let confirmed =
-                    request("thread/read", &json!({"threadId":id,"includeTurns":true}))?;
-                if !contains_notice(&confirmed, &message) {
-                    remaining.push(id.clone());
-                }
             }
         }
         Ok(Some(remaining))
@@ -322,28 +294,99 @@ fn notify<P: RuntimeProvider + ?Sized>(
     .map_err(|_| "Codex was updated; its completion notice is awaiting delivery on reconnect")
 }
 
-fn contains_notice(value: &Value, message: &str) -> bool {
-    value
-        .pointer("/thread/turns")
-        .and_then(Value::as_array)
-        .is_some_and(|turns| {
-            turns.iter().any(|turn| {
-                turn.get("items")
-                    .and_then(Value::as_array)
-                    .is_some_and(|items| {
-                        items.iter().any(|item| {
-                            item.get("type").and_then(Value::as_str) == Some("commandExecution")
-                                && item.get("source").and_then(Value::as_str) == Some("userShell")
-                                && item
-                                    .get("aggregatedOutput")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|output| output.trim_end_matches('\n') == message)
-                                && item.get("exitCode").and_then(Value::as_i64) == Some(0)
-                                && item.get("status").and_then(Value::as_str) == Some("completed")
-                        })
-                    })
-            })
-        })
+fn notify_thread(
+    request: &mut dyn FnMut(&str, &Value) -> Result<Value, CodexError>,
+    id: &str,
+    paged: bool,
+    message: &str,
+    command: &str,
+) -> Result<bool, CodexError> {
+    // Fetching all turns on resume would exceed the transport limit before
+    // paging can start. Resume attaches the thread without running the model.
+    let mut params = json!({"threadId":id});
+    if paged {
+        params["excludeTurns"] = json!(true);
+    }
+    let resumed = request("thread/resume", &params)?;
+    if resumed["thread"]["status"]["type"] != "idle" {
+        return Ok(false);
+    }
+    if notice_recorded(request, id, paged, message)? {
+        return Ok(true);
+    }
+    // A new turn can begin while checking the older pages.
+    let current = request("thread/read", &json!({"threadId":id,"includeTurns":false}))?;
+    if current["thread"]["status"]["type"] != "idle" {
+        return Ok(false);
+    }
+    request(
+        "thread/shellCommand",
+        &json!({"threadId":id,"command":command}),
+    )?;
+    notice_recorded(request, id, paged, message)
+}
+
+fn notice_recorded(
+    request: &mut dyn FnMut(&str, &Value) -> Result<Value, CodexError>,
+    id: &str,
+    paged: bool,
+    message: &str,
+) -> Result<bool, CodexError> {
+    let incomplete = || {
+        CodexError::new(
+            CodexErrorCode::Incompatible,
+            true,
+            "incomplete Codex notice history",
+        )
+    };
+    if !paged {
+        let history = request("thread/read", &json!({"threadId":id,"includeTurns":true}))?;
+        for turn in history["thread"]["turns"]
+            .as_array()
+            .ok_or_else(incomplete)?
+        {
+            let items = turn["items"].as_array().ok_or_else(incomplete)?;
+            if items.iter().any(|item| is_notice(item, message)) {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+
+    // Confirm a fresh notice on the newest page. A lost acknowledgement
+    // can be anywhere in the retained thread.
+    let mut params = json!({"threadId":id,"sortDirection":"desc","limit":100});
+    let mut cursors = std::collections::BTreeSet::new();
+    loop {
+        let page = request("thread/items/list", &params)?;
+        let entries = page["data"].as_array().ok_or_else(incomplete)?;
+        for entry in entries {
+            let item = &entry["item"];
+            if !item["type"].is_string() {
+                return Err(incomplete());
+            }
+            if is_notice(item, message) {
+                return Ok(true);
+            }
+        }
+        match page.get("nextCursor") {
+            Some(Value::Null) => return Ok(false),
+            Some(Value::String(next)) if !next.is_empty() && cursors.insert(next.clone()) => {
+                params["cursor"] = json!(next);
+            }
+            _ => return Err(incomplete()),
+        }
+    }
+}
+
+fn is_notice(item: &Value, message: &str) -> bool {
+    item["type"] == "commandExecution"
+        && item["source"] == "userShell"
+        && item["aggregatedOutput"]
+            .as_str()
+            .is_some_and(|output| output.trim_end_matches('\n') == message)
+        && item["exitCode"].as_i64() == Some(0)
+        && item["status"] == "completed"
 }
 
 struct IdleWindow {
@@ -702,6 +745,86 @@ mod tests {
         );
     }
 
+    // TC-ACC-HOST-CONTROL-003: reconnect must reconcile the complete history
+    // before issuing another shell command.
+    #[test]
+    fn codex_notice_reconciles_an_older_page_without_replay() {
+        let mut request = |method: &str, params: &Value| {
+            assert_eq!(params["threadId"], "thread");
+            Ok(match method {
+                "thread/resume" => {
+                    assert_eq!(params["excludeTurns"], true);
+                    json!({"thread":{"status":{"type":"idle"}}})
+                }
+                "thread/items/list" if params.get("cursor").is_none() => {
+                    assert_eq!(params["sortDirection"], "desc");
+                    json!({"data":[{"item":{"type":"agentMessage"}}],"nextCursor":"older"})
+                }
+                "thread/items/list" => {
+                    assert_eq!(params["cursor"], "older");
+                    json!({"data":[{"item":{"type":"commandExecution","source":"userShell",
+                        "aggregatedOutput":"done\n","exitCode":0,"status":"completed"}}],"nextCursor":null})
+                }
+                _ => panic!("unexpected {method}"),
+            })
+        };
+        assert!(notify_thread(&mut request, "thread", true, "done", "printf done").unwrap());
+    }
+
+    #[test]
+    fn codex_notice_defers_on_incomplete_history_or_a_repeated_cursor() {
+        for page in [
+            json!({"data":[]}),
+            json!({"data":[{}],"nextCursor":null}),
+            json!({"data":[],"nextCursor":"cycle"}),
+        ] {
+            let mut reads = 0;
+            let mut request = |method: &str, _: &Value| {
+                Ok(match method {
+                    "thread/resume" => json!({"thread":{"status":{"type":"idle"}}}),
+                    "thread/items/list" => {
+                        reads += 1;
+                        assert!(reads <= 2);
+                        page.clone()
+                    }
+                    _ => panic!("unexpected {method}"),
+                })
+            };
+            assert!(notify_thread(&mut request, "thread", true, "done", "printf done").is_err());
+        }
+    }
+
+    #[test]
+    fn codex_notice_rechecks_idle_and_confirms_the_new_item() {
+        for idle in [false, true] {
+            let mut commands = 0;
+            let mut request = |method: &str, params: &Value| {
+                Ok(match method {
+                    "thread/resume" => json!({"thread":{"status":{"type":"idle"}}}),
+                    "thread/items/list" if commands == 0 => json!({"data":[],"nextCursor":null}),
+                    "thread/read" => {
+                        assert_eq!(params["includeTurns"], false);
+                        json!({"thread":{"status":{"type":if idle {"idle"} else {"active"}}}})
+                    }
+                    "thread/shellCommand" => {
+                        assert!(idle);
+                        commands += 1;
+                        json!({})
+                    }
+                    "thread/items/list" => json!({"data":[{"item":{"type":"commandExecution",
+                        "source":"userShell","aggregatedOutput":"done","exitCode":0,"status":"completed"}}],
+                        "nextCursor":"older"}),
+                    _ => panic!("unexpected {method}"),
+                })
+            };
+            assert_eq!(
+                notify_thread(&mut request, "thread", true, "done", "printf done").unwrap(),
+                idle
+            );
+            assert_eq!(commands, u32::from(idle));
+        }
+    }
+
     #[test]
     fn codex_notice_reconciles_only_its_completed_fixed_command() {
         let notice = UpdateNotice {
@@ -716,10 +839,23 @@ mod tests {
             ("failed", false),
         ] {
             let history = json!({"thread":{"turns":[{"items":[{"type":"commandExecution","source":"userShell","aggregatedOutput":format!("{message}\n"),"exitCode":0,"status":status}]}]}});
-            assert_eq!(contains_notice(&history, &message), expected);
+            assert_eq!(
+                notice_recorded(
+                    &mut |method, params| {
+                        assert_eq!(method, "thread/read");
+                        assert_eq!(params["includeTurns"], true);
+                        Ok(history.clone())
+                    },
+                    "thread",
+                    false,
+                    &message
+                )
+                .unwrap(),
+                expected
+            );
         }
-        assert!(!contains_notice(
-            &json!({"thread":{"turns":[{"items":[{"type":"agentMessage","text":message}]}]}}),
+        assert!(!is_notice(
+            &json!({"type":"agentMessage","text":message}),
             &message
         ));
         assert!(

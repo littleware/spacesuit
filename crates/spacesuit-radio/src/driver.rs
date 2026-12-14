@@ -8833,6 +8833,9 @@ mod tests {
         assert!(super::history::supports_paging(
             &json!({"userAgent":"spacesuit-radio/0.172.0 (Linux)"})
         ));
+        assert!(super::history::supports_paging(
+            &json!({"userAgent":"Codex Desktop/0.177.1 (Linux) spacesuit-radio/0.1.0"})
+        ));
         assert!(!super::history::supports_paging(
             &json!({"userAgent":"codex_cli_rs/0.150.0"})
         ));
