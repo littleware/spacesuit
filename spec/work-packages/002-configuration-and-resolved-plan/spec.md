@@ -40,7 +40,9 @@ accepted WP-001/G1 prerequisite. A connected GitHub account can differ from
 the project's CLI identity. Use `gh` by default in new and existing projects
 and let the owner opt into Codex's GitHub connector. This change covers the
 existing project compiler, schema, tests, configuration reference, Git guide
-and examples. Authentication, grants and workspace acquisition stay separate.
+and examples. Include the resolved flag in the existing local comparison
+under FR-PROJECTIONS-005-REFRESH AC-8. Authentication, grants and workspace
+acquisition stay separate.
 
 The owner-directed 2026-09-10 correction makes the existing YOLO initialization
 settings the effective defaults for omitted Codex permission keys. This bounded

@@ -125,7 +125,8 @@ plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
 - Steps:
   1. Validate the owner-approved amendment and versioned contract.
   2. Implement the optional boolean and its expansion. Test omission, both
-     choices, overrides, malformed inputs and preservation of adjacent settings.
+     choices, overrides, malformed inputs, preservation of adjacent settings
+     and refresh when only the compiled default changed.
   3. Document opt-in and migration, validate the examples and run the package
      commands and full specification tooling checks. Record the result.
 - Definition of done:

@@ -109,6 +109,12 @@ any accepted descriptor is a compile failure.
 - `.devcontainer/spacesuit.example.yaml`
 - `tests/fixtures/configuration/**`
 - `docs/reference/configuration.md`
+- For T007 only, the GitHub guidance in `docs/guides/auth-and-git.md`,
+  `docs/getting-started/first-project.md` and `docs/examples/spacesuit.minimal.yaml`,
+  plus the effective selection comparison and its test in
+  `crates/spacesuit-core/src/projections/current_inputs{,_tests}.rs`.
+  The existing private comparison includes effective settings. Bind only the
+  selected boolean, keeping mutable runtime content and credentials out.
 - `.github/workflows/quick-macos.yml`
 - `spec/reports/work-packages/WP-002/**`
 

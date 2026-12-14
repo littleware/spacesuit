@@ -54,7 +54,9 @@ automated_by: []
    defaults off and only its enabled key changes. Preserve sibling apps,
    tool policies and global controls. Reject malformed tables and non-boolean
    choices. Verify the default and opt-in with a connected Codex runtime,
-   including a read-only CLI lookup under the default.
+   including a read-only CLI lookup under the default. Compare identical
+   authored YAML with and without the resolved flag in saved preparation.
+   Require refresh for the missing flag and reuse once the settings match.
 3. Feed malformed, unsupported-version, unknown-field, contradictory, and
    stable-error fixtures to each reader and compare outcomes.
 4. Verify the closed configuration cases directly: omitted private engine succeeds

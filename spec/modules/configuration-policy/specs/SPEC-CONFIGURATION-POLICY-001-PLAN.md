@@ -134,6 +134,10 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    parents and non-boolean selections with `CFG_SCHEMA_INVALID`. Project this
    through the normal Codex TOML path. Do not probe GitHub at compile time or
    fall back to a connected account when `gh` lacks access.
+   Include the resolved GitHub app selection in the existing effective input
+   comparison. A saved expansion without this choice must differ from the
+   new default even with identical project YAML. Never read the mutable
+   runtime file for this comparison.
    Expand omitted `agents.codex.auto_update` to true, preserving explicit false.
    Expand `update_interval_hours` (integer 1 through 168, default 24) to private
    `codex.updateIntervalHours`; expand `update_activation` (`between-turns` or
