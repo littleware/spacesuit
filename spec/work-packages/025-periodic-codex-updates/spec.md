@@ -196,6 +196,12 @@ validation; their completion does not complete the live-update requirement.
 
 ## MODIFIED
 
+- FR-CODEX-001-PAIR, SPEC-CODEX-001-SESSION, TC-CON-CODEX-001 and
+  TC-CON-ENVIRONMENT-001 apply the same package installation rules to the
+  maintained image and managed updates. Verify acquisition, containment,
+  executable behavior and the required operations independently of optional
+  upstream filenames. Keep the existing integrity and platform checks.
+
 - ADR-026, FR-HOST-CONTROL-011-CODEX-UPDATES,
   SPEC-HOST-CONTROL-011-CODEX-UPDATES and TC-ACC-HOST-CONTROL-003 record the
   owner-approved observed-idle policy, asynchronous staging and visible notice.
