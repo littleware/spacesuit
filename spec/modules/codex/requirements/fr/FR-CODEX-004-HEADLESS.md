@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-12-14'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-005]
 depends_on: [IFC-CODEX-SESSION-001]
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002]
@@ -42,6 +42,13 @@ Given a headless run is active
 When the caller explicitly cancels it
 Then cancellation follows the backend process-stop contract and reports cancelled only when process exit and its result are confirmed otherwise failure is reported without a fabricated terminal event or automatic replay
 ```
+
+For Docker, foreground Ctrl+C on `spacesuit codex` or `spacesuit exec` SHALL
+release the supervised transport. An observed numeric exit takes precedence.
+When an interruption, timeout, output limit or local signal leaves the
+container command unconfirmed, return the non-retryable unknown-completion
+failure without replay or a synthetic terminal record. Terminating the local
+Docker client alone never confirms termination inside the container.
 
 For foreground Kubernetes `spacesuit codex`, Ctrl+C is the native caller channel.
 The same channel stops foreground `spacesuit exec`. It requests a one-shot

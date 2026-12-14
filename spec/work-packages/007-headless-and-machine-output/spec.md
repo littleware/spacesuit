@@ -5,7 +5,7 @@ title: Headless and machine-output foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-12-14'
 modules_touched: [codex, host-control, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
 requirements_impacted:
@@ -61,9 +61,10 @@ invent another Codex protocol or runtime.
 - Render JSON as one terminal versioned value and JSONL as contiguous
   versioned records. Machine stdout contains only payload; bounded safe
   controller diagnostics use stderr.
-- Extend the Docker adapter only enough to start a literal argv in the already
-  proven primary container and return the supervised child. Revalidate exact
-  ownership and running state first.
+- Revalidate ownership and running state before starting literal argv in the
+  primary container. Supervise the Docker client as a transport. On loss of
+  that transport, preserve unknown command completion unless a numeric result
+  was already observed. Never replay the command.
 - Add focused unit/contract tests and one bounded native-Windows local smoke.
 
 ## Explicitly deferred

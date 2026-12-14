@@ -58,7 +58,11 @@ candidate release.
    IDs, duplicate corpus identity,
    incompatible launch evidence, and compatible evidence without acceptance
    time. Include zero or missing headless output limits, each backpressure
-   reason, bounded accounting, and every observed process result. Validate the
+   reason, bounded accounting, and every observed process result. Exercise
+   foreground Docker exec and headless cancellation, deadline, output limit
+   and client signal. With the command still active require transport cleanup,
+   unknown completion, no terminal event and no replay. Race cancellation
+   against a known numeric exit and preserve the result and streams. Validate the
    discriminated app-server transports: the Radio environment-session variant
    requires exact project, environment, environment generation, agent-session,
    connection generation, stable app-server, process generation,

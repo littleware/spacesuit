@@ -148,7 +148,12 @@ race with shutdown; recovery and an owner-visible update notice are required.
    backpressure reason, bounded accounting and observed process result only when
    termination is confirmed, without dropping, reordering, fabricating, or decoding
    upstream events. Apply FR-CODEX-004-HEADLESS and IFC-CODEX-SESSION-001's
-   confirmed-versus-unknown boundary. For Kubernetes, the immutable supervisor
+   confirmed-versus-unknown boundary. On Docker, observe the foreground exec
+   transport before abort or cancellation. Preserve an observed numeric exit
+   and separate streams. Reap the local client and report unknown completion
+   if the container result is unconfirmed. A host signal cannot establish a
+   remote signal. Never automatically repeat the invocation.
+   For Kubernetes, the immutable supervisor
    emits a bounded PID/start-time prefix consumed by the provider, then replaces
    itself with the literal owner command using exec and the same PID. Ctrl+C
    opens one cancellation exec against the original Pod/container/admission
