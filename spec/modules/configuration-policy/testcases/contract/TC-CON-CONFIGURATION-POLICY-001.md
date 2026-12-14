@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-10'
+updated: '2026-12-14'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY, FR-CONFIGURATION-POLICY-004-TARGETS, FR-CONFIGURATION-POLICY-005-CHANGE, FR-CONFIGURATION-POLICY-006-AUTHORITY, IFC-CONFIGURATION-POLICY-PLAN-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN]
@@ -49,6 +49,12 @@ automated_by: []
    `never`, `danger-full-access` and true, independently. Preserve explicit
    approval/sandbox selections, feature false and unrelated feature keys; reject
    malformed upstream structures without silently replacing them.
+   For GitHub, compile absent and empty parents, explicit true/false, a raw
+   app choice and a typed override. Verify the projected GitHub app flag
+   defaults off and only its enabled key changes. Preserve sibling apps,
+   tool policies and global controls. Reject malformed tables and non-boolean
+   choices. Verify the default and opt-in with a connected Codex runtime,
+   including a read-only CLI lookup under the default.
 3. Feed malformed, unsupported-version, unknown-field, contradictory, and
    stable-error fixtures to each reader and compare outcomes.
 4. Verify the closed configuration cases directly: omitted private engine succeeds

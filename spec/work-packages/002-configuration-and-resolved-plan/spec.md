@@ -5,7 +5,7 @@ title: Configuration and resolved plan
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-12-14'
 modules_touched: [configuration-policy, platform]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001]
 requirements_impacted:
@@ -34,6 +34,13 @@ security_sensitive: true
 # Feature specification: Configuration and resolved plan
 
 ## Context and problem statement
+
+The owner authorized the 2026-12-14 GitHub default amendment under the
+accepted WP-001/G1 prerequisite. A connected GitHub account can differ from
+the project's CLI identity. Use `gh` by default in new and existing projects
+and let the owner opt into Codex's GitHub connector. This change covers the
+existing project compiler, schema, tests, configuration reference, Git guide
+and examples. Authentication, grants and workspace acquisition stay separate.
 
 The owner-directed 2026-09-10 correction makes the existing YOLO initialization
 settings the effective defaults for omitted Codex permission keys. This bounded
@@ -230,6 +237,12 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 - WP-002 owned implementation, fixtures, package-local automation, package report, owned documentation synchronization, and declared gate contributions for the requirement and interface IDs above.
 
 ## MODIFIED
+
+- The GitHub default changes FR-CONFIGURATION-POLICY-001-CONFIG AC-13,
+  SPEC-CONFIGURATION-POLICY-001-PLAN, IFC-CONFIGURATION-POLICY-PLAN-001
+  INV-5 and its schema identifier, and TC-CON-CONFIGURATION-POLICY-001.
+  The public document stays at schema 1. Existing templates inherit the
+  default through project expansion.
 
 - The 2026-09-10 correction names exactly
   `FR-CONFIGURATION-POLICY-001-CONFIG` AC-12,

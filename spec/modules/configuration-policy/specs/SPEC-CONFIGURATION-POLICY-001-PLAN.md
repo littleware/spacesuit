@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-12-14'
 implements:
 - FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-002-PLAN
@@ -127,6 +127,13 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    configured value and unrelated upstream key; native Codex remains the
    validator of upstream values. These defaults do not grant authority beyond
    the outer environment or rewrite an existing thread's permission choices.
+   Resolve the GitHub app's `enabled` key under `codex.configuration.apps`
+   after public overrides. Use `agents.codex.github_connector` first, then
+   an explicit upstream boolean for this app, then false. Create only missing
+   tables and preserve app policies and unrelated keys. Reject non-table
+   parents and non-boolean selections with `CFG_SCHEMA_INVALID`. Project this
+   through the normal Codex TOML path. Do not probe GitHub at compile time or
+   fall back to a connected account when `gh` lacks access.
    Expand omitted `agents.codex.auto_update` to true, preserving explicit false.
    Expand `update_interval_hours` (integer 1 through 168, default 24) to private
    `codex.updateIntervalHours`; expand `update_activation` (`between-turns` or

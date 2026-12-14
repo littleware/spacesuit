@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-12-14'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-001]
@@ -169,6 +169,17 @@ And the same defaults apply when agents or codex or configuration is omitted
 These are Codex defaults inside the environment; the outer environment remains
 the authority boundary. Project authors can override either value through the
 existing upstream-shaped configuration object.
+
+### AC-13: Project GitHub access
+
+```gherkin
+Given a project has no explicit GitHub connector selection
+When Spacesuit compiles it for a new or existing environment
+Then Codex's GitHub connector defaults off so agents can use the environment's gh
+And agents.codex.github_connector explicitly enables or disables that connector
+And an explicit per-app enabled boolean is preserved when the typed setting is absent
+And other app controls, credentials and network authority remain unchanged
+```
 
 ## Validation rules
 

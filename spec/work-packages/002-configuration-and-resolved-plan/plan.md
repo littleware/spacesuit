@@ -5,7 +5,7 @@ title: Configuration and resolved plan
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/002-configuration-and-resolved-plan/spec.md
 requirements_impacted:
 - FR-CONFIGURATION-POLICY-001-CONFIG
@@ -33,6 +33,17 @@ rollout_strategy: big-bang
 # Implementation plan: Configuration and resolved plan
 
 ## Summary of approach
+
+For the 2026-12-14 amendment, resolve the GitHub connector once alongside
+other typed Codex settings. Use the existing configuration projection across
+providers. No new process, store, dependency, credential lookup or network
+grant is needed. Version 13 of IFC-CONFIGURATION-POLICY-PLAN-001 changes a
+default. Keep explicit opt-ins and test that the compiler cannot accidentally
+enable other apps or overwrite their policies. Verify both settings through
+the projected TOML and check tool availability with Codex. Document the
+change in the Git guide, configuration reference and examples. Owners can
+restore connector access with the boolean opt-in. Remove that key before
+using an older strict reader.
 
 For the owner-directed 2026-09-10 correction, add the two existing Codex
 permission defaults during public-project expansion only when each key is
