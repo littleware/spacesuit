@@ -10,10 +10,8 @@ Spacesuit product.
   testcase details, or work-package status here.
 - `spec/_generated/` contains disposable derived views, never authored truth.
 - Track and review all authored `spec/` files in this repository, including
-  draft packages and concise evidence. Keep `spec-tools/` local and ignored;
-  never stage or commit that folder. The existing `.skills/`, `bin/spec-tools`,
-  and policy files remain tracked separately from the product contract.
-  Generated views, caches, credentials, and bulk raw evidence remain untracked.
+  draft packages and concise evidence. Keep local tooling, generated views,
+  caches, credentials and bulk raw evidence untracked.
 - Validate the canonical specification in the same checkout as the code.
   Record the checkout revision and preserve local amendments. Do not fetch
   from a separate specification repository or introduce a spec revision pin.
@@ -22,22 +20,26 @@ Spacesuit product.
 - If canonical artifacts conflict, stop and report the exact conflict. Do not
   choose one silently or weaken an invariant to continue.
 
-## Applying specification tooling
+## Working with Guiderail
 
-Use the applicable specification tooling skills under `.skills/` and follow each selected
-skill's complete instructions. Apply them proportionally:
+Use the Guiderail skill for requirements, design and verification. For an
+existing change, inspect the affected requirements, design, test cases and
+product tests together. Keep the amendment proportional to the behavior
+being changed. Preserve earlier decisions and identify unproven obligations.
 
-- For a bounded amendment to an existing work package, use the simple-feature
-  path, edit only directly affected artifacts, and run focused validation while
-  drafting.
-- Use `spec-decompose` only when the approved change actually creates or alters
-  module boundaries, ownership, data of record, or interface seams. Exercising
-  several existing modules in one journey does not by itself require
-  decomposition.
-- Use `spec-artifacts` as guidance for the specific artifact types being
-  created or changed; its catalog is not a mandate to touch every category.
-- Use focused `spec-validate` checks during authoring and the full validation
-  required by the applicable workflow before implementation or review.
+When the checkout has `spec/project.toml`, inspect the relevant scope with
+`guiderail related` and `guiderail plan`. Follow the project's approval and
+evidence rules. Run the product tests and use the recorded results to verify
+the change. A successful build alone cannot establish acceptance.
+
+If the manifest is missing, report that Guiderail cannot evaluate that
+checkout. Preserve the existing source, review its contracts directly and
+run the native checks. Do not initialize or migrate a repository, replace its
+requirements or claim Guiderail acceptance to work around a missing manifest.
+
+- For a bounded change, edit only directly affected artifacts. Revisit
+  decomposition only when the approved change alters module boundaries,
+  ownership, the data of record or an interface.
 - A provisional feasibility mechanism belongs in the feasibility work package
   and its direct test intent. Promote it into the production contract only
   after evidence exists and the owner approves that separate change.
@@ -123,6 +125,24 @@ requirement; cleverness and speculative generality are defects.
   bulk evidence files unless the canonical package explicitly owns them.
 - Use recoverable, ownership-proven cleanup and remove only resources created
   by the current task.
+
+## Source builds and upgrades
+
+- Track each production fix in a focused PR, including fixes discovered
+  during local builds or upgrades. Keep its requirements, tests and
+  documentation together. Respect restrictions on publishing local work.
+  If a fix stays local, state that explicitly and retain its source.
+- Record the installed source revision, PRs, artifact digest and verification
+  result for each component. Distinguish local integration, installation and
+  a verified merge into the target repository's default branch.
+- Before replacing a local source build, follow [the upgrade
+  checks](release/README.md#replacing-a-local-source-build). Run
+  `python3 -B release/check_local_upgrade.py` on a clean checkout of the
+  current upstream main. Include separately managed components. Resolve
+  every missing or conflicting patch and unknown revision before proceeding.
+- Confirm the merged tree on GitHub. Rebuild from that revision and test
+  the affected operations on retained projects. Preserve rollback artifacts
+  and avoid disrupting active work. Report exactly what was installed.
 
 ## Communication
 
