@@ -26,6 +26,8 @@ pub(super) struct DerivedConfiguration {
 
 pub(super) struct AuthenticationDeclaration {
     pub(super) delivery: AuthenticationDelivery,
+    pub(super) writable: bool,
+    pub(super) follow_symlink: bool,
     pub(super) projection_id: String,
     pub(super) target_claim_id: String,
     pub(super) target_path: String,
@@ -83,6 +85,8 @@ pub fn prepare_live_mounts(
             Digest::of_text(&authentication.target_claim_id),
             &path,
             authentication.target_path,
+            authentication.writable,
+            authentication.follow_symlink,
         )?);
     }
     mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
@@ -173,6 +177,12 @@ pub fn validate_prepared_projections(
             || expected.normalized_target != mount.target_path
             || expected.access != access
             || !mount.has_valid_engine_source()
+            || mount.follow_symlink
+                != derived.authentication.as_ref().is_some_and(|auth| {
+                    auth.follow_symlink && mount.projection_id.as_str() == auth.projection_id
+                })
+            || (mount.follow_symlink
+                && (mount.writable || mount.entry_type != Some(super::ProjectionEntryType::File)))
         {
             return Err(ProjectionError::target(
                 "prepared mount differs from its declaration",
@@ -258,7 +268,7 @@ pub fn validate_prepared_projections(
                 && prepared.mounts.iter().any(|mount| {
                     mount.projection_id.as_str() == expected.projection_id
                         && mount.target_path == expected.target_path
-                        && mount.writable
+                        && mount.writable == expected.writable
                 }) => {}
         (Some(expected), Some(snapshot))
             if expected.delivery == AuthenticationDelivery::Copy
@@ -910,18 +920,39 @@ fn derive_authentication_input(
             ));
         }
     };
+    let writable =
+        item.pointer("/target/direction").and_then(Value::as_str) == Some("bidirectional");
+    let follow_symlink = item.get("followSymlink").and_then(Value::as_bool) == Some(true);
+    if follow_symlink && (writable || delivery != AuthenticationDelivery::Live) {
+        return Err(ProjectionError::contract(
+            "following the auth filename requires live read-only access",
+        ));
+    }
     let target_claim_id = claim_id(ProjectionTargetMechanism::CodexAuthentication, id, None);
     push_claim(
         derived,
         target_claim_id.clone(),
         TargetKind::Path,
         target_path.clone(),
-        if delivery == AuthenticationDelivery::Live {
-            TargetAccess::ReadWrite
-        } else {
-            TargetAccess::Create
+        match (delivery, writable) {
+            (AuthenticationDelivery::Live, true) => TargetAccess::ReadWrite,
+            (AuthenticationDelivery::Live, false) => TargetAccess::ReadOnly,
+            (AuthenticationDelivery::Copy, _) => TargetAccess::Create,
         },
     );
+    if follow_symlink {
+        push_claim(
+            derived,
+            claim_id(
+                ProjectionTargetMechanism::CodexAuthentication,
+                id,
+                Some("directory"),
+            ),
+            TargetKind::Path,
+            super::materialize::auth_view::DIRECTORY.to_owned(),
+            TargetAccess::ReadOnly,
+        );
+    }
     push_descriptor(
         derived,
         id,
@@ -943,6 +974,8 @@ fn derive_authentication_input(
     };
     derived.authentication = Some(AuthenticationDeclaration {
         delivery,
+        writable,
+        follow_symlink,
         projection_id: id.to_owned(),
         target_claim_id,
         target_path,
@@ -958,6 +991,8 @@ fn resolve_authentication(
     let source_path = authentication_source_path(&declaration.source)?;
     Ok(AuthenticationIntent {
         delivery: declaration.delivery,
+        writable: declaration.writable,
+        follow_symlink: declaration.follow_symlink,
         projection_id: Id::new(declaration.projection_id).map_err(|_| {
             ProjectionError::contract("the authentication projection identifier is invalid")
         })?,
@@ -1190,6 +1225,131 @@ mod tests {
 
     fn source_test_directory() -> TestDirectory {
         TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"))
+    }
+
+    #[test]
+    fn live_auth_is_read_only_by_default_and_write_access_is_bound_to_the_plan() {
+        use crate::configuration::TargetAccess;
+        let directory = source_test_directory();
+        let path = directory.path().join("auth.json");
+        fs::write(&path, b"disposable selected source").unwrap();
+        let mut value = json!({
+            "schema_version":"1", "project":{"name":"auth-access"},
+            "workspace":{"mode":"local-only"}, "agents":{"codex":{"personal_instructions":false}},
+            "authentication":{"codex":"host"}
+        });
+        let direction = "/capabilities/credentials/authentication/items/0/target/direction";
+        assert_eq!(
+            document(&value).resolved_value().pointer(direction),
+            Some(&json!("host-to-environment"))
+        );
+        for (access, writable) in [
+            (None, false),
+            (Some("read-only"), false),
+            (Some("read-write"), true),
+        ] {
+            let mut auth = json!({"file":path});
+            if let Some(access) = access {
+                auth["access"] = json!(access);
+            }
+            value["authentication"]["codex"] = auth;
+            let configuration = document(&value);
+            let claims = projection_target_claims(&configuration).unwrap();
+            let claim = claims
+                .iter()
+                .find(|claim| claim.normalized_target.ends_with("/.codex/auth.json"))
+                .unwrap();
+            assert_eq!(
+                claim.access,
+                if writable {
+                    TargetAccess::ReadWrite
+                } else {
+                    TargetAccess::ReadOnly
+                }
+            );
+            let mounts = prepare_live_mounts(&configuration, directory.path()).unwrap();
+            assert_eq!(mounts.len(), 1);
+            assert_eq!(mounts[0].writable(), writable);
+            let plan = compile_test_plan_with_claims(&configuration, &claims);
+            let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+            let mut prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+            super::validate_prepared_projections(
+                &configuration,
+                &prepared,
+                plan.fingerprint(),
+                None,
+            )
+            .unwrap();
+            prepared.mounts[0].writable = !writable;
+            assert!(
+                super::validate_prepared_projections(
+                    &configuration,
+                    &prepared,
+                    plan.fingerprint(),
+                    None
+                )
+                .is_err()
+            );
+        }
+        value["authentication"]["codex"]["mode"] = json!("copy");
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).is_err()
+        );
+    }
+
+    /// TC-ACC-HOST-CONTROL-001: the grant may select the official host file by default.
+    #[test]
+    fn read_only_filename_grant_without_a_path_uses_the_host_codex_home() {
+        let config = document(&json!({
+            "schema_version": "1",
+            "project": {"name": "host-auth"},
+            "workspace": {"mode": "local-only"},
+            "authentication": {"codex": {"access": "read-only", "follow_symlink": true}}
+        }));
+        let auth = config
+            .resolved_value()
+            .pointer("/capabilities/credentials/authentication/items/0")
+            .unwrap();
+        assert_eq!(auth["source"], json!({"kind": "official-codex-home"}));
+        assert_eq!(auth["mode"], "live");
+        assert_eq!(auth["target"]["direction"], "host-to-environment");
+        assert_eq!(auth["followSymlink"], true);
+    }
+
+    #[test]
+    fn filename_grant_requires_the_declared_read_only_authentication_source() {
+        let directory = source_test_directory();
+        let path = directory.path().join("auth.json");
+        fs::write(&path, b"synthetic").unwrap();
+        let mut value = json!({"schema_version":"1", "project":{"name":"auth-view"},
+            "workspace":{"mode":"local-only"}, "agents":{"codex":{"personal_instructions":false}},
+            "authentication":{"codex":{"file":path, "follow_symlink":true}}});
+        let config = document(&value);
+        let claims = projection_target_claims(&config).unwrap();
+        assert!(claims.iter().any(
+            |claim| claim.normalized_target == super::super::materialize::auth_view::DIRECTORY
+        ));
+        let plan = compile_test_plan_with_claims(&config, &claims);
+        let manifest = compile_projection_manifest(&config, &plan).unwrap();
+        let mut prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+        assert!(prepared.mounts[0].follows_auth_symlink());
+        super::validate_prepared_projections(&config, &prepared, plan.fingerprint(), None).unwrap();
+        prepared.mounts[0].follow_symlink = false;
+        assert!(
+            super::validate_prepared_projections(&config, &prepared, plan.fingerprint(), None)
+                .is_err()
+        );
+        for (field, value_) in [("access", "read-write"), ("mode", "copy")] {
+            value["authentication"]["codex"][field] = json!(value_);
+            assert!(
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+                    .is_err()
+            );
+            value["authentication"]["codex"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
     }
 
     #[test]

@@ -410,6 +410,18 @@ pub trait RuntimeProvider: Send {
         resources: &Self::ResourceSet,
         snapshot: crate::projections::AuthenticationSnapshot,
     ) -> Result<(), super::ProviderFailure>;
+    /// Reopen the opted-in credential filename for an already admitted workload.
+    fn publish_live_auth_view(
+        &mut self,
+        _resources: &Self::ResourceSet,
+        _mount: &crate::projections::ProjectionMount,
+    ) -> Result<(), super::ProviderFailure> {
+        Err(super::ProviderFailure {
+            diagnostic: None,
+            retryable: false,
+            may_have_mutated: false,
+        })
+    }
     fn publish_generated(
         &mut self,
         resources: &Self::ResourceSet,

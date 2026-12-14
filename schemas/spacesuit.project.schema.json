@@ -302,8 +302,23 @@
                     "copy"
                   ],
                   "default": "live"
+                },
+                "follow_symlink": { "type": "boolean", "default": false },
+                "access": {
+                  "enum": ["read-only", "read-write"],
+                  "default": "read-only"
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": { "required": ["follow_symlink"], "properties": { "follow_symlink": { "const": true } } },
+                  "then": { "properties": { "mode": { "const": "live" }, "access": { "const": "read-only" } } }
+                },
+                {
+                  "if": { "required": ["mode"], "properties": { "mode": { "const": "copy" } } },
+                  "then": { "not": { "required": ["access"] } }
+                }
+              ]
             }
           ]
         },

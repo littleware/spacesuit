@@ -225,15 +225,15 @@ must be enabled in the account's security settings or workspace permissions.
 The sign-in code and subsequent phone-pairing code are different credentials.
 Never paste either into an agent prompt or public channel.
 
-Signing in changes the environment's Codex credentials. Existing optional auth
-sharing stays as configured: Docker live mode also writes the selected host auth file;
-copy mode and unshared credentials remain local to the environment. Codex owns
-routine token renewal. If access is revoked, sign-in expires, or setup is
-interrupted, run the same setup command again; it preserves workspace and tasks.
-An interrupted CLI may leave an upstream login to expire. Setup never logs out
-first or automatically replays task input.
-Kubernetes live authentication writes the selected shared cluster file. Host
-refresh is explicit; cluster renewal does not depend on the originating machine.
+A live auth mount is read-only by default. Switch accounts at the source. The
+existing Runtime Controller detects a changed login or workspace visible in
+the environment and restarts only the idle Codex app-server.
+On Docker, the source is the selected host file. On Kubernetes, the source
+is the selected cluster file, and importing a host update is explicit.
+Only an explicit `access: read-write` grant permits writes to the shared file.
+With copy mode or unshared credentials, sign-in is local to the environment.
+Codex owns routine token renewal. If setup is interrupted, run it again to
+continue pairing. An upstream sign-in left open by an interrupted CLI expires.
 
 Pairing belongs to an environment. Its default session uses the Spacesuit
 project name for the Codex project rooted at `/workspace`; named sessions use

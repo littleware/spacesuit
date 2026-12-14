@@ -80,6 +80,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Finite publisher. The engine grants its source and destination mounts.
+    #[command(hide = true)]
+    AuthView {
+        #[arg(value_parser = ["prepare", "publish", "clear"])]
+        action: String,
+    },
     /// Finite source helper; never opens Controller stores or listeners.
     #[command(hide = true)]
     SourceMaterialize {
@@ -87,7 +93,7 @@ enum Command {
         kind: String,
         #[arg(long)]
         digest: Option<String>,
-        #[arg(value_parser = ["inspect", "seed", "refresh"])]
+        #[arg(value_parser = ["inspect", "seed", "refresh", "view-inspect", "view-seed", "view-refresh"])]
         action: String,
     },
     /// Fixed node-local namespace engine entrypoints.
@@ -204,6 +210,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 "{}",
                 live::run(&action, kind, digest.as_deref(), std::io::stdin().lock())?
             );
+            Ok(())
+        }
+        Command::AuthView { action } => {
+            use spacesuit_core::projections::materialize::auth_view::{self, Action};
+            let action = match action.as_str() {
+                "prepare" => Action::Prepare,
+                "clear" => Action::Clear,
+                "publish" => Action::Publish,
+                _ => return Err("unknown credential publication action".into()),
+            };
+            auth_view::reconcile(
+                auth_view::OUTPUT.as_ref(),
+                auth_view::SOURCE.as_ref(),
+                action,
+            )?;
             Ok(())
         }
         Command::NetworkEngine { command } => network_engine(command),

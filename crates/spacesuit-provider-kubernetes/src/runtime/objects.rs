@@ -588,8 +588,25 @@ fn build(
         volumes.push(json!({"name":"live-sources", "persistentVolumeClaim":{"claimName":crate::installation::SOURCES}}));
         for source in &sources.bindings {
             let binding = &source.binding;
-            mounts.push(json!({"name":"live-sources", "mountPath":binding.target_path,
-                "subPath":binding.relative_path, "readOnly":binding.access == InputAccess::ReadOnly}));
+            let (path, subpath) = match binding.auth_directory() {
+                Some(directory) => {
+                    primary_meta
+                        .annotations
+                        .as_mut()
+                        .ok_or_else(conflict)?
+                        .insert(
+                            crate::inputs::AUTH_SOURCE_CLAIM_UID.into(),
+                            binding.claim_uid.as_str().into(),
+                        );
+                    (
+                        spacesuit_core::projections::materialize::auth_view::DIRECTORY,
+                        directory,
+                    )
+                }
+                None => (binding.target_path.as_str(), binding.relative_path.as_str()),
+            };
+            mounts.push(json!({"name":"live-sources", "mountPath":path,
+                "subPath":subpath, "readOnly":binding.access == InputAccess::ReadOnly}));
         }
     }
     let mut capabilities = json!({"drop":["ALL"]});

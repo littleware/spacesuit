@@ -28,10 +28,52 @@ authentication:
     file: ~/.codex/auth.json
 ```
 
-By default, Spacesuit mounts the selected file read-write at
-`/home/<runtime-user>/.codex/auth.json`. Updates to its contents are shared between
-the host and container, including credential refreshes performed by Codex. The
-host and selected file must remain available while the environment uses the mount.
+Spacesuit mounts the selected file read-only at
+`/home/<runtime-user>/.codex/auth.json` by default. Switching accounts on the
+Mac updates the source. The existing Runtime Controller checks environments in
+turn. It compares the login and workspace visible at that path with the account
+served by Codex. Activity in another project does not reset the check. Once
+Codex is idle, a difference causes Spacesuit to restart only its app-server.
+The container, SSH shells and other processes continue running. A Codex client
+may need to reconnect. Rotating tokens for the same login and workspace leaves
+the app-server running.
+
+A direct file bind can keep the old file after Codex replaces it by rename.
+To pick up account switches across replacements, enable the read-only grant for
+the configured filename. This also trusts whoever can change that filename to
+select its target through a symbolic link.
+
+```yaml
+authentication:
+  codex:
+    access: read-only
+    follow_symlink: true
+```
+
+On Docker the Controller reopens the selected host filename and publishes a
+complete credential into a private read-only directory visible to the project.
+The auth grant includes only that file. A running environment created with the
+old file bind needs one planned recreation to adopt the new mount. Subsequent
+account switches preserve the container and its SSH shells.
+
+All environments following the same source pick up the switch. Each waits for
+its own active Codex work to finish. A separate source gives an environment an
+independent account. If you can reach the owning host over SSH, run
+`codex login --device-auth` there as the user who owns the selected Codex file
+and complete sign-in in a browser. The Slack `@Spacesuit /remote pair` command
+handles remote pairing. The shared login remains under the host user's control.
+
+On Kubernetes the Controller observes the selected cluster file. An explicit
+`spacesuit project register --refresh-sources` imports an updated host login.
+
+To permit writes back to this exact shared file, opt in explicitly.
+
+```yaml
+authentication:
+  codex:
+    mode: live
+    access: read-write
+```
 
 For an independent snapshot, select copy mode:
 

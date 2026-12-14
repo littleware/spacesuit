@@ -188,6 +188,9 @@ pub struct ProjectionMount {
     pub(crate) entry_type: Option<ProjectionEntryType>,
     pub(crate) target_path: String,
     pub(crate) writable: bool,
+    /// Only the explicit live read-only Codex credential may follow its name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) follow_symlink: bool,
 }
 
 impl ProjectionMount {
@@ -240,6 +243,10 @@ impl ProjectionMount {
     #[must_use]
     pub const fn writable(&self) -> bool {
         self.writable
+    }
+
+    pub const fn follows_auth_symlink(&self) -> bool {
+        self.follow_symlink
     }
 }
 
@@ -659,6 +666,8 @@ impl fmt::Debug for ForwardedSecret {
 #[derive(Clone)]
 pub struct AuthenticationIntent {
     pub(crate) delivery: AuthenticationDelivery,
+    pub(crate) writable: bool,
+    pub(crate) follow_symlink: bool,
     pub(crate) projection_id: Id,
     pub(crate) plan_fingerprint: Digest,
     pub(crate) target_claim_id_digest: Digest,

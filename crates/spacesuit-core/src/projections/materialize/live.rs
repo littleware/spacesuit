@@ -20,7 +20,12 @@ fn invalid() -> ProjectionError {
 /// until an explicit seed or refresh has selected an exact cluster directory.
 pub fn capture(mount: &ProjectionMount) -> Result<Zeroizing<Vec<u8>>, ProjectionError> {
     let mut builder = tar::Builder::new(super::SensitiveArchive::with_capacity(0));
-    let mut pending = vec![(mount.source_path().to_path_buf(), "data".to_owned())];
+    let source = if mount.follows_auth_symlink() {
+        super::super::source::checked_auth_path(mount.source_path(), true).map_err(|_| invalid())?
+    } else {
+        mount.source_path().to_path_buf()
+    };
+    let mut pending = vec![(source, "data".to_owned())];
     let mut files = 0usize;
     let mut bytes = 0usize;
     while let Some((path, relative)) = pending.pop() {
@@ -177,31 +182,52 @@ mod linux {
         drop(opened);
         fs::remove_dir_all(root).unwrap();
     }
-    fn state(root: &File, kind: ProjectionEntryType) -> io::Result<Option<u64>> {
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum SourceState {
+        Unseeded,
+        SignedOut,
+        Ready(u64),
+    }
+
+    fn state(root: &File, kind: ProjectionEntryType, view: bool) -> io::Result<SourceState> {
         let marker = match OpenOptions::new()
             .read(true)
-            .custom_flags(O_NOFOLLOW)
+            .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
             .open(child(root, ".ready"))
         {
             Ok(file) => regular(file)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(SourceState::Unseeded);
+            }
             Err(error) => return Err(error),
         };
         let mut value = String::new();
         marker.take(64).read_to_string(&mut value)?;
-        let file = OpenOptions::new()
+        let inode = value
+            .strip_suffix('\n')
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v != 0)
+            .ok_or_else(unsafe_source)?;
+        let file = match OpenOptions::new()
             .read(true)
-            .custom_flags(O_NOFOLLOW)
-            .open(child(root, "data"))?;
+            .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(child(root, "data"))
+        {
+            Ok(file) => file,
+            Err(error) if view && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(SourceState::SignedOut);
+            }
+            Err(error) => return Err(error),
+        };
         let meta = file.metadata()?;
         if meta.uid() != 1000
             || meta.is_file() != (kind == ProjectionEntryType::File)
             || meta.is_dir() != (kind == ProjectionEntryType::Directory)
-            || value != format!("{}\n", meta.ino())
+            || (!view && inode != meta.ino())
         {
             return Err(unsafe_source());
         }
-        Ok(Some(meta.ino()))
+        Ok(SourceState::Ready(meta.ino()))
     }
     fn parent(root: &File, path: &Path) -> io::Result<(File, String)> {
         let parts = path
@@ -237,15 +263,39 @@ mod linux {
                 .create(true)
                 .truncate(false)
                 .mode(0o600)
-                .custom_flags(O_NOFOLLOW)
+                .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(child(&root, ".lock"))?,
         )?;
         lock.try_lock().map_err(|_| unsafe_source())?;
-        let prior = state(&root, kind)?;
-        if action == "inspect" {
-            return Ok(if prior.is_some() { "present" } else { "absent" });
+        use crate::projections::materialize::auth_view::{self, Action};
+        let view = action.starts_with("view-");
+        let action = action.strip_prefix("view-").unwrap_or(action);
+        if view && kind != ProjectionEntryType::File {
+            return Err(unsafe_source());
         }
-        if !matches!(action, "seed" | "refresh") || (action == "seed" && prior.is_some()) {
+        let publish =
+            |action| auth_view::reconcile(Path::new("/source"), Path::new("/source/data"), action);
+        let prior = state(&root, kind, view)?;
+        if action == "inspect" {
+            if view {
+                publish(match prior {
+                    SourceState::Unseeded => Action::Prepare,
+                    SourceState::SignedOut => Action::Clear,
+                    SourceState::Ready(_) => Action::Publish,
+                })?;
+                if prior == SourceState::SignedOut {
+                    return Ok("signed-out");
+                }
+            }
+            return Ok(if prior != SourceState::Unseeded {
+                "present"
+            } else {
+                "absent"
+            });
+        }
+        if !matches!(action, "seed" | "refresh")
+            || (action == "seed" && prior != SourceState::Unseeded)
+        {
             return Err(unsafe_source());
         }
         // A previous seed with no completion marker is deliberately not replayed.
@@ -286,7 +336,7 @@ mod linux {
                 // read-only host mode must still permit an explicit refresh.
                 let file = match OpenOptions::new()
                     .read(true)
-                    .custom_flags(O_NOFOLLOW)
+                    .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(&path)
                 {
                     Ok(file) => regular(file)?,
@@ -296,7 +346,7 @@ mod linux {
                             .write(true)
                             .create_new(true)
                             .mode(0o600)
-                            .custom_flags(O_NOFOLLOW)
+                            .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
                             .open(&path)?,
                     )?,
                     Err(error) => return Err(error),
@@ -346,10 +396,10 @@ mod linux {
         }
         let data = OpenOptions::new()
             .read(true)
-            .custom_flags(O_NOFOLLOW)
+            .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
             .open(child(&root, "data"))?;
         let inode = data.metadata()?.ino();
-        if prior.is_some_and(|prior| prior != inode) {
+        if matches!(prior, SourceState::Ready(previous) if previous != inode) {
             return Err(unsafe_source());
         }
         let mut marker = regular(
@@ -358,7 +408,7 @@ mod linux {
                 .create(true)
                 .truncate(false)
                 .mode(0o600)
-                .custom_flags(O_NOFOLLOW)
+                .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(child(&root, ".ready"))?,
         )?;
         let value = format!("{inode}\n");
@@ -366,6 +416,9 @@ mod linux {
         marker.set_len(value.len() as u64)?;
         marker.sync_all()?;
         root.sync_all()?;
+        if view {
+            publish(Action::Publish)?;
+        }
         Ok("complete")
     }
 }

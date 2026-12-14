@@ -536,6 +536,7 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
 
     if let Some(codex) = value.pointer("/authentication/codex") {
         let mode = codex.get("mode").and_then(Value::as_str).unwrap_or("live");
+        let writable = codex.get("access").and_then(Value::as_str) == Some("read-write");
         let source = if let Some(file) = codex.get("file").and_then(Value::as_str) {
             json!({
                 "kind": "official-codex-auth-file",
@@ -544,7 +545,7 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
         } else {
             json!({"kind": "official-codex-home"})
         };
-        authentication.push(json!({
+        let mut entry = json!({
             "id": "codex-owner",
             "mode": mode,
             "source": source,
@@ -552,9 +553,13 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
                 "kind": "codex-authentication-file",
                 "consumer": "official-codex",
                 "permissions": "0600",
-                "direction": if mode == "live" { "bidirectional" } else { "host-to-environment" }
+                "direction": if writable { "bidirectional" } else { "host-to-environment" }
             }
-        }));
+        });
+        if codex.get("follow_symlink") == Some(&Value::Bool(true)) {
+            entry["followSymlink"] = Value::Bool(true);
+        }
+        authentication.push(entry);
     }
 
     if let Some(hosts) = value
