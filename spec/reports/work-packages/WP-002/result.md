@@ -130,10 +130,14 @@ Local acceptance and the two-account private repository check passed.
   the app, one fresh session read private PRs through both logins. The
   second PR's head matched the CLI result. A fresh process repeated the
   second read without an override.
-- The live check used the installed build's native app setting. The base
-  and branch schemas both reject that project's separate
-  `authentication.codex.follow_symlink` setting with either connector
-  choice. No authentication policy was changed for the check.
+- The original base lacked the installed build's read-only
+  `authentication.codex.follow_symlink` grant. After integrating WP-016
+  at `04dee46`, the combined CLI at `4f57501` validated both unchanged
+  live configurations, both examples and filename following with the
+  connector enabled and disabled. The CLI and exported schema agreed
+  across 36 authentication combinations. No credentials were changed.
+  Repeating the three Cargo checks above passed with 1,733 tests passed,
+  32 ignored and no failures.
 - No new credentials, dependencies, processes or stores are required.
   Native Windows and full provider qualification were not rerun. These
   checks do not establish a deployment or change existing gate verdicts.
