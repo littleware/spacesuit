@@ -8,11 +8,11 @@ module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-12-14'
-version: 13.0.0
+version: 14.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '12.x'
+breaking_change_from: '13.x'
 deprecation_date: null
 ---
 
@@ -30,6 +30,11 @@ deprecation_date: null
   accepted projection plan.
 
 ## Contract definition
+
+The optional public `authentication.codex.follow_symlink` grants live
+read-only access to the file addressed by the configured auth filename.
+It expands to `followSymlink: true` on that authentication declaration.
+Omission retains the existing source-link policy and plan representation.
 
 This is an in-process typed-data boundary, not an RPC protocol. The compact
 public schema contains project settings only. Private expansion publishes
@@ -133,7 +138,8 @@ authority; preparation equality never substitutes for current runtime observatio
 `authentication.codex` accepts `host` or an object with optional `file` and
 `mode: live|copy`. Omitted file selects the official host auth file; omitted mode
 is `live`. Existing authentication enable/disable selection is unchanged.
-Live grants read/write access to that exact file only; copy uses the one-way
+For live mode, optional `access: read-only|read-write` defaults to read-only.
+Only an explicit read-write setting grants writes to the exact file. Copy uses the one-way
 owned snapshot. Internal normalization records mode and the corresponding
 direction explicitly. Secret bytes stay outside redacted plans/fingerprints.
 Remote registration retains prepared configuration rather than a path to reread
@@ -485,7 +491,7 @@ fields remain errors.
 
 ## Migration guidance
 
-Version 13 makes the enabled GitHub connector default explicit for schema 1
+Version 14 makes the enabled GitHub connector default explicit for schema 1
 projects and includes the effective choice in saved input comparisons.
 CLI, registration and runtime readers must support the new field before use.
 Reapply the project to refresh saved inputs. Connect a GitHub login in Codex

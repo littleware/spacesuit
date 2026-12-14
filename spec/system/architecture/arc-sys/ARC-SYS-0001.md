@@ -29,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-11-19'
 ---
 
 # Module boundaries and integration patterns
@@ -352,8 +352,8 @@ unrepresentable target but cannot move or rewrite it silently.
 ### Authentication and secrets
 
 - The official host Codex login produces the sole Codex authentication input.
-  `projections` shares only its selected file through a dedicated live RW binding
-  by default, or explicit one-way copy into owned secret storage.
+  `projections` shares only its selected file through a dedicated live read-only binding
+  by default, an explicitly writable binding, or explicit one-way copy into owned secret storage.
 - Host Codex configuration, sessions, history, logs, caches, and unrelated home
   content are not imported. Only the exact selected live file permits host writes.
 - Credential delivery is independent of network grants and waits for exact

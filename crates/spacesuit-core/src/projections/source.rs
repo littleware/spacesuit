@@ -27,6 +27,8 @@ pub fn prepare_authentication_mount(
         intent.target_claim_id_digest.clone(),
         &intent.source_path,
         intent.target_path.clone(),
+        intent.writable,
+        intent.follow_symlink,
     )
     .map(Some)
 }
@@ -36,10 +38,24 @@ pub(super) fn authentication_mount(
     target_claim_id_digest: Digest,
     path: &Path,
     target_path: String,
+    writable: bool,
+    follow_symlink: bool,
 ) -> Result<ProjectionMount, ProjectionError> {
-    inspect_authentication_path(path).map_err(|_| ProjectionError::authentication_unavailable())?;
-    let source_path =
-        fs::canonicalize(path).map_err(|_| ProjectionError::authentication_unavailable())?;
+    let resolved = checked_auth_path(path, follow_symlink)
+        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source_path = if follow_symlink {
+        let parent = path
+            .parent()
+            .ok_or_else(ProjectionError::authentication_unavailable)?;
+        let name = path
+            .file_name()
+            .ok_or_else(ProjectionError::authentication_unavailable)?;
+        fs::canonicalize(parent)
+            .map_err(|_| ProjectionError::authentication_unavailable())?
+            .join(name)
+    } else {
+        resolved
+    };
     let source_path_digest =
         Digest::of_text(&super::prepare::host_path_identity_text(&source_path)?);
     Ok(ProjectionMount {
@@ -49,7 +65,8 @@ pub(super) fn authentication_mount(
         entry_type: Some(super::ProjectionEntryType::File),
         source_path,
         target_path,
-        writable: true,
+        writable,
+        follow_symlink,
     })
 }
 
@@ -58,7 +75,26 @@ pub(super) fn authentication_mount(
 pub fn inspect_authentication_source(
     intent: &AuthenticationIntent,
 ) -> Result<(), AuthenticationWarning> {
-    inspect_authentication_path(&intent.source_path)
+    checked_auth_path(&intent.source_path, intent.follow_symlink).map(|_| ())
+}
+
+pub(super) fn checked_auth_path(
+    path: &Path,
+    follow: bool,
+) -> Result<PathBuf, AuthenticationWarning> {
+    if follow {
+        let parent = path.parent().ok_or(AuthenticationWarning::UnsafeSource)?;
+        inspect_selected_path(parent)?;
+        let leaf = fs::symlink_metadata(path).map_err(map_source_error)?;
+        if !leaf.file_type().is_symlink() && (is_link_or_reparse(&leaf) || !leaf.is_file()) {
+            return Err(AuthenticationWarning::UnsafeSource);
+        }
+    } else {
+        inspect_selected_path(path)?;
+    }
+    let resolved = fs::canonicalize(path).map_err(map_source_error)?;
+    inspect_authentication_path(if follow { &resolved } else { path })?;
+    Ok(resolved)
 }
 
 fn inspect_authentication_path(path: &Path) -> Result<(), AuthenticationWarning> {
@@ -252,10 +288,12 @@ fn open_without_reparse(path: &Path) -> Result<File, AuthenticationWarning> {
         .map_err(map_source_error)
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn open_without_reparse(path: &Path) -> Result<File, AuthenticationWarning> {
+    use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new()
         .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(map_source_error)
 }
@@ -350,6 +388,8 @@ mod tests {
         let capture = |path| {
             let intent = AuthenticationIntent {
                 delivery: AuthenticationDelivery::Copy,
+                writable: false,
+                follow_symlink: false,
                 projection_id: Id::new("codex-owner").unwrap(),
                 plan_fingerprint: Digest::of_text("plan"),
                 target_claim_id_digest: Digest::of_text("claim"),
@@ -372,6 +412,47 @@ mod tests {
         assert!(!format!("{first:?}").contains("canary"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn opt_in_preserves_the_registered_filename_across_retarget_and_replacement() {
+        use std::os::unix::fs::symlink;
+        let root = source_test_directory();
+        let folder = fs::canonicalize(root.path()).unwrap();
+        let path = folder.join("auth.json");
+        for file in ["one", "two"] {
+            fs::write(folder.join(file), file).unwrap();
+        }
+        symlink("one", &path).unwrap();
+        let prepare = |opt_in| {
+            super::authentication_mount(
+                Id::new("codex").unwrap(),
+                Digest::of_text("auth"),
+                &path,
+                "/home/developer/.codex/auth.json".into(),
+                false,
+                opt_in,
+            )
+        };
+        assert!(prepare(false).is_err());
+        let registered = prepare(true).unwrap();
+        assert_eq!(registered.source_path(), path);
+        symlink("two", folder.join("next")).unwrap();
+        fs::rename(folder.join("next"), &path).unwrap();
+        assert_eq!(
+            super::checked_auth_path(&path, true).unwrap(),
+            folder.join("two")
+        );
+        assert_eq!(
+            prepare(true).unwrap().source_path_digest(),
+            registered.source_path_digest()
+        );
+        fs::rename(folder.join("one"), &path).unwrap();
+        assert_eq!(super::checked_auth_path(&path, true).unwrap(), path);
+        symlink(&folder, folder.join("bad")).unwrap();
+        fs::rename(folder.join("bad"), &path).unwrap();
+        assert!(prepare(true).is_err());
+    }
+
     #[test]
     fn stable_nonempty_file_is_captured_without_debug_exposure() {
         let directory = source_test_directory();
@@ -389,6 +470,8 @@ mod tests {
         fs::write(&source, b"opaque-canary").unwrap();
         let intent = AuthenticationIntent {
             delivery: AuthenticationDelivery::Copy,
+            writable: false,
+            follow_symlink: false,
             projection_id: Id::new("codex-owner").unwrap(),
             plan_fingerprint: Digest::of_text("plan"),
             target_claim_id_digest: Digest::of_text("claim"),

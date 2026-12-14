@@ -37,7 +37,7 @@ rollout_strategy: big-bang
 For the 2026-12-14 amendment, resolve the GitHub connector once alongside
 other typed Codex settings. Use the existing configuration projection across
 providers. No new process, store, dependency, credential lookup or network
-grant is needed. Version 13 of IFC-CONFIGURATION-POLICY-PLAN-001 makes the
+grant is needed. Version 14 of IFC-CONFIGURATION-POLICY-PLAN-001 makes the
 enabled default explicit and changes the input fingerprint. Keep explicit
 opt-outs and test that the compiler cannot accidentally
 enable other apps or overwrite their policies. Verify both settings through

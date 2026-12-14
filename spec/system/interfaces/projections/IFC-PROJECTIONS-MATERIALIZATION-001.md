@@ -7,12 +7,12 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
-version: 4.0.0
+updated: '2026-11-19'
+version: 5.1.0
 provided_by:
   module: projections
   spec: SPEC-PROJECTIONS-001-MATERIALIZATION
-breaking_change_from: '3.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -32,7 +32,7 @@ deprecation_date: null
 Version 4 adds a closed `ClusterProjectionSource` to the existing local source
 variants. It binds RuntimeId and an exact `ClusterInputBinding` from the provider
 interface. `cluster-pvc` maps only to declared live RO/RW file targets;
-`cluster-authentication-live` maps only to the dedicated RW Codex auth file.
+`cluster-authentication-live` maps only to the dedicated Codex auth file with its declared access.
 The same materializer and target-claim checks serve both backends. Automatic
 registration preparation maps existing enabled declaration IDs; it cannot change mechanism,
 target, access or authority. Missing, duplicate or foreign bindings fail.
@@ -90,15 +90,18 @@ source binding, never a generic ordinary-file target.
   globally validated before source reads or backend mutation; collisions are
   independent of declaration order.
 - INV-4: Only the selected official Codex authentication file is shared.
-  `mode: live` (default) binds that exact file read/write at its dedicated target;
-  host and environment writes are visible through the binding. No whole-home
-  mount or host-write denial is claimed for it. `mode: copy` installs one-way
+  `mode: live` (default) binds that exact file read-only at its dedicated target.
+  Host changes remain visible. Only explicit read-write access allows the
+  selected environment to write back. `mode: copy` installs one-way
   owned opaque snapshots; environment writes do not update the host. Missing,
   empty or unstable copy sources retain a prior complete snapshot or none.
   An unavailable/unsafe live binding is reported, never silently copied or
   broadened to a parent directory. Cleanup never deletes the host source.
-  The file-object semantics in INV-2 apply; authentication does not authorize
-  a parent-directory mount to follow source replacement. Qualification must
+  An explicit live read-only auth declaration with `followSymlink: true`
+  selects the regular file currently addressed by its registered filename.
+  Its dedicated read-only directory delivers complete replacements by name.
+  Other live files retain INV-2 file-object semantics. Authentication grants
+  no host parent-directory mount. Qualification must
   exercise the selected upstream version's actual refresh/write-back path.
 
 - INV-4a: For copy mode, `RefreshDecision` has exactly three truthful outcomes. A

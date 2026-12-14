@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-11-19'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -141,6 +141,14 @@ And malformed ambiguous unsupported or exhausted project discovery fails visibly
 ```
 
 ## Data requirements
+
+An owned running environment using live Codex auth SHALL follow a confirmed
+change of login owner or workspace after the serving Codex process is observed
+idle. Missing or ambiguous identifiers, an unstable source, active work or
+an unavailable client observation SHALL defer activation. Ordinary token
+renewal in the same login and workspace SHALL preserve the serving process.
+Only the configured file participates. Source identity is never inferred
+from token contents, account email or file modification time.
 
 - Inputs: Installed Spacesuit product/build identity and supported schema sets; selected project/environment identity; committed Controller-known lifecycle, generation and last full verification; bounded current exact-target compute and managed-process observation; accepted plan fingerprint when one exists; active configuration, state, journal, machine-output, and host-control contract schema versions; typed backend runtime, environment image, Codex pair/evidence, and optional active-session records; current journal, bounded component logs, ownership inventory, compatibility manifest, redaction policy, and explicit diagnostic or destructive authorization.
 - Outputs: A closed global `VersionReport`; a closed environment-scoped `EnvironmentStatusReport` returned by ordinary JSON status; the existing `EnvironmentCompatibilityReport` returned by `status --deep --format json`; typed human status/doctor results derived from the same records; bounded log stream; previewed local diagnostic bundle; recovery plan; export receipt; and owned-only garbage-collection diff.

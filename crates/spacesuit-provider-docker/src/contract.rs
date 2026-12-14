@@ -1128,6 +1128,8 @@ pub struct DockerProjectionMountRecord {
     pub source_path_digest: Digest,
     pub target_path: String,
     pub writable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_symlink: bool,
 }
 
 impl From<&ProjectionMount> for DockerProjectionMountRecord {
@@ -1138,6 +1140,7 @@ impl From<&ProjectionMount> for DockerProjectionMountRecord {
             source_path_digest: value.source_path_digest().clone(),
             target_path: value.target_path().to_owned(),
             writable: value.writable(),
+            follow_symlink: value.follows_auth_symlink(),
         }
     }
 }

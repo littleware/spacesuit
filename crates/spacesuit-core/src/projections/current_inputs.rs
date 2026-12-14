@@ -291,6 +291,8 @@ pub fn capture_current_projection_inputs(
                     Digest::of_text(&intent.target_claim_id),
                     &source,
                     intent.target_path.clone(),
+                    intent.writable,
+                    intent.follow_symlink,
                 )?)
             }
         }

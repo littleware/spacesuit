@@ -166,7 +166,12 @@ skills:
 # whole-value operation; Spacesuit never writes resolved values to config,
 # plans, logs, diagnostics, or generated project files.
 authentication:
-  # Use refreshable host Codex authentication, or use {file: <host path>}.
+  # Live Codex authentication is read-only by default. To follow a file
+  # replaced by rename or a retargeted symbolic link, replace "codex: host"
+  # with the block below. Only use this for a filename you trust.
+  # codex:
+  #   access: read-only
+  #   follow_symlink: true
   codex: host
   hosts:
     github.com:

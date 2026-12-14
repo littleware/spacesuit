@@ -20,7 +20,73 @@ use zeroize::Zeroizing;
 const BINARY: &str = "/usr/local/bin/spacesuit-runtime-controller";
 const CONTAINER: &str = "source";
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SourceAction {
+    Seed,
+    Refresh,
+    Observe,
+}
+
 impl KubernetesClient {
+    pub(crate) fn observe_auth_source(
+        &self,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        mount: &ProjectionMount,
+    ) -> Result<(), KubernetesError> {
+        let prepared = self.prepare_source_bindings(deployment, std::slice::from_ref(mount))?;
+        let binding = &prepared.bindings.first().ok_or_else(invalid)?.binding;
+        let directory = binding.auth_directory().ok_or_else(invalid)?;
+        let pods: Api<Pod> = Api::namespaced(self.api.clone(), selected.namespace.name.as_str());
+        let pod = self.call(
+            "inspect selected auth mount",
+            false,
+            pods.get(selected.name.as_str()),
+        )?;
+        if pod
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(AUTH_SOURCE_CLAIM_UID))
+            .map(String::as_str)
+            != Some(binding.claim_uid.as_str())
+            || crate::transport::select(
+                deployment,
+                &selected.namespace,
+                pod.clone(),
+                &selected.container_name,
+            )? != *selected
+        {
+            return Err(invalid());
+        }
+        let spec = pod.spec.ok_or_else(invalid)?;
+        let container = spec
+            .containers
+            .iter()
+            .find(|c| c.name == selected.container_name.as_str())
+            .ok_or_else(invalid)?;
+        let mut mounts = container.volume_mounts.iter().flatten().filter(|m| {
+            m.mount_path == spacesuit_core::projections::materialize::auth_view::DIRECTORY
+        });
+        if !mounts.next().is_some_and(|m| {
+            m.name == "live-sources"
+                && m.read_only == Some(true)
+                && m.sub_path.as_deref() == Some(directory)
+                && m.sub_path_expr.is_none()
+        }) || mounts.next().is_some()
+            || !spec.volumes.iter().flatten().any(|v| {
+                v.name == "live-sources"
+                    && v.persistent_volume_claim
+                        .as_ref()
+                        .is_some_and(|claim| claim.claim_name == binding.claim_name.as_str())
+            })
+        {
+            return Err(invalid());
+        }
+        self.materialize_source(deployment, mount, binding, SourceAction::Observe)?;
+        Ok(())
+    }
+
     /// Registration seeds absent sources. Refresh is a separately explicit
     /// action; retained sources are never captured or uploaded during seed.
     pub fn materialize_sources(
@@ -47,7 +113,11 @@ impl KubernetesClient {
                     deployment,
                     mount,
                     &source.binding,
-                    refresh,
+                    if refresh {
+                        SourceAction::Refresh
+                    } else {
+                        SourceAction::Seed
+                    },
                 )?);
             }
         }
@@ -59,12 +129,16 @@ impl KubernetesClient {
         deployment: &Deployment,
         mount: &ProjectionMount,
         binding: &ClusterInputBinding,
-        refresh: bool,
+        action: SourceAction,
     ) -> Result<bool, KubernetesError> {
         self.require_setup_available(&deployment.system_namespace)?;
         let directory = binding
             .relative_path
-            .strip_suffix("/data")
+            .strip_suffix(if binding.auth_directory().is_some() {
+                "/published/auth.json"
+            } else {
+                "/data"
+            })
             .ok_or_else(invalid)?;
         let nonce = Digest::of_text(&format!(
             "{}:{:?}",
@@ -129,22 +203,35 @@ impl KubernetesClient {
                 "--kind".to_owned(),
                 kind.to_owned(),
             ];
+            let command = |name: &str| {
+                if binding.auth_directory().is_some() {
+                    format!("view-{name}")
+                } else {
+                    name.to_owned()
+                }
+            };
             let inspected = self.exec_captured(
                 deployment,
                 &selected,
-                &[prefix.as_slice(), &["inspect".to_owned()]].concat(),
+                &[prefix.as_slice(), &[command("inspect")]].concat(),
                 Zeroizing::default(),
                 4096,
                 Duration::from_secs(30),
                 CancellationToken::default(),
             )?;
             if inspected.exit_code != Some(0)
-                || ![b"present\n".as_slice(), b"absent\n".as_slice()]
-                    .contains(&inspected.stdout.as_slice())
+                || ![
+                    b"present\n".as_slice(),
+                    b"absent\n".as_slice(),
+                    b"signed-out\n".as_slice(),
+                ]
+                .contains(&inspected.stdout.as_slice())
             {
                 return Err(invalid());
             }
-            if !refresh && inspected.stdout == b"present\n" {
+            if action == SourceAction::Observe
+                || (action == SourceAction::Seed && inspected.stdout != b"absent\n")
+            {
                 return Ok(false);
             }
             let content = live::capture(mount).map_err(|_| {
@@ -154,13 +241,17 @@ impl KubernetesClient {
                 )
             })?;
             let digest = Digest::of_bytes(&content);
-            let action = if refresh { "refresh" } else { "seed" };
+            let action = command(if action == SourceAction::Refresh {
+                "refresh"
+            } else {
+                "seed"
+            });
             let result = self.exec_captured(
                 deployment,
                 &selected,
                 &[
                     prefix.as_slice(),
-                    &["--digest".to_owned(), digest.to_string(), action.to_owned()],
+                    &["--digest".to_owned(), digest.to_string(), action],
                 ]
                 .concat(),
                 content,

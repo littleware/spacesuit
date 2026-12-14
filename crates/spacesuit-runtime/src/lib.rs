@@ -4,6 +4,7 @@ mod codex_live_update;
 mod codex_preparation;
 pub mod codex_update;
 pub mod installation;
+mod live_auth;
 pub mod native_inputs;
 pub mod native_kubernetes;
 pub mod preparation;

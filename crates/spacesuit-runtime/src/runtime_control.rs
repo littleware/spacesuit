@@ -946,6 +946,17 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     }
     LaunchStage::PreparingAuthentication.report(launch_progress.as_ref());
     timing.next("runtime.authentication-check");
+    if let Some(mount) = crate::live_auth::view(&project.projections.mounts) {
+        provider
+            .publish_live_auth_view(&resources, mount)
+            .map_err(|failure| at_step("publish-live-auth-file", effect_failure(failure)))?;
+        crate::live_auth::install_link(
+            provider.as_mut(),
+            &resources,
+            &project.plan,
+            &operation.operation_id,
+        )?;
+    }
     let next_process_generation = existing_process
         .as_ref()
         .map(|process| process.process_generation)
@@ -3559,8 +3570,18 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         if request.operation != RuntimeControllerOperation::RefreshAuthentication {
             return Err(definitive_failure());
         }
-        let MaintenanceInput::Authentication(snapshot) = input else {
-            return Err(definitive_failure());
+        let (snapshot, follow) = match input {
+            MaintenanceInput::Authentication(snapshot) => (snapshot, None),
+            MaintenanceInput::FollowLiveAuthentication {
+                request: admitted,
+                process_generation,
+                idle_activity,
+            } if &admitted == request
+                && process_generation == recorded.app_server_process_generation =>
+            {
+                (None, Some(idle_activity))
+            }
+            _ => return Err(definitive_failure()),
         };
         let delivery = configured_authentication_delivery(&applied.project.configuration)
             .map_err(|_| definitive_failure())?
@@ -3579,7 +3600,17 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         if !resources.running() || !realization.accepts_resources(&resources) {
             return Err(definitive_failure());
         }
-        let process = self.discover_registered_app_server(&resources, &environment.readiness)?;
+        // This may be replay of an admitted transition after a lost response.
+        // A transient process observation cannot prove that it made no change.
+        let process = self
+            .discover_registered_app_server(&resources, &environment.readiness)
+            .map_err(|failure| {
+                if follow.is_some() {
+                    uncertain_failure()
+                } else {
+                    failure
+                }
+            })?;
         let target_generation = recorded
             .app_server_process_generation
             .checked_add(1)
@@ -3595,6 +3626,26 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         let resumed = process
             .as_ref()
             .is_some_and(|process| process.process_generation == target_generation);
+        if let (Some(expected_activity), Some(current)) = (&follow, &process)
+            && !resumed
+        {
+            let current_selection = crate::live_auth::matches(
+                self.provider.as_mut(),
+                &resources,
+                current,
+                &applied.project.plan,
+                &self.state.target,
+                &request.idempotency_key,
+                crate::live_auth::view(&applied.project.projections.mounts).is_some(),
+            );
+            if current_selection != Some(false)
+                || crate::codex_live_update::observe(self.provider.as_mut(), &resources, current)
+                    .ok()
+                    .is_none_or(|activity| activity.fingerprint != *expected_activity)
+            {
+                return Ok(observation(&environment, current.process_generation));
+            }
+        }
         let unchanged = !resumed
             && if let Some(snapshot) = &snapshot {
                 self.provider
@@ -3678,6 +3729,10 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
             )
             .map_err(|_| uncertain_failure())?;
         }
+        // Readiness verifies the owned successor and its client connections.
+        // Commit that physical generation even when the source changes again
+        // during startup. The independent survey compares the serving account
+        // with the latest complete file before deciding on another activation.
         if let Some(snapshot) = snapshot {
             environment.authentication_source_version = Some(snapshot.source_version().clone());
             applied.project.authentication = Some(snapshot);
@@ -3711,6 +3766,11 @@ enum MaintenanceInput {
         process_generation: u64,
     },
     Authentication(Option<AuthenticationSnapshot>),
+    FollowLiveAuthentication {
+        request: RuntimeControllerRequest,
+        process_generation: u64,
+        idle_activity: Digest,
+    },
     Generated {
         configuration_digest: Digest,
         files: Vec<spacesuit_core::projections::ProjectionFile>,
@@ -3718,6 +3778,13 @@ enum MaintenanceInput {
 }
 
 impl MaintenanceInput {
+    fn resumable_request(&self) -> Option<&RuntimeControllerRequest> {
+        match self {
+            Self::FollowLiveAuthentication { request, .. } => Some(request),
+            _ => self.live_request(),
+        }
+    }
+
     fn live_request(&self) -> Option<&RuntimeControllerRequest> {
         match self {
             Self::CodexLiveUpdate(input) => Some(&input.request),
@@ -4018,6 +4085,52 @@ struct RecoveryEnvironment<R: RuntimeResources> {
     request: RuntimeControllerRequest,
 }
 
+fn idle_changed_account<R: RuntimeResources>(
+    provider: &mut dyn RuntimeProvider<ResourceSet = R>,
+    captured: &RecoveryEnvironment<R>,
+    plan: &ResolvedPlan,
+    mount: Option<&spacesuit_core::projections::ProjectionMount>,
+) -> Option<Digest> {
+    let resources = &captured.environment.resources;
+    let readiness = &captured.environment.readiness;
+    if let Some(mount) = mount {
+        provider.publish_live_auth_view(resources, mount).ok()?;
+        crate::live_auth::install_link(
+            provider,
+            resources,
+            plan,
+            &captured.request.idempotency_key,
+        )
+        .ok()?;
+    }
+    let process = provider
+        .discover_app_server(
+            resources,
+            &readiness.app_server_instance_id,
+            &readiness.app_server_runtime_digest,
+        )
+        .ok()??;
+    if !readiness.matches_process(
+        resources,
+        &process,
+        captured.recorded.app_server_process_generation,
+    ) || crate::live_auth::matches(
+        provider,
+        resources,
+        &process,
+        plan,
+        &captured.target,
+        &captured.request.idempotency_key,
+        mount.is_some(),
+    ) != Some(false)
+    {
+        return None;
+    }
+    crate::codex_live_update::observe(provider, resources, &process)
+        .ok()
+        .map(|activity| activity.fingerprint)
+}
+
 type EnvironmentRecoveryResult<R> = (
     RecoveryEnvironment<R>,
     Result<spacesuit_core::backend::RuntimeRecoveryObservation<R>, ProviderFailure>,
@@ -4025,6 +4138,7 @@ type EnvironmentRecoveryResult<R> = (
 type CompletedRuntimeLaunch<R> = (FreshReceipt, Option<LaunchedEnvironment<R>>);
 
 enum RecoveryStage<R: RuntimeResources> {
+    LiveAccountChanged(RecoveryEnvironment<R>, Digest),
     Detection(RecoveryEnvironment<R>, Result<bool, ProviderFailure>),
     Validation(EnvironmentRecoveryResult<R>),
 }
@@ -4313,7 +4427,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if let Some(key) = self.controller.pending_maintenance_input().cloned() {
             let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, &key))?;
-            if let Some(request) = input.live_request().cloned() {
+            if let Some(request) = input.resumable_request().cloned() {
                 let digest = maintenance_input_digest(&input)?;
                 self.controller
                     .maintain(request, digest, &mut self.backend)?;
@@ -7786,70 +7900,122 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if environment.is_none() && collaboration.is_none() {
             return immediate;
         }
+        self.spawn_recovery_survey(move |provider| {
+            let collaboration = collaboration.map(|check| {
+                let result = provider.collaboration_hub(
+                    "get-collaboration",
+                    serde_json::json!({"projectId": check.project}),
+                );
+                (check, result)
+            });
+            let environment = environment.map(|captured| {
+                let result = captured
+                    .environment
+                    .readiness
+                    .app_server_request(
+                        captured.environment.resources.clone(),
+                        captured.environment.readiness.app_server_process_generation,
+                    )
+                    .map_err(|_| ProviderFailure {
+                        diagnostic: None,
+                        retryable: false,
+                        may_have_mutated: false,
+                    })
+                    .and_then(|request| {
+                        if provider.retained_services_need_recovery(request)? {
+                            return Ok(true);
+                        }
+                        if captured
+                            .environment
+                            .readiness
+                            .radio_authorized_public_key
+                            .is_none()
+                            || !captured.recorded.running
+                            || captured.environment.resources.requires_native_lifecycle()
+                        {
+                            return Ok(false);
+                        }
+                        retained_hub_route(
+                            provider,
+                            &captured.environment.resources,
+                            captured.environment.environment_generation,
+                            &captured.environment.readiness,
+                            &captured.plan,
+                        )
+                        .map(|(_, stale)| stale)
+                        .map_err(|failure| ProviderFailure {
+                            diagnostic: None,
+                            retryable: failure.retryable,
+                            may_have_mutated: false,
+                        })
+                    });
+                RecoveryStage::Detection(captured, result)
+            });
+            RecoverySurvey {
+                environment,
+                collaboration,
+            }
+        })?;
+        immediate
+    }
+
+    /// Use the same finite survey worker as service recovery. The independent
+    /// cursor lets a busy project keep working while other live logins converge.
+    pub fn start_live_auth_observation(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if self.recovery_worker.is_some() {
+            return Ok(None);
+        }
+        let (environment, immediate) = self.prepare_environment_recovery(after)?;
+        let Some(captured) = environment.filter(|captured| {
+            captured.recorded.running && !captured.environment.resources.requires_native_lifecycle()
+        }) else {
+            return Ok(immediate);
+        };
+        let resources = &captured.environment.resources;
+        let Some(project) =
+            self.applied_project(resources.project_id(), resources.environment_instance_id())?
+        else {
+            return Ok(immediate);
+        };
+        if !matches!(
+            configured_authentication_delivery(&project.configuration),
+            Ok(Some(AuthenticationDelivery::Live))
+        ) {
+            return Ok(immediate);
+        }
+        let mount = crate::live_auth::view(&project.projections.mounts).cloned();
+        let plan = project.plan;
+        self.spawn_recovery_survey(move |provider| {
+            let environment = idle_changed_account(provider, &captured, &plan, mount.as_ref())
+                .map(|activity| RecoveryStage::LiveAccountChanged(captured, activity));
+            RecoverySurvey {
+                environment,
+                collaboration: None,
+            }
+        })?;
+        Ok(immediate)
+    }
+
+    fn spawn_recovery_survey(
+        &mut self,
+        observe: impl FnOnce(&mut dyn RuntimeProvider<ResourceSet = R>) -> RecoverySurvey<R>
+        + Send
+        + 'static,
+    ) -> Result<(), HostControlError> {
         let mut provider = self.backend.provider.fork();
         provider.set_progress_recorder(None);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("service-recovery".to_owned())
             .spawn(move || {
-                let collaboration = collaboration.map(|check| {
-                    let result = provider.collaboration_hub(
-                        "get-collaboration",
-                        serde_json::json!({"projectId": check.project}),
-                    );
-                    (check, result)
-                });
-                let environment = environment.map(|captured| {
-                    let result = captured
-                        .environment
-                        .readiness
-                        .app_server_request(
-                            captured.environment.resources.clone(),
-                            captured.environment.readiness.app_server_process_generation,
-                        )
-                        .map_err(|_| ProviderFailure {
-                            diagnostic: None,
-                            retryable: false,
-                            may_have_mutated: false,
-                        })
-                        .and_then(|request| {
-                            if provider.retained_services_need_recovery(request)? {
-                                return Ok(true);
-                            }
-                            if captured
-                                .environment
-                                .readiness
-                                .radio_authorized_public_key
-                                .is_none()
-                                || !captured.recorded.running
-                                || captured.environment.resources.requires_native_lifecycle()
-                            {
-                                return Ok(false);
-                            }
-                            retained_hub_route(
-                                provider.as_mut(),
-                                &captured.environment.resources,
-                                captured.environment.environment_generation,
-                                &captured.environment.readiness,
-                                &captured.plan,
-                            )
-                            .map(|(_, stale)| stale)
-                            .map_err(|failure| ProviderFailure {
-                                diagnostic: None,
-                                retryable: failure.retryable,
-                                may_have_mutated: false,
-                            })
-                        });
-                    RecoveryStage::Detection(captured, result)
-                });
-                let _ = send.send(RecoverySurvey {
-                    environment,
-                    collaboration,
-                });
+                let _ = send.send(observe(provider.as_mut()));
             })
             .map_err(|_| HostControlError::backend_failure(true))?;
         self.recovery_worker = Some(receive);
-        immediate
+        Ok(())
     }
 
     fn prepare_environment_recovery(
@@ -7865,7 +8031,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if let Some(key) = self.controller.pending_maintenance_input() {
             let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, key))?;
-            if input.live_request().is_some() {
+            if input.resumable_request().is_some() {
                 return Ok((None, None));
             }
         }
@@ -8080,6 +8246,28 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             let _ = self.accept_collaboration_recovery(check, status);
         }
         match result.environment {
+            Some(RecoveryStage::LiveAccountChanged(captured, idle_activity))
+                if self.recovery_is_current(&captured) =>
+            {
+                let mut nonce = [0_u8; 16];
+                getrandom::getrandom(&mut nonce)
+                    .map_err(|_| HostControlError::backend_failure(true))?;
+                let key = Digest::of_bytes(&nonce);
+                let request = RuntimeControllerRequest {
+                    operation: RuntimeControllerOperation::RefreshAuthentication,
+                    project_id: Some(captured.recorded.project_id.clone()),
+                    profile_generation: Some(captured.recorded.profile_generation),
+                    expected_environment_generation: Some(captured.recorded.environment_generation),
+                    idempotency_key: Id::new(format!("auth-follow-{}", &key.as_str()[7..39]))?,
+                    ..captured.request
+                };
+                let input = MaintenanceInput::FollowLiveAuthentication {
+                    request: request.clone(),
+                    process_generation: captured.recorded.app_server_process_generation,
+                    idle_activity,
+                };
+                self.maintain_with_input(request, input).map(Some)
+            }
             Some(RecoveryStage::Detection(captured, result))
                 if self.recovery_is_current(&captured) =>
             {
@@ -9676,6 +9864,7 @@ mod tests {
                 source_path_digest: Digest::of_text("context-source"),
                 target_path: "/workspace/.spacesuit-context-unique.md".to_owned(),
                 writable: false,
+                follow_symlink: false,
             });
         let realization = realization(&target, &resources);
         let profile = profile(&target, &resources);

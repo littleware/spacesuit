@@ -121,6 +121,8 @@ const WORKSPACE_PATH: &str = "/workspace";
 #[path = "runtime.rs"]
 mod runtime;
 
+#[path = "provider_auth_view.rs"]
+mod auth_view;
 #[path = "provider_collaboration.rs"]
 mod collaboration;
 const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";
@@ -5180,6 +5182,17 @@ impl DockerFoundationProvider {
         self.remove_owned_container(&resources.container_name, &resources.container_ownership)
             .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
         removed.push(resources.container_ownership.clone());
+        for mount in resources
+            .projection_mounts
+            .iter()
+            .filter(|m| m.follow_symlink)
+        {
+            self.remove_auth_volume(&auth_view::Volume::for_resources(
+                &resources,
+                &mount.source_path_digest,
+            ))
+            .map_err(|failure| cleanup_failure(failure, true))?;
+        }
 
         if let (Some(name), Some(ownership)) =
             (&resources.network_name, &resources.network_ownership)
@@ -7224,9 +7237,13 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         if observed.state.running {
             return Err(provider_contract());
         }
+        let auth = self.attached_auth_volume(&observed)?;
         self.successful_docker(strings(["container", "rm", name]), true)?;
         if self.container_exists(name).map_err(cleanup_uncertain)? {
             return Err(uncertain());
+        }
+        if let Some(volume) = auth {
+            self.remove_auth_volume(&volume)?;
         }
         Ok(())
     }
@@ -7530,7 +7547,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         if observed.id != id.as_str()
             || observed.config.image != prior.image.as_str()
             || !recorded_container_mounts_match(
-                &observed.mounts,
+                &observed,
                 prior.volume_name.as_deref(),
                 prior.codex_session_volume_name.as_deref(),
                 &codex_home_path(&prior.runtime_user),
@@ -9620,10 +9637,22 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         for binding in &expected.projection_environment {
             arguments.extend(["--env".to_owned(), binding.name().to_owned()]);
         }
+        let mut auth_volume = None;
         for mount in &expected.projection_mounts {
             arguments.extend([
                 "--mount".to_owned(),
-                projection_mount_argument(mount).ok_or_else(provider_contract)?,
+                if mount.follows_auth_symlink() {
+                    let volume = auth_view::Volume::from_labels(
+                        &expected.container_labels,
+                        mount.source_path_digest(),
+                    )
+                    .ok_or_else(provider_contract)?;
+                    let argument = volume.read_only_mount();
+                    auth_volume = Some(volume);
+                    argument
+                } else {
+                    projection_mount_argument(mount).ok_or_else(provider_contract)?
+                },
             ]);
         }
         arguments.extend(strings(["--workdir", WORKSPACE_PATH]));
@@ -9675,7 +9704,10 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         } else {
             arguments.extend(strings(["sleep", "infinity"]));
         }
-        if expected.projection_environment.is_empty() {
+        if let Some(volume) = &auth_volume {
+            self.prepare_auth_volume(volume)?;
+        }
+        let created = if expected.projection_environment.is_empty() {
             self.successful_docker(arguments, true).map(|_| ())
         } else {
             self.successful_docker_with_environment(
@@ -9684,7 +9716,17 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 true,
             )
             .map(|_| ())
+        };
+        if created.is_err()
+            && let Some(volume) = auth_volume
+            && self
+                .observe_container(&expected.container_name)
+                .map_err(observation_failure)?
+                .is_none()
+        {
+            self.remove_auth_volume(&volume)?;
         }
+        created
     }
 
     fn create_private_engine_container(
@@ -11780,7 +11822,7 @@ impl ExpectedWorkspace {
             .host_config
             .runtime_resources_match(self.runtime_resources.as_ref());
         let mounts_match = container_mounts_match(
-            &observed.mounts,
+            observed,
             self.workspace_volume(),
             self.codex_home_volume(),
             &codex_home_path(&self.runtime_user),
@@ -12845,7 +12887,7 @@ fn recorded_matches_container(
             .host_config
             .runtime_resources_match(recorded.runtime_resources.as_ref())
         || !recorded_container_mounts_match(
-            &observed.mounts,
+            observed,
             recorded.volume_name.as_deref(),
             recorded.codex_session_volume_name.as_deref(),
             &codex_home_path(&recorded.runtime_user),
@@ -13402,7 +13444,7 @@ fn is_engine_environment(value: &str) -> bool {
 }
 
 fn container_mounts_match(
-    mounts: &[ContainerMount],
+    container: &ContainerObservation,
     volume_name: Option<&str>,
     codex_session_volume_name: Option<&str>,
     codex_home: &str,
@@ -13410,6 +13452,7 @@ fn container_mounts_match(
     private_socket_volume: Option<&str>,
     projection_mounts: &[ProjectionMount],
 ) -> bool {
+    let mounts = &container.mounts;
     if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
         || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
@@ -13448,6 +13491,9 @@ fn container_mounts_match(
         _ => return false,
     };
     let projections_match = projection_mounts.iter().all(|expected| {
+        if expected.follows_auth_symlink() {
+            return auth_view::mounted(container, expected.source_path_digest());
+        }
         mounts
             .iter()
             .filter(|mount| {
@@ -13481,7 +13527,7 @@ fn storage_mount_matches(mounts: &[ContainerMount], volume: Option<&str>, path: 
 }
 
 fn recorded_container_mounts_match(
-    mounts: &[ContainerMount],
+    container: &ContainerObservation,
     volume_name: Option<&str>,
     codex_session_volume_name: Option<&str>,
     codex_home: &str,
@@ -13489,6 +13535,7 @@ fn recorded_container_mounts_match(
     private_socket_volume: Option<&str>,
     projection_mounts: &[DockerProjectionMountRecord],
 ) -> bool {
+    let mounts = &container.mounts;
     if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
         || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
@@ -13531,6 +13578,9 @@ fn recorded_container_mounts_match(
         _ => return false,
     };
     let projections_match = projection_mounts.iter().all(|expected| {
+        if expected.follow_symlink {
+            return auth_view::mounted(container, &expected.source_path_digest);
+        }
         mounts
             .iter()
             .filter(|mount| {
@@ -14338,6 +14388,8 @@ struct VolumeObservation {
     name: String,
     driver: String,
     #[serde(default, deserialize_with = "null_default")]
+    options: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
 }
 
@@ -14444,6 +14496,8 @@ impl ContainerConfig {
 #[serde(rename_all = "PascalCase")]
 struct ContainerHostConfig {
     network_mode: String,
+    #[serde(default, deserialize_with = "null_default")]
+    mounts: Vec<serde_json::Value>,
     #[serde(default)]
     nano_cpus: i64,
     #[serde(default)]
@@ -17148,11 +17202,13 @@ mod tests {
         let volume = VolumeObservation {
             name: expected.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: expected.volume_labels.clone(),
         };
         let codex_session_volume = VolumeObservation {
             name: expected.codex_session_volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: expected.codex_session_volume_labels.clone(),
         };
         let expected_network = expected.network.as_ref().unwrap();
@@ -21521,11 +21577,13 @@ mod tests {
         let observed = VolumeObservation {
             name: original.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: original.volume_labels,
         };
         let observed_codex_session = VolumeObservation {
             name: original.codex_session_volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: original.codex_session_volume_labels,
         };
         let retry = RequestMetadata {
@@ -21792,6 +21850,7 @@ mod tests {
         let observed = VolumeObservation {
             name: expected.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels,
         };
         assert!(!expected.volume_matches(&observed, true));

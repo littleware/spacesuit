@@ -89,6 +89,8 @@ LABEL org.opencontainers.image.title="Spacesuit Codex Image Builder"
 ENTRYPOINT ["/usr/local/bin/spacesuit-codex-image-builder"]
 
 FROM runtime-base AS runtime
+COPY --chmod=0400 <<EOF /run/spacesuit-auth-source
+EOF
 COPY --from=build --chmod=0700 /state /var/lib/spacesuit/runtime-controller
 COPY --from=build /build-output/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
 LABEL org.opencontainers.image.title="Spacesuit Runtime Controller"
