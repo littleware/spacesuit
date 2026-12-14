@@ -5,7 +5,7 @@ title: Docker authority private engine and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-12-14'
 modules_touched: [backend-docker, environment, workspace, network-control, configuration-policy, host-control]
 interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -37,6 +37,12 @@ realization, explicit Windows Docker Desktop NVIDIA assignment, truthful runtime
 discovery, and ownership-proven ordered cleanup.
 
 ## Included behavior
+
+### T006 managed SSH engine selection
+
+The December integration carries forward the verified November fix. Keep the
+existing grants and endpoints. Check both fresh and retained SSH sessions
+against the selected engine without changing the accepted G6 scope.
 
 ### Owner-approved issue 113 Workspace sandbox correction
 
@@ -91,6 +97,9 @@ Reuse accepted unrelated G6 evidence; physical Mac replay remains separate.
   - host raw, private allow.
 - Preserve raw selected-backend access as explicit host-administrative expanded
   authority. Host deny exposes no host-engine endpoint.
+- Managed SSH sessions use the same default Docker engine as direct container
+  commands. Plain `docker` works for interactive shells and remote commands
+  with the project's existing grant.
 - Realize the supported closed runtime-security fields exactly: privileged,
   no-new-privileges, capability add/drop, qualified runtime-default or acknowledged
   unconfined seccomp, runtime-default or host user namespace, selected host
@@ -202,6 +211,8 @@ evidence hierarchy are unnecessary.
 
 ## MODIFIED
 
+- `FR-BACKEND-DOCKER-002-ENGINE`, `SPEC-BACKEND-DOCKER-001-PROVIDER` and
+  `TC-ACC-BACKEND-DOCKER-001` cover the selected engine in managed SSH sessions.
 - WP-011 and G6 are narrowed to the accepted first production cut.
 - `SPEC-BACKEND-DOCKER-001-PROVIDER`: qualified development seccomp baseline
   and retained-container reuse under the approved T005 amendment.

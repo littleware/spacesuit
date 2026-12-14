@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-11-19'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-002, NFR-PLATFORM-SEC-001]
@@ -60,6 +60,7 @@ Then DKR_HOST_ENGINE_DENIAL_UNPROVEN blocks startup before credentials or projec
 Given the generated default or another configuration explicitly selects raw access to the selected host engine and private engine is denied
 When engine realization completes
 Then only the configured host endpoint works and authority reporting records host-administrative access while private engine endpoints remain unreachable
+And plain Docker CLI commands from a managed SSH login or remote command reach the same selected engine as direct execution
 ```
 
 ### AC-4a: Strict host-engine denial

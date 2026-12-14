@@ -206,3 +206,23 @@ Physical Apple Silicon/OrbStack replay remains unproven on this Windows host.
 The existing accepted G5/G6 evidence is reused outside this bounded change;
 no new private-engine, GPU, signing, vulnerability or sustained-use campaign is
 claimed. The final committed-head trusted receipt belongs with the focused PR.
+
+## Managed SSH engine selection (2026-11-19)
+
+Tested `f2f23e7ce899dedaf348fe17ece6b3ec56db3572` on Apple Silicon with
+OrbStack and Docker Engine 29.8.2. The provider tests covered host deny/raw
+crossed with private deny/allow and both forms of the OpenSSH listener title.
+
+- `cargo fmt --all -- --check` and strict workspace Clippy passed.
+- `cargo test --locked --workspace --all-features` passed 1,703 tests with
+  32 venue-dependent tests ignored. A separate run of
+  `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_exposes_only_explicit_selected_backend_raw_engine -- --ignored --nocapture`
+  passed with the selected local context and immutable project image.
+- On three running host-raw environments, the Controller's retained
+  `start-environment` operation updated the managed listener and preserved
+  the container ID and Codex PIDs. Two established SSH connections stayed
+  usable across the listener change.
+- In fresh authenticated SSH commands and interactive logins, plain
+  `docker info --format '{{.ID}}'` matched the selected host daemon.
+  `docker ps` and `docker compose ls --format json` succeeded. Two tested
+  environments had no socket at `/var/run/docker.sock`.
