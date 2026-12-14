@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-20'
+updated: '2026-12-14'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -102,6 +102,16 @@ cannot supply a credential. The existing Controller owns polling and publication
 write-through, copy mode, general-purpose mounts and host-to-cluster import
 keep their existing semantics. Legacy workloads retain their actual grants
 until an explicitly scheduled recreation.
+
+### Live authentication integration (2026-12-14)
+
+Bring the already qualified T018 and T019 changes to the current main
+branch together. The installed development build accepts an explicit
+read-only filename grant that the current main branch rejects. Verify
+the same project input against the integrated CLI, including omission of
+`file` to select the host default. Keep the read-only restriction and
+test rejection with copy mode or write access. No running environment
+needs to be reconfigured for this integration check.
 
 ### Diagnostic preview consent correction (2026-10-21)
 
