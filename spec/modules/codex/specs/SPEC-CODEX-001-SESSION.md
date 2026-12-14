@@ -128,10 +128,17 @@ race with shutdown; recovery and an owner-visible update notice are required.
    only if the handshake/content rule selects it.
 5. Pass unknown Codex arguments byte-for-byte unless they conflict with the
    protected fields or a documented accepted-compatibility rule.
-   The native Remote invocation does not inject approval or sandbox overrides.
-   Official new, resume, interactive `/resume`, and fork retain server/task
-   permission semantics within the unchanged outer Spacesuit plan; explicit
-   user arguments remain upstream-owned and literal.
+   For a new native Remote invocation, pass the configured project approval,
+   reviewer, sandbox and permission profile fields before explicit user
+   arguments. Use the validated applied configuration on registered-only
+   launches. Preserve nested settings and literal user overrides without
+   changing host defaults or outer containment. Omit project permission
+   arguments for explicit resume and fork. Upstream owns saved permissions
+   and interactive `/resume`.
+   Record compatibility only after a successful correlated attachment with
+   unchanged client identity. Doctor can reuse it only for the same client
+   executable and release, active owned compute, generation and runtime
+   identity. An installed executable or reachable port alone is insufficient.
 6. Preserve official CLI and Desktop new, resume, fork, reconnect, interrupt, concurrent,
    approval, attachment, slash-command, MCP, skill, hook, shell, Git, search,
    status-line, and subagent behavior required by the production contract and
