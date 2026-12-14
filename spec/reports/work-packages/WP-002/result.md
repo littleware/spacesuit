@@ -104,3 +104,28 @@ Status: the bounded correction is implemented and validated on
 - No new dependency, runtime process, persistent store, or schema shape was
   introduced. Build caches are disposable; canonical changes remain local
   under the specification storage policy.
+
+## 2026-12-14 GitHub CLI default and connector opt-in
+
+T007 was validated on `64679809a8b8b6bb11d210051c150a3354e4bb83`
+against base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f`. The trusted
+specification tooling bootstrap passed for the contract amendments at `93bfbc5` and
+`1fb898c` before their respective implementation changes.
+
+- On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  passed. `cargo test --workspace --all-features` passed 1,727 tests with
+  32 ignored and no failures.
+- Regression tests verified the managed Codex TOML, precedence, malformed
+  inputs, sibling settings and refresh of a saved expansion when the YAML
+  is unchanged. `spacesuit config validate` accepted both examples, a new
+  local-only project and the local development configuration.
+  `spacesuit config schema --format json` matched the project schema.
+- Separate Codex 0.169.0 app-server sessions with the projected app override
+  set to false and true reported GitHub unavailable and callable respectively
+  through `app/installed`. All ten other apps remained callable. A separate
+  authenticated environment with the connector disabled completed a read-only
+  `gh pr view` lookup.
+- No new credentials, dependencies, processes or stores are required.
+  Native Windows and full provider qualification were not rerun. These
+  checks do not establish a deployment or change existing gate verdicts.
