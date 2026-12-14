@@ -56,6 +56,13 @@ The auth grant includes only that file. A running environment created with the
 old file bind needs one planned recreation to adopt the new mount. Subsequent
 account switches preserve the container and its SSH shells.
 
+Keep the source in a stable location such as the normal Codex home.
+Docker must see the updated filename. On macOS with OrbStack, a bind from
+the system temporary directory could keep reporting the old file after
+replacement with a symlink. An unreadable update leaves the last complete
+publication in place. Verify the serving account before starting work that
+depends on a switch.
+
 All environments following the same source pick up the switch. Each waits for
 its own active Codex work to finish. A separate source gives an environment an
 independent account. If you can reach the owning host over SSH, run

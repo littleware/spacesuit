@@ -610,3 +610,32 @@ validation passed before implementation and at that feature revision.
   Registering the new read-only grant preserved its container ID and start time.
   Its SSH shell still reached Docker Engine 29.8.2. Applying the new mount to
   that running environment requires a separately authorized one-time recreation.
+
+## 2026-12-14 integration of T018 and T019
+
+Base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f` rejected the existing
+read-only filename grant. The original WP-016 branch ended at `4d9ee83`.
+Trusted validation passed before integration at `ca41ebe` and again at
+`4c671973052b29bf2d0434122394ab5e62b08061`.
+
+- On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  and `RUST_TEST_THREADS=1 cargo test --workspace --all-features` passed
+  with 1,729 tests passed, 32 ignored and no failures.
+- `cargo build --locked -p spacesuit-cli --bin spacesuit` and
+  `spacesuit config validate` accepted the unchanged project files and both
+  examples. The schema exported by `spacesuit config schema --format json`
+  matched the checked-in schema. The CLI and schema agreed on 36 combinations
+  of delivery mode, access and filename following, including rejection of
+  writable and copied credentials with following enabled.
+- On OrbStack with Engine 29.8.2 the local Controller image from `38f21fc`
+  has the same helper source. Disposable `docker run` calls exercised
+  `auth-view prepare`, `publish` and `clear` with synthetic credentials.
+  Under the user home at ten-second intervals, a read-only consumer saw
+  only the selected file through rename, symlink selection and retargeting.
+  Writes failed and clearing removed the file. Test volumes were removed.
+- Immediate reads could be stale. In a separate system temporary directory
+  the file-to-symlink transition failed on four consecutive polls. An
+  independent Docker bind also returned stale data. The last complete
+  publication survived. That location remains unqualified. This check
+  did not repeat installed account switching, Windows or Kubernetes tests.
