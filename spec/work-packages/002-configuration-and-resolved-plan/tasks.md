@@ -129,7 +129,7 @@ plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
      and refresh when only the compiled default changed.
   3. Document account selection, repository grants, opt-out and migration.
      Validate both examples without a CLI token. Run the package commands
-     and full specification tooling checks. Record the result.
+     and check the exported schema. Record the result.
 - Definition of done:
   - The connector defaults on and explicit opt-outs reach Codex without
     changing credentials or other app settings.

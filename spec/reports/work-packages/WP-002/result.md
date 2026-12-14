@@ -108,9 +108,8 @@ Status: the bounded correction is implemented and validated on
 ## 2026-12-14 GitHub connector default and CLI opt-out
 
 T007 implementation `34f8e859c866c2daf8f1b794d214d420afa212b6`
-uses base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f`. The trusted
-specification tooling bootstrap passed at `b27ff85` before the connector default changed.
-Local acceptance and the two-account private repository check passed.
+uses base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f`. The two-account
+private repository check passed after the app was installed for both owners.
 
 - On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets --all-features -- -D warnings`
@@ -138,6 +137,11 @@ Local acceptance and the two-account private repository check passed.
   across 36 authentication combinations. No credentials were changed.
   Repeating the three Cargo checks above passed with 1,733 tests passed,
   32 ignored and no failures.
+- After integrating the merged authentication, Docker and paging changes,
+  the CLI at `08379be` passed the same configuration matrix. Formatting,
+  strict Clippy and `RUST_TEST_THREADS=1 cargo test --locked --workspace
+  --all-features` passed with 1,738 tests and 32 ignored. The connector
+  changes still cover the same 21 paths.
 - No new credentials, dependencies, processes or stores are required.
   Native Windows and full provider qualification were not rerun. These
   checks do not establish a deployment or change existing gate verdicts.
