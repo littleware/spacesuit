@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-11-19'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -44,10 +44,14 @@ replacement. Host seed and refresh are explicit and one-way. Reconnect, attachme
 ordinary launch and retained start never overwrite cluster data with old host bytes.
 Refresh of a live file writes in place; uncertain partial writes remain visible.
 
-Live Codex authentication exposes only the selected RW file, never the complete
+Live Codex authentication exposes only the selected file with its declared access, never the complete
 home. Codex owns renewal; all other home state remains environment-private. Hosting
 credentials are never inferred or projected. Remote control selects only registered
 inputs and cannot introduce a new image, source, credential or build recipe.
+
+The optional live read-only auth filename grant applies to host acquisition
+during explicit seed or refresh. The selected cluster remains authoritative
+between imports. The project sees only the published credential.
 
 ## Acceptance criteria
 

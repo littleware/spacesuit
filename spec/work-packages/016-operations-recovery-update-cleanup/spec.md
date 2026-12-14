@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-11-20'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -51,6 +51,57 @@ owned by the platform distribution channel.
 It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
 
 ## Goals and non-goals
+
+### Follow the account selected by a live Codex binding (2026-11-19)
+
+The owner approved T018 for environments using live Codex authentication.
+This owner decision supersedes WP-024's earlier writable default. Shared
+Codex auth is read-only by default. Explicit `access: read-write`
+permits writes to the selected file. Both access modes follow a change visible
+at the configured path inside the environment. The existing Controller owns
+detection on each supported runtime. The container and its other processes
+continue running during activation.
+The Controller observes the selected file's login owner and workspace
+and compares them with the serving account reported by official Codex. When
+both selections are known and differ, it waits for observed idle work, checks
+the same process and selection again, and activates the file through the
+existing environment-scoped refresh. Routine token renewal has no effect.
+The existing survey worker gives live bindings a bounded polling cadence. Activity in
+another environment cannot repeatedly postpone a due account check. The Controller
+owns the decision even when the connected client is Remote, Desktop or Slack. Existing accepted prerequisites and G1 apply.
+
+The scope is the existing Controller survey, Codex administrative session,
+registered live-binding proof, refresh operation, public configuration, projection
+access checks on Docker and Kubernetes, and direct tests. Identifiers
+are transient. Credential contents stay inside the environment. The design adds
+no daemon, credential store, public command, host upload or dependency.
+An explicit Slack sign-in and its shared-source confirmation belong to Radio.
+
+### Read-only live authentication after pathname replacement (2026-11-20)
+
+The owner approved a private directory containing only `auth.json` for
+read-only live authentication. Codex may replace its configured source by
+rename. The working environment must see the next complete file by name
+and its idle app-server must use the selected account on a subsequent model
+request. An active turn and unrelated processes survive the switch. The
+configured source remains authoritative. A Docker source belongs to the
+registering host and a Kubernetes source belongs to the selected cluster.
+
+The owner authorized implementation and local installation of T019 with
+`authentication.codex.follow_symlink: true`. This optional setting applies
+only to live read-only Codex auth and supersedes WP-008's link rejection
+for this one explicitly selected file. It trusts the owner of the configured
+filename to select a bounded regular credential file at each refresh,
+including by retargeting a symbolic link. A normal rename replacement
+also takes effect. The default policy continues to reject source links.
+Auth refresh grants access
+to the selected host credential file only. Mounting its host parent in the
+Controller, a helper or a project would expose unrelated Codex session data
+and is outside this feature. Directories, special files and incomplete reads
+cannot supply a credential. The existing Controller owns polling and publication. Explicit
+write-through, copy mode, general-purpose mounts and host-to-cluster import
+keep their existing semantics. Legacy workloads retain their actual grants
+until an explicitly scheduled recreation.
 
 ### Diagnostic preview consent correction (2026-10-21)
 
@@ -638,6 +689,15 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 - WP-016 owned implementation, fixtures, package-local automation, package report, owned documentation synchronization, and declared gate contributions for the requirement and interface IDs above.
 
 ## MODIFIED
+
+- Live auth following and explicit write authority amend
+  `FR-HOST-CONTROL-006-OPERATIONS`, `FR-HOST-CONTROL-010-RUNTIME-LAUNCH`,
+  `FR-PROJECTIONS-004-SECRETS`, `FR-BACKEND-KUBERNETES-003-INPUTS`,
+  `IFC-HOST-CONTROL-OPERATIONS-001`, `IFC-CONFIGURATION-POLICY-PLAN-001`,
+  `IFC-PROJECTIONS-MATERIALIZATION-001`, `IFC-BACKEND-DOCKER-PROVIDER-001`,
+  `SPEC-HOST-CONTROL-001-OPERATIONS`, `SPEC-PROJECTIONS-001-MATERIALIZATION`,
+  `SPEC-BACKEND-KUBERNETES-001-HOSTING`, `TC-ACC-HOST-CONTROL-001`,
+  `ADR-009` and `ARC-SYS-0001`.
 
 - `FR-HOST-CONTROL-006-OPERATIONS`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
   `TC-ACC-HOST-CONTROL-001`: finite native SSH preparation, permitted selected

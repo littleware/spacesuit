@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-11-20'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -292,3 +292,32 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   4. Run package checks and final trusted validation, retain concise evidence, and submit the focused runtime fix after PR #198.
 - Definition of done:
   - The bounded snapshot produces exactly the consented local archive across commands, with changed records/selectors/destination/consent refused and replacement/cleanup proven.
+
+### T018 - Follow a changed live Codex login when idle
+
+- Depends on: ["T006"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Validate the amended contract against the accepted WP-016 prerequisites.
+  2. Default live auth to read-only, propagate explicit access, compare the selected login with the serving account and recheck idle work before coordinated refresh.
+  3. Exercise renewal, account and workspace changes, busy and unavailable cases and a real official app-server with disposable credentials. Prove activity in another environment preserves the due account check on the shared worker.
+- Definition of done:
+  - New work uses the selected account after an idle refresh, independently of which client is connected.
+
+### T019 - Deliver a replaced read-only live auth file by name
+
+- Depends on: ["T018"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-010-RUNTIME-LAUNCH", "FR-PROJECTIONS-004-SECRETS", "FR-BACKEND-KUBERNETES-003-INPUTS"]
+  - Interfaces: ["IFC-PROJECTIONS-MATERIALIZATION-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Implement the owner-authorized opt-in for following the configured Codex credential filename, with live read-only access. Qualify single-file acquisition, private publication and ownership-proven cleanup. Record unsupported or blocked source acquisition explicitly.
+  2. Amend and validate the directly affected contracts before implementing each provider's delivery in the existing launch and Controller paths.
+  3. Qualify installation, compatibility with retained workloads and the first real request after an account switch. Record which host and cluster combinations actually ran.
+- Definition of done:
+  - A newly qualified workload sees account and workspace replacements by name, enforces write denial, preserves active work and uses the new account after idle activation. Source access stays within the accepted grant and a switch requires no workload restart or new host service.

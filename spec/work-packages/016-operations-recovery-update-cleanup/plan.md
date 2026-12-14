@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-11-20'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -46,6 +46,53 @@ package update and rollback use the existing transactional platform setup,
 not a second host-controller subsystem.
 
 ## Architecture and design
+
+T018 first normalizes a live Codex binding to read-only unless the public
+configuration explicitly selects read-write. Propagate the exact access through
+the target claim, prepared mounts and backend inspection. Existing retained
+resources keep their observed access until normal managed replacement.
+T018 reuses the Controller's background survey and serialized maintenance
+owner. Rotate through bindings on an independent deadline on the same worker.
+Keep ordinary requests and due service repair ahead of new account probes. Inspect only the exact live auth target in an owned running environment.
+Compare the two non-secret selection fields with the current official
+`accountSession/list` session and workspace. Reject incomplete/unstable
+observations. A mismatch triggers a fresh owned-process and idle check before
+refresh. Recheck the successor account and client readiness. Opaque copy
+refresh, strong-network admission and manual maintenance retain their existing
+boundaries. Exercise changed login, changed workspace, ordinary renewal,
+busy work, unsupported identity data and recovery across an account change.
+
+### Qualify private read-only auth directories (T019)
+
+Use the provider's authoritative pathname. Retain the configured filename
+for the explicit read-only source-link option. On Docker use a finite,
+network-isolated trusted reader with one read-only host file at a fixed
+regular-file mountpoint. Reopen the filename on each survey. Publish inside
+owned engine storage and expose only the credential directory read-only.
+The host Codex directory stays outside all auth mounts. An unsupported
+or unstable source produces no partial publication.
+Kubernetes already owns the cluster source. Its materializer keeps lock and
+completion records beside `data`.
+Expose only the credential in the workload directory. Preserve the canonical
+cluster source and sharing with older bindings.
+
+Publish a complete, owner-private file by atomic rename. Keep staging,
+ownership records and other sources outside the directory visible to Codex.
+Verify the declared read-only directory and the exact managed path used by
+Codex. Reconcile missing, invalid, rotated and replaced inputs explicitly,
+including sign-out and recovery after Controller downtime. Exercise the
+existing idle account comparison and activation against the published file.
+Exclude credentials and account identifiers from logs, receipts and exports.
+
+After qualifying source acquisition, update the projections interface, its
+direct provider contracts and their acceptance cases together. Run trusted
+validation in this checkout before implementation, then run formatting,
+strict Clippy, the workspace tests and both provider journeys. Build the
+native CLI and matching Linux Controller image from the same integration
+revision as the SSH fix. Install locally and check existing workloads before
+and after the Controller update. Recreate an existing user workload only with
+separate approval for its maintenance window. No project Dockerfile change is
+required. An ECS-native provider is outside this package.
 
 ### Retain exactly the previewed diagnostic records (2026-10-21)
 

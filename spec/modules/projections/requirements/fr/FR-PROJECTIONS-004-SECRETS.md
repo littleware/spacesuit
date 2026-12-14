@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-11-19'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
@@ -20,7 +20,8 @@ applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
 ## Requirement statement
 
 The system SHALL share only the selected official host Codex authentication file
-through its dedicated live read/write binding by default, or an explicit one-way
+through its dedicated live read-only binding by default, an explicitly selected
+read-write binding, or an explicit one-way
 copy into restrictive owned secret storage, and deliver all other secret values
 exclusively through configured opaque runtime channels. A command-backed
 secret SHALL execute only on the host controller after the owner has accepted
@@ -31,6 +32,11 @@ token or a whole-value `env://` or `op://` reference. Literal tokens remain
 plaintext in the owner file and are discouraged, but all three forms SHALL be
 redacted before canonical output and plan construction and resolved only by
 the host controller at the declared credential boundary.
+
+An owner may opt in to following the selected live read-only Codex filename
+by setting `authentication.codex.follow_symlink: true`. Each acquisition
+may resolve that filename to one regular file. Only complete bounded bytes
+reach the project. Its grant excludes the host parent and adjacent files.
 
 ## Scenarios / acceptance criteria (source of truth)
 

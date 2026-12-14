@@ -132,7 +132,7 @@ scopes must remain intact or the destructive request is rejected.
    Authentication status may report redacted host-source availability at any
    explicit scope without a plan; refresh is environment-scoped and bound to
    that environment's accepted plan before host authentication is projected.
-   Live authentication retains the selected RW binding and performs no snapshot
+   Live authentication retains the selected read-only or explicitly writable binding and performs no snapshot
    publication. The following capture/publication sequence applies to copy mode.
    Capture the opaque authentication source and compare its complete bytes to
    the current owned target before lifecycle mutation. An exact stable match
@@ -159,6 +159,15 @@ scopes must remain intact or the destructive request is rejected.
    recovery. A file-publication receipt alone is not refresh success. This
    operation does not parse credential identity or freshness, initiate upstream
    token refresh or login, or write credentials back to the host.
+   For automatic following of a live binding, the separate observation reads
+   only the selected file's Codex login-owner and workspace identifiers.
+   Compare with the unique active managed session and selected workspace
+   reported by the serving Codex instance. Discard identifiers after comparison.
+   Require a complete idle observation of threads and background work and
+   revalidate the binding, selection and process immediately before the
+   serialized activation. Verify the successor's selection over the existing
+   Codex transport. Never publish credentials or restart on token rotation,
+   incomplete identity, or an unproven observation.
    Radio exposes only local `enable`, `ensure`, `status`, provider-installation
    registration, project-channel registration/detachment, `stop`, `disable`,
    `panic`, `uninstall`, and remote-lifecycle enable/disable. Project

@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-26'
+updated: '2026-11-19'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-CODEX-004-HEADLESS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -425,8 +425,8 @@ paths, type, ownership, access and storage topology. Missing file mounts are err
 not directory or parent-mount substitutions. Copy never substitutes for live.
 
 A file binding sees in-place writes; rename replacement requires explicit rebinding.
-A directory follows child replacement. Live Codex auth binds only its selected RW
-file. Codex owns renewal. An explicit seed/refresh uses one transient helper with
+A directory follows child replacement. Live Codex auth binds only its selected
+file with the declared access. Codex owns renewal. An explicit seed/refresh uses one transient helper with
 only that source's directory, non-root identity, zero capabilities, no-new-privileges and
 no API token/listener/store. Delete the helper by exact UID. Ordinary start, reconnect
 and attachment never upload an old host source. An uncertain partial refresh is

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:projections-materialization:4.0.0",
+  "$id": "urn:spacesuit:interface:projections-materialization:5.1.0",
   "title": "Spacesuit projection and secret materialization bundle",
   "oneOf": [
     { "$ref": "#/$defs/ProjectionPlan" },
@@ -737,7 +737,7 @@
           "if": { "required": ["kind"], "properties": { "kind": { "enum": ["cluster-authentication-live"] } } },
           "then": {
             "properties": {
-              "binding": { "properties": { "entryType": { "const": "file" }, "access": { "const": "read-write" } } }
+              "binding": { "properties": { "entryType": { "const": "file" } } }
             }
           }
         }
@@ -1127,8 +1127,9 @@
                   "source": {
                     "properties": {
                       "kind": {
-                        "enum": ["authentication-live", "cluster-authentication-live"]
-                      }
+                        "const": "cluster-authentication-live"
+                      },
+                      "binding": { "properties": { "access": { "const": "read-write" } }, "required": ["access"] }
                     },
                     "required": [
                       "kind"
@@ -1146,11 +1147,10 @@
             }
           },
           "else": {
-            "properties": {
-              "writeBack": {
-                "const": false
-              }
-            }
+            "if": {
+              "properties": { "source": { "not": { "properties": { "kind": { "const": "authentication-live" } }, "required": ["kind"] } } }
+            },
+            "then": { "properties": { "writeBack": { "const": false } } }
           }
         }
       ]
