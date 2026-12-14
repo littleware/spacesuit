@@ -81,10 +81,11 @@ because a remote moved.
 import, or synchronization of the host checkout. Use separately named
 environments when several revisions must exist at once.
 
-For GitHub issues and pull requests, agents use the environment's GitHub
-CLI (`gh`) by default. [Configure CLI access or opt into the GitHub
-connector](../guides/auth-and-git.md#github-cli-and-connector) before
-working with private repositories.
+For private GitHub repositories, configure SSH or HTTPS for Git. For issues
+and pull requests, [connect your GitHub login and grant the app repository
+access](../guides/auth-and-git.md#github-cli-and-connector). The connector
+is enabled by default and needs no CLI token. To use `gh` alone, authenticate
+it in the environment and set `agents.codex.github_connector: false`.
 
 ## 4. Define the workstation
 

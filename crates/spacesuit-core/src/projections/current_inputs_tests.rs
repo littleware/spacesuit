@@ -288,6 +288,7 @@ fn large_private_capture_has_fixed_wire_size_and_redacted_debug() {
 fn github_connector_default_refreshes_saved_inputs_once() {
     let directory = source_directory();
     let current = document(&project_value());
+    assert_eq!(current.github_connector_enabled(), Some(true));
     let mut saved = current.value().clone();
     saved["codex"]["configuration"]
         .as_object_mut()
@@ -295,6 +296,7 @@ fn github_connector_default_refreshes_saved_inputs_once() {
         .remove("apps");
     let previous =
         ConfigurationDocument::deserialize_prepared(json!([project_value(), saved])).unwrap();
+    assert_eq!(previous.github_connector_enabled(), None);
     assert_eq!(
         previous.configuration_digest(),
         current.configuration_digest()

@@ -54,11 +54,49 @@ projection is required.
 
 ## GitHub CLI and connector
 
-Agents use the GitHub CLI (`gh`) in the environment by default. The
-Spacesuit base image includes it. For private repositories, supply
-`authentication.hosts.github.com.github_token` as shown below or use
-`gh auth login` inside the environment. An SSH key used for cloning
-does not sign in the CLI.
+Git operations and GitHub tools authenticate separately.
+
+| Task | Recommended tool | Authentication |
+| --- | --- | --- |
+| Clone, fetch or push a private repository | Git | SSH key or HTTPS credential |
+| Work with issues, pull requests or reviews | Codex's GitHub connector, enabled by default | Connected GitHub login and repository access for the app |
+| Run an operation the connector lacks or work in a CLI-only project | GitHub CLI (`gh`) | Separate CLI login or optional `GH_TOKEN` |
+
+The connector needs no GitHub token in the environment. Using it does not
+sign in Git or the GitHub CLI.
+
+### Connect the right GitHub account
+
+1. In the ChatGPT workspace used by Codex, open **Settings → Plugins →
+   GitHub**. Connect the GitHub login that has access to the repository.
+   If you use personal and work logins, use **Connect another account** when
+   available. [Manage connected accounts](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt).
+2. Open [GitHub's installation settings](https://github.com/apps/chatgpt-codex-connector/installations/select_target)
+   while signed in with the intended login. Choose the repository **owner**.
+   For an organization repository, choose the organization even if you
+   already installed the app on your user account. Choose **Only select
+   repositories**, select the repositories you need and request administrator
+   approval if prompted.
+3. In a fresh project session, ask Codex to use the GitHub connector with
+   the intended login to report the state of a known private pull request.
+   Include the full `OWNER/REPO` and PR number. Repeat for each owner you
+   work with. A successful CLI lookup only verifies the CLI account.
+
+The [project switch](../reference/configuration.md#github-access) controls
+connector availability. It does not choose a GitHub login or grant access.
+A private repository can return 404 even when both logins appear connected.
+Check the login's repository permissions and the owner's installation for
+that repository. Allow a few minutes for new grants to appear.
+[Troubleshoot missing repositories](https://help.openai.com/en/articles/11145903-connecting-github-to-chatgpt).
+
+### Use the GitHub CLI
+
+For operations the connector does not support or projects that require a
+specific CLI identity, the Spacesuit base image includes `gh`. Use
+`gh auth login` inside the environment or supply
+`authentication.hosts.github.com.github_token` explicitly. To keep the
+connector out of this project's tool list, set
+`agents.codex.github_connector: false` in `.devcontainer/spacesuit.yaml`.
 
 Check the account and repository from an environment terminal. Replace
 `OWNER/REPO` with the intended repository.
@@ -68,15 +106,9 @@ gh api user --jq .login
 gh repo view OWNER/REPO --json nameWithOwner
 ```
 
-For a private repository, a 404 can mean the selected identity lacks access.
-Check the owner, repository and permissions before retrying. Spacesuit
-does not switch accounts on failure. Use `gh pr view 42 --repo OWNER/REPO`
-to target a pull request independently of the current checkout.
-
-The optional [GitHub connector](../reference/configuration.md#github-access)
-uses the GitHub account connected to Codex. It can differ from the CLI
-account. Set `agents.codex.github_connector: true` to enable it for this
-project. The setting grants no repository permissions or network access.
+Use `gh pr view 42 --repo OWNER/REPO` to target a pull request independently
+of the current checkout. Check the active account before writing. Spacesuit
+does not switch identities or retry failed actions with other credentials.
 
 ## Git workspace authentication
 
@@ -97,7 +129,8 @@ authentication:
   hosts:
     github.com:
       token: ${GIT_TOKEN}
-      github_token: ${GH_TOKEN}
+      # Optional, only if gh also needs a token in the environment.
+      # github_token: ${GH_TOKEN}
 ```
 
 The host name selects the matching credential. Spacesuit resolves the ref to

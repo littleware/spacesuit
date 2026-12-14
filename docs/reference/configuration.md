@@ -218,23 +218,31 @@ already exists locally.
 
 ### GitHub access
 
-Spacesuit defaults to the environment's GitHub CLI (`gh`) in both new and
-existing projects. To make Codex's GitHub connector available alongside
-`gh`, set `github_connector` to `true` in `.devcontainer/spacesuit.yaml`.
+Spacesuit enables Codex's GitHub connector by default in new and existing
+projects. Use it for supported issue, pull request and review operations.
+Connect the intended GitHub login and grant the app access on each repository
+owner. Connector access requires no `GH_TOKEN` in the environment.
+
+To use only the GitHub CLI (`gh`) for GitHub API work, authenticate it in
+the environment and disable the connector in `.devcontainer/spacesuit.yaml`.
 
 ```yaml
 agents:
   codex:
-    github_connector: true
+    github_connector: false
 ```
 
 `agents.codex.github_connector` accepts a boolean. An explicit choice wins
 over the GitHub app's native `enabled` setting under
 `agents.codex.configuration.apps`. If the typed field is absent, an explicit
-native choice still applies. If both are absent, the connector is off.
+native choice still applies. If both are absent, the connector is on.
+Set the field to `true` to override an older per-app opt-out.
+
+This switch controls which tools are available. It does not select an
+account, authorize repositories, force a tool choice or configure fallback.
 Other apps, individual tool policies and Git credentials are unchanged.
-Enabling the connector still requires a connected account with access to
-the repository. See [GitHub authentication](../guides/auth-and-git.md#github-cli-and-connector).
+Use SSH or HTTPS credentials for private Git operations. Use an authenticated
+`gh` for unsupported actions. See [GitHub setup and verification](../guides/auth-and-git.md#github-cli-and-connector).
 
 After upgrading, run `spacesuit launch` from the project directory to apply
 the new default. Slack and `--registered-project` launches use the saved

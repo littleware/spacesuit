@@ -87,10 +87,12 @@ container:
 # baseline; verified updates can advance the runtime inside the same container.
 agents:
   codex:
-    # Use the environment's GitHub CLI (gh) by default. Authenticate gh inside
-    # the environment or supply github_token below. Set true to also offer
-    # the GitHub connector, which uses its own connected account.
-    github_connector: false
+    # Default true. For issues and PRs, connect the intended GitHub login in
+    # ChatGPT Settings > Plugins > GitHub. Install the app on the repository
+    # owner (including each organization) and select the repositories.
+    # This switch does not select a login. Git still uses SSH or HTTPS below.
+    # Set false for CLI-only access and authenticate gh in the environment.
+    github_connector: true
 
     # Prepare the latest verified official stable Codex release in the
     # background. Defaults to true; an explicit false disables automatic updates.
@@ -164,14 +166,17 @@ skills:
 # whole-value operation; Spacesuit never writes resolved values to config,
 # plans, logs, diagnostics, or generated project files.
 authentication:
-  # Copy refreshable host Codex authentication, or use {file: <host path>}.
+  # Use refreshable host Codex authentication, or use {file: <host path>}.
   codex: host
   hosts:
     github.com:
+      # Git clone, fetch and push use SSH here. For HTTPS, replace the two
+      # SSH settings with a Git credential and use an HTTPS repository URL.
       # token: ${GIT_TOKEN}
       private_key_file: ~/.ssh/id_ed25519
       known_hosts_file: ~/.ssh/known_hosts
-      github_token: ${GH_TOKEN}
+      # Optional for the gh CLI. The Codex connector needs no GH_TOKEN.
+      # github_token: ${GH_TOKEN}
 
 # Optional environment variables. Scalar values are literal unless the entire
 # string is ${NAME}; json values are serialized as compact JSON. include reads

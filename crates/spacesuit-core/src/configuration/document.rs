@@ -397,7 +397,7 @@ impl ConfigurationDocument {
     }
 
     /// A saved expansion can predate the default. Absence must remain distinct
-    /// from a projected false when comparing it with current inputs.
+    /// from an explicit choice when comparing it with current inputs.
     pub(crate) fn github_connector_enabled(&self) -> Option<bool> {
         self.codex_configuration()?
             .get("apps")?

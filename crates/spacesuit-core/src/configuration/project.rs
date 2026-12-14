@@ -119,11 +119,11 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
         .entry("default_mode_request_user_input")
         .or_insert_with(|| json!(true));
 
-    // The connected GitHub account can differ from the project's gh identity.
+    // Keep Codex's connector available unless the project opts out.
     let apps = object_member(root, "apps", "/agents/codex/configuration/apps")?;
     let github_path = format!("/agents/codex/configuration/apps/{GITHUB_APP_ID}");
     let github = object_member(apps, GITHUB_APP_ID, &github_path)?;
-    let enabled = github.entry("enabled").or_insert(Value::Bool(false));
+    let enabled = github.entry("enabled").or_insert(Value::Bool(true));
     if !enabled.is_boolean() {
         return Err(ConfigurationError::schema(
             format!("{github_path}/enabled"),
@@ -1293,11 +1293,31 @@ radio:
     }
 
     #[test]
-    fn checked_project_example_stays_schema_valid() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.devcontainer/spacesuit.example.yaml");
-        let bytes = fs::read(path).unwrap();
-        ConfigurationDocument::from_yaml_bytes(&bytes).unwrap();
+    fn project_examples_enable_github_connector_without_a_cli_token() {
+        for example in [
+            ".devcontainer/spacesuit.example.yaml",
+            "docs/examples/spacesuit.minimal.yaml",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(example);
+            let document =
+                ConfigurationDocument::from_yaml_bytes(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(document.github_connector_enabled(), Some(true), "{example}");
+            let secrets = document
+                .resolved_value()
+                .pointer("/capabilities/credentials/secrets/items")
+                .and_then(serde_json::Value::as_array);
+            assert!(
+                secrets.is_none_or(|items| items.iter().all(|secret| {
+                    secret
+                        .pointer("/target/name")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("GH_TOKEN")
+                })),
+                "{example}"
+            );
+        }
     }
 
     #[test]
@@ -1569,7 +1589,7 @@ container:
             assert_eq!(configuration["approval_policy"], "never", "{agents}");
             assert_eq!(
                 configuration["apps"][super::GITHUB_APP_ID]["enabled"],
-                false,
+                true,
                 "{agents}"
             );
             assert_eq!(
@@ -1589,7 +1609,7 @@ container:
         use serde_json::json;
 
         for (typed, raw, expected) in [
-            (None, None, false),
+            (None, None, true),
             (None, Some(true), true),
             (None, Some(false), false),
             (Some(false), Some(true), false),
@@ -1621,7 +1641,7 @@ container:
         };
 
         for (setting, expected) in [
-            ("", false),
+            ("", true),
             ("github_connector: false", false),
             ("github_connector: true", true),
         ] {
@@ -2000,7 +2020,7 @@ container:
                 overlay_path: Some(overlay_path),
                 assignments: vec![
                     "container.resources.cpu_milli=3000".to_owned(),
-                    "agents.codex.github_connector=true".to_owned(),
+                    "agents.codex.github_connector=false".to_owned(),
                 ],
                 repository: Some("https://github.com/direct/project.git".to_owned()),
                 repository_ref: Some("tag:v2.0.0".to_owned()),
@@ -2031,7 +2051,7 @@ container:
         );
         assert_eq!(
             document.codex_configuration().unwrap()["apps"][super::GITHUB_APP_ID]["enabled"],
-            true
+            false
         );
         fs::remove_dir_all(root).unwrap();
     }
