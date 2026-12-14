@@ -110,8 +110,7 @@ Status: the bounded correction is implemented and validated on
 T007 implementation `34f8e859c866c2daf8f1b794d214d420afa212b6`
 uses base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f`. The trusted
 specification tooling bootstrap passed at `b27ff85` before the connector default changed.
-Local acceptance passed. Private repository access through a second
-connected login remains blocked on an organization installation.
+Local acceptance and the two-account private repository check passed.
 
 - On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets --all-features -- -D warnings`
@@ -126,9 +125,15 @@ connected login remains blocked on an organization installation.
 - Codex `app/installed` reported GitHub callable when enabled and unavailable
   when disabled. In one temporary container session, the connector returned
   two distinct logins. A private PR read succeeded for an authorized owner.
-  The second login could authenticate but its target organization had no
-  app installation. Its PR lookup returned 404. With the connector off,
-  authenticated `gh pr view` read that same PR.
+  A second owner's PR initially returned 404, while authenticated
+  `gh pr view` read it with the connector off. After the owner installed
+  the app, one fresh session read private PRs through both logins. The
+  second PR's head matched the CLI result. A fresh process repeated the
+  second read without an override.
+- The live check used the installed build's native app setting. The base
+  and branch schemas both reject that project's separate
+  `authentication.codex.follow_symlink` setting with either connector
+  choice. No authentication policy was changed for the check.
 - No new credentials, dependencies, processes or stores are required.
   Native Windows and full provider qualification were not rerun. These
   checks do not establish a deployment or change existing gate verdicts.
