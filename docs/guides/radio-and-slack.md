@@ -551,9 +551,9 @@ same environment. Slack remains usable while it waits; no host terminal or
 running Codex Desktop is required. Device-code login must be enabled in your
 ChatGPT account security settings or workspace permissions.
 
-Signing in updates this environment's Codex credentials; if you configured live
-auth sharing, it also updates the selected host auth file. Optional auth sharing
-is otherwise unchanged. Copy and unshared credentials stay in the environment.
+Signing in to an environment-private credential file updates that environment.
+A read-only live mount follows the selected source. Only explicitly writable
+live sharing permits an environment to update that source.
 Codex manages routine token renewal; revocation or expiry may require setup again.
 
 The next private reply provides a short-lived phone-pairing code. Enter it in

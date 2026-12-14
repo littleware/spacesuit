@@ -1168,6 +1168,7 @@ pub(super) fn prepare_mount(
         target_claim_id_digest: descriptor_claim(descriptors, id, mechanism, 0)?,
         source_path_digest: Digest::of_text(&source_text),
         entry_type: Some(entry_type),
+        follow_symlink: false,
         source_path,
         target_path: normalize_environment_path(
             value

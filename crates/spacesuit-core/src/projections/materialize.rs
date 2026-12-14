@@ -20,6 +20,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+pub mod auth_view;
 mod authentication;
 pub use authentication::{authentication_matches, has_authentication, publish_authentication};
 mod requirements;

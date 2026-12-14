@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-11-20'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -380,6 +380,43 @@ are not moved and the same app-server process remains authoritative.
   one primary environment container and no persistent policy sidecar.
 
 ## Test data
+
+For automatic live-auth following, exercise the same login with rotated tokens,
+a different completed login, and a workspace change under one login. Observe
+the account over the official app-server connection. An idle mismatch advances
+the serving process and the successor selects the mounted login. Busy work,
+missing identifiers, an unstable read, and unshared or copied auth leave the
+process running. A stopped environment stays stopped. A running environment
+whose account changed while the Controller was offline also converges.
+Exercise repeated unrelated Controller requests during an idle account change.
+The existing worker must still observe and activate the changed account.
+With disposable credentials, keep an independent shell open across the change.
+Verify the same shell PID and container still serve that session, then observe
+the new account and workspace on the next model request. If a single-file
+mount still presents an older file or an unavailable path after atomic
+replacement, record that filesystem observation separately. The Controller
+must preserve the running environment in that case.
+
+For the T019 private directory qualification, configure a read-only live auth
+source on each supported provider. Use only disposable credentials. Replace
+the source by rename while a turn and a separate SSH shell remain active.
+Verify from that same running environment that the new file is complete and
+read-only, the idle successor uses its account and workspace on a real model
+request, and the original shell and workload keep their identities. Exercise
+same-account renewal, sign-out, replacement during publication and Controller
+recovery. Keep source bookkeeping and adjacent credentials outside the view.
+Place a synthetic session file beside the host credential. Inspect the auth
+mounts on the Controller, any temporary reader and the project during a
+refresh. The sole host source granted by this feature is the selected file,
+including when a reader cannot verify a replacement. The project's private
+publication directory exposes only the completed credential.
+With the default policy, reject a symbolic link or reparse point. With the
+read-only auth opt-in, retarget the selected link between two disposable
+credentials and atomically replace a regular credential. Verify both changes
+on the next model request after idle activation. Reject directory, special
+and oversized inputs. Check separately that the source mount and the
+publication directory deny writes. Preserve the actual access of a retained
+legacy mount until its separately authorized recreation.
 
 - Journal fault points, ownership graphs, state-scope selections, concurrent allocation fixtures, and secret/path sentinels.
 - Real backend restart, disk pressure, stale lock, interrupted-operation, and corrupt-state fixtures.

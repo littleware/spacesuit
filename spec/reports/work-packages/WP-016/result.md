@@ -376,3 +376,266 @@ links including 15 anchors across public pages and changed Markdown. The
 existing content fingerprint is refreshed using its declared algorithm.
 Final committed specification validation is recorded with the pull request;
 no runtime retest or automatic Desktop cleanup pass is claimed.
+
+
+## 2026-11-19 live account following on a read-only mount
+
+At WP-016 revision `864495838f70c88e179b8e094db19dec4a4dfc5d`,
+the trusted specification tooling bootstrap passed against `51ebc30252798330f9854dff70ac165ea03997ef`. The local build at
+`23623135c0d705e352bda4a4a11d7430db5a4585` also included the WP-011 SSH fix.
+`cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+and `cargo test --locked --workspace --all-features` passed locally with 1,707 tests passed and 32 ignored.
+
+A disposable Docker project selected an explicit synthetic host file using the
+default access. `docker inspect` reported a read-only mount and an in-container
+write was refused. The official Codex 0.169.0 app-server sent a real model
+request to a loopback-only fixture using the first disposable account.
+While that turn was held open, a host-side in-place write selected a second
+login and workspace. The mounted file changed first. The process kept serving
+the original account while busy and the turn finished. After it became idle,
+the official `accountSession/list` returned the second login and workspace
+automatically, 37 seconds after release in this run. No owner refresh was issued.
+
+Atomic file replacement is a separate failed acceptance case on this Mac.
+Repeated `os.replace` operations against disposable files under both a
+temporary source directory and the Mac home directory left an existing
+single-file OrbStack bind attached to an unlinked file. The mounted pathname
+could become unavailable while a fresh read-only bind saw the new source.
+Docker restarting the same disposable container rebound the current file.
+T018 remains open for this failure. No user accounts were switched.
+
+### 2026-11-20 Codex-only activation
+
+The owner clarified that activation must consume the file visible inside the
+environment. Detection runs in the existing Runtime Controller. SSH and
+unrelated workloads must survive the change.
+
+Using the same read-only Docker fixture and installed local build, the next
+real Codex model request reached the loopback test endpoint with the second
+synthetic login and workspace. A subsequent host write selected a different
+workspace under that same login. One authenticated SSH connection stayed open
+throughout. Docker reported the same container ID, the open shell returned
+the same PID, and the Codex app-server had a new PID. After activation, the
+next model request used the third selection. The periodic check took about
+seven minutes in this four-environment run. Immediate handover between two
+requests is unproven. The disposable environment, companion, registration
+and synthetic source were removed after verification.
+
+In the two requested running projects, the two selection fields in the
+mounted file and the active session returned by official `accountSession/list`
+matched the current Mac selection. Only equality was reported. Both older
+mounts were still writable. Fresh SSH connections ran plain `docker ps` and
+`docker info` against the selected host daemon in both projects.
+
+The scoped files are the [auth guide](../../../../docs/guides/auth-and-git.md),
+[CLI reference](../../../../docs/reference/cli.md), [WP-016 specification](../../../work-packages/016-operations-recovery-update-cleanup/spec.md),
+[acceptance case](../../../modules/host-control/testcases/acceptance/TC-ACC-HOST-CONTROL-001.md)
+and this result. `cargo fmt --all --check`,
+`cargo test --locked -p spacesuit-core --lib live_auth_is_read_only`,
+`cargo test --locked -p spacesuit-runtime --lib only_complete_and_unambiguous`
+and `git diff --check` passed. This run exercised Docker on macOS. Atomic
+replacement of a pinned single-file bind remains the separate limitation above.
+
+### 2026-11-20 automatic activation during unrelated Controller requests
+
+WP-016 revision `663fdfa3c616dbed865c65b092a18273073b0cf1` gives the
+existing survey worker a separate deadline for live authentication. The local
+installation at `b005487f7f83e47e211f6dcdd2ecf8b2fba9594d` included that
+change and WP-011's Docker-over-SSH fix. Installing the Controller preserved
+both requested projects' container IDs and serving Codex PIDs.
+
+Four environments were registered. A disposable project mounted a synthetic
+auth file read-only. A real Codex 0.169.0 turn reached a loopback model
+endpoint using the first login and workspace. An in-place host write changed
+both selections while the turn was open. After 52 seconds the mounted file
+showed the new selection, the turn was still active, and the original server
+was still serving the first selection. The turn completed normally. The
+official `accountSession/list` showed the new selection 41 seconds after the
+turn was released. The same chat resumed over SSH and the model endpoint
+received the new login and workspace on its next request. The original SSH
+shell and container kept their identities throughout. The Codex server PID
+changed across the activation. A subsequent credential rotation under
+the same selection kept that PID across a further 55 seconds. All 101
+concurrent `spacesuit project list` requests succeeded. No manual refresh
+was issued. The 41 seconds is an observation from this run.
+
+The scoped code changes are in [the runtime controller](../../../../crates/spacesuit-runtime/src/runtime_control.rs),
+[its scheduling loop](../../../../crates/spacesuit-runtime/src/bin/runtime_controller/server.rs)
+and [its regression test](../../../../crates/spacesuit-runtime/src/bin/runtime_controller/tests.rs).
+`cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`,
+`cargo test --locked --workspace --all-features` and `git diff --check` passed.
+The Rust suite passed 1,708 tests with 32 ignored. Trusted specification tooling passed
+against the implementation revision above. Both running projects served the
+Mac's current account and workspace, and `docker ps` and `docker info` worked
+in fresh ordinary SSH sessions. The account-switch experiment used disposable
+credentials on Docker on macOS. The environment, loopback companion, project
+registration and private synthetic source were removed after the run.
+
+### 2026-11-20 replacement on Linux storage and Kubernetes
+
+At checkout `bad7c5eb3c18dc6a445330124ff6cd65628e8a3a`, two disposable
+tests exercised the same host-file replacement recorded above using Linux
+storage throughout. Each started with `auth.json` containing `one`. The
+writer created a sibling containing `two` and ran `mv` to replace
+`auth.json`. The consumer held both a read-only file mount and a read-only
+mount of the directory containing only the selected file.
+
+- Docker Engine 29.8.2 on Linux. The writer used a Docker-managed volume.
+  `docker exec` ran `cat /file-view` and `cat /directory-view/auth.json`
+  before and after replacement. Both returned `one` initially. Afterwards
+  the file mount returned `one` and the directory lookup returned `two`.
+  `touch /directory-view/write-check` failed and the reader PID stayed the same.
+- Local Kubernetes v1.36.5. A writer and consumer shared an `emptyDir` in
+  one Pod. The consumer mounted the selected file and the containing directory
+  with separate read-only `subPath` entries. `kubectl exec` ran the same
+  reads and write check with the same results. The Pod UID and both container
+  IDs stayed the same, with zero restarts.
+
+The tests used synthetic markers and the temporary workloads and volume were
+removed. They establish the mount behavior independently of macOS file
+sharing. End-to-end account switching after pathname replacement still needs
+qualification for each supported provider using its configured credential source.
+
+### 2026-11-20 source acquisition qualification
+
+At checkout `812b13626af36174beac51826db479ac55525ad3`, a disposable
+never-started Docker record held one read-only file bind. `docker cp` returned
+a regular tar entry for the selected regular file. After replacing its name
+with a symbolic link to the very same synthetic file, `docker cp` again
+returned a regular entry and `docker inspect` still reported the declared
+source path. This checked only the archive entry type using a nonsecret
+fixture. The record and temporary directory were removed. Link rejection
+before credential reads is unproven for this reader. On Kubernetes the
+existing source helper stores `.lock` and completion metadata beside `data`,
+so mounting that entire source directory would also expose bookkeeping.
+Neither probe changes a running environment or establishes installation
+readiness for T019.
+
+At checkout `d5b2bc7dbf913f8a1add5af2a7f7d3fada2db0e2`, two further
+experiments used only disposable fixtures on macOS with OrbStack.
+
+- A finite, unprivileged Docker reader mounted just the selected synthetic
+  file read-only. After an ordinary replacement, its own
+  `/proc/self/mountinfo` reported the selected name as the filesystem root
+  of that mount. After substituting a link to the same fixture under a
+  different name, the kernel reported the destination name instead. The
+  reader inspected mount metadata before opening any credential. This
+  distinguishes that redirection on the tested sharing driver. Portable
+  source identity still needs qualification on other Docker host filesystems.
+- A disposable Docker volume exposed the published `auth.json` to a
+  regular-user Codex 0.169.0 through a read-only directory mount. A private
+  Codex home linked its auth filename to that directory. An isolated loopback model
+  endpoint checked the synthetic account and workspace on actual requests.
+  After the publisher ran `os.replace`, the already running app-server
+  still reported the first selection over `accountSession/list`. Restarting
+  just that idle app-server and resuming the same thread sent the second
+  selection on its next model request. A directory write failed and an
+  independent shell retained its PID and container. The probe started the
+  successor directly to exercise credential delivery and consumption.
+  This fixture staged its temporary file on the same mounted directory.
+  Isolation of staging during publication and automatic delivery from a
+  replaced host source are separate acceptance checks.
+
+The Docker records, test processes, named volume and scratch inputs from
+these checks were removed. No installed workload or user login was changed.
+
+### 2026-11-20 private publication directory on both backends
+
+At checkout `f38edf8831ad8920743bf06474a1318dd223189b`, the publisher
+held sibling staging and publication directories on one filesystem.
+Only the publication directory was mounted read-only in the consumer.
+
+- On Docker, `volume-subpath` exposed an empty directory while a synthetic
+  staging file existed. After publication `ls -A` returned only `auth.json`.
+  The regular-user Codex and loopback model check above passed again with
+  `os.replace` from the sibling staging directory. The next request in the
+  same chat carried the second login and workspace after a Codex-only
+  restart. Writes were denied and the independent shell retained its PID.
+- On local Kubernetes v1.36.5, a disposable Pod used an in-memory volume
+  with a read-only directory `subPath` for the consumer. `kubectl exec`
+  confirmed the complete first and second files before and after the
+  publisher's `mv`. The consumer listed only `auth.json` throughout the
+  checks, including while the pending file and two bookkeeping files
+  existed. Creating or overwriting a file from the consumer failed.
+  The Pod UID and both container IDs stayed the same with zero restarts.
+
+The test Docker records and volume and the UID-checked Kubernetes Pod were
+removed. Docker used a test publisher and Kubernetes used synthetic markers.
+Automatic ingestion from a replaced source and production PVC migration
+still require provider implementation and end-to-end qualification.
+
+### 2026-11-20 installed filename-following read-only authentication
+
+The native ARM64 CLI and Linux ARM64 Runtime Controller were built locally from
+integration revision `3cb6ee79855d`, including the existing raw Docker-over-SSH
+change. The authored feature revision is `6597765b24fe`. Trusted specification tooling
+validation passed before implementation and at that feature revision.
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  and `RUST_TEST_THREADS=1 cargo test --workspace --locked` checked the local
+  workspace. The suite passed 1,710 tests with 32 ignored. Serial execution
+  avoided a timestamp collision in the diagnostic bundle test fixture.
+- `cargo build --release --locked -p spacesuit-cli --bin spacesuit` built the
+  native CLI. `docker build --target runtime -f images/runtime-controller/Dockerfile`
+  built the Controller. `spacesuit radio remote-lifecycle enable --image <local-image>`
+  installed it without replacing project containers.
+- Two disposable Docker environments selected the same synthetic source on
+  macOS with OrbStack, Docker Engine 29.8.2 and Codex 0.169.0. A loopback
+  Responses endpoint observed the official app-server's account and workspace
+  on model requests. During a held turn, an atomic host rename reached both
+  views. The original turn completed and the same thread resumed with the
+  second account and workspace. Retargeting the selected symlink switched
+  both environments back, and the same thread made a request under the first
+  account again. Removing and restoring the selected filename signed both
+  environments out and back in. Both container IDs and start times and an
+  independent SSH shell PID survived the entire sequence.
+- An intermediate build lost track of the serving process when the source
+  changed during activation. The Controller now records a new generation
+  after verifying process and SSH readiness, then compares the current login
+  on its next survey. The installed build recorded the new generation for
+  both environments after the atomic replacement and the symlink retarget.
+- Engine inspection of a real survey helper showed one read-only bind of the
+  selected host file and one owned publication volume. The project saw only
+  its read-only `published` subdirectory with `auth.json`. The adjacent
+  synthetic session file stayed outside the grant. A write-open on the host
+  bind returned `EROFS`. Directory sources failed the fixed-file mount.
+  Provider removal removed both disposable publication volumes.
+- On local Kubernetes v1.36.5 ARM64, `kubectl exec` exercised the installed
+  Controller binary's cluster seed and inspection operations. A synthetic file
+  replaced by rename, sign-out and subsequent sign-in all reached a read-only
+  directory subPath, with one Pod UID and zero container restarts. This was a
+  single-node volume test. A fully installed multi-node RWX runtime, AKS, EKS
+  and native Windows Docker were not exercised.
+- The existing development environment had a writable single-file bind.
+  Registering the new read-only grant preserved its container ID and start time.
+  Its SSH shell still reached Docker Engine 29.8.2. Applying the new mount to
+  that running environment requires a separately authorized one-time recreation.
+
+## 2026-12-14 integration of T018 and T019
+
+Base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f` rejected the existing
+read-only filename grant. The original WP-016 branch ended at `4d9ee83`.
+Trusted validation passed before integration at `ca41ebe` and again at
+`4c671973052b29bf2d0434122394ab5e62b08061`.
+
+- On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  and `RUST_TEST_THREADS=1 cargo test --workspace --all-features` passed
+  with 1,729 tests passed, 32 ignored and no failures.
+- `cargo build --locked -p spacesuit-cli --bin spacesuit` and
+  `spacesuit config validate` accepted the unchanged project files and both
+  examples. The schema exported by `spacesuit config schema --format json`
+  matched the checked-in schema. The CLI and schema agreed on 36 combinations
+  of delivery mode, access and filename following, including rejection of
+  writable and copied credentials with following enabled.
+- On OrbStack with Engine 29.8.2 the local Controller image from `38f21fc`
+  has the same helper source. Disposable `docker run` calls exercised
+  `auth-view prepare`, `publish` and `clear` with synthetic credentials.
+  Under the user home at ten-second intervals, a read-only consumer saw
+  only the selected file through rename, symlink selection and retargeting.
+  Writes failed and clearing removed the file. Test volumes were removed.
+- Immediate reads could be stale. In a separate system temporary directory
+  the file-to-symlink transition failed on four consecutive polls. An
+  independent Docker bind also returned stale data. The last complete
+  publication survived. That location remains unqualified. This check
+  did not repeat installed account switching, Windows or Kubernetes tests.

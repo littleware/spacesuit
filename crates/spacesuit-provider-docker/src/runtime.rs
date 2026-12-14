@@ -224,6 +224,13 @@ impl RuntimeResources for DockerResourceSet {
 }
 
 impl RuntimeProvider for DockerFoundationProvider {
+    fn publish_live_auth_view(
+        &mut self,
+        resources: &DockerResourceSet,
+        mount: &spacesuit_core::projections::ProjectionMount,
+    ) -> Result<(), ProviderFailure> {
+        self.publish_auth_view(resources, mount)
+    }
     type ResourceSet = DockerResourceSet;
 
     fn collaboration_payload(

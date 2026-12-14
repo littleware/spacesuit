@@ -91,6 +91,32 @@ fn repeated_connection_observations_preserve_recovery_and_security_due_times() {
     assert_eq!(protection.wait(completed, false), PROTECTION_IDLE_INTERVAL);
 }
 
+#[test]
+fn unrelated_work_preserves_live_auth_polling_and_due_service_recovery_goes_first() {
+    let start = Instant::now();
+    let mut retained = QuietInterval::new(start, SERVICE_RECOVERY_IDLE_INTERVAL);
+    let mut auth = QuietInterval::new(start, LIVE_AUTH_POLL_INTERVAL);
+    assert_eq!(ServiceSurvey::due(start, &retained, &auth), None);
+    let first = start + LIVE_AUTH_POLL_INTERVAL;
+    retained.reset(first);
+    assert_eq!(
+        ServiceSurvey::due(first, &retained, &auth),
+        Some(ServiceSurvey::LiveAuthentication)
+    );
+    auth.reset(first);
+    assert_eq!(ServiceSurvey::due(first, &retained, &auth), None);
+    let both = first + SERVICE_RECOVERY_IDLE_INTERVAL;
+    assert_eq!(
+        ServiceSurvey::due(both, &retained, &auth),
+        Some(ServiceSurvey::Retained)
+    );
+    retained.reset(both);
+    assert_eq!(
+        ServiceSurvey::due(both, &retained, &auth),
+        Some(ServiceSurvey::LiveAuthentication)
+    );
+}
+
 fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
     let service = open_service(RuntimeConfiguration {
         state_root: directory.0.clone(),

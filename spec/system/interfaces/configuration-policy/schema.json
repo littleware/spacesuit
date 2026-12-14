@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:12.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:13.1.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -1147,6 +1147,7 @@
             }
           }
         },
+        "followSymlink": { "type": "boolean", "default": false },
         "mode": {
           "enum": [
             "live",
@@ -1155,6 +1156,13 @@
         }
       },
       "allOf": [
+        {
+          "if": { "required": ["followSymlink"], "properties": { "followSymlink": { "const": true } } },
+          "then": { "properties": {
+            "mode": { "const": "live" },
+            "target": { "properties": { "direction": { "const": "host-to-environment" } } }
+          } }
+        },
         {
           "if": {
             "properties": {
@@ -1168,7 +1176,7 @@
               "target": {
                 "properties": {
                   "direction": {
-                    "const": "bidirectional"
+                    "enum": ["host-to-environment", "bidirectional"]
                   }
                 }
               }

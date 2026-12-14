@@ -7,8 +7,8 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
-version: 5.0.0
+updated: '2026-11-19'
+version: 5.1.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
@@ -69,10 +69,15 @@ for both CLI and Hub. Provider records retain exact resource facts, not a second
 launch-progress authority. Native strong enforcement shares ordinary effects
 while retaining its required host admission/cleanup boundary.
 Live mounts preserve the exact selected source and read-only/read-write mode.
-Codex live authentication uses only its dedicated selected file with read/write
-access; copy uses owned secret storage. An unsafe/unavailable live source fails
+Codex live authentication uses only its dedicated selected file with read-only
+access by default. Explicit read-write grants writes to the same file. Copy uses owned secret storage. An unsafe/unavailable live source fails
 visibly without copying or mounting its parent. Removal never deletes host live
 sources. Native input/image preparation does not require a resident launcher.
+
+For the optional read-only auth filename grant the engine reopens one host
+file in an isolated trusted reader. The environment sees only the credential
+in a private read-only directory. A changed source can be published while
+the environment stays running. Scope and inspection include both mount ends.
 
 ## Behavioral contract
 

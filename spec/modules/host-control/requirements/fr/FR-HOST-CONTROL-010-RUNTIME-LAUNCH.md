@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-09-26'
-updated: '2026-10-23'
+updated: '2026-11-19'
 derived_from: [HLR-PLATFORM-010, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -32,7 +32,7 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, 
 | Reuse running work | Running exec and reconnect with equivalent selected inputs SHALL use the current exact boot/process and authenticated transport without invoking startup or re-materializing unchanged inputs. Changed inputs SHALL use existing owned reconciliation and refresh rules, without unconditional restart. New boots, credentials or authority SHALL retain their required current verification. A saved preparation or prior readiness result SHALL not substitute for current runtime checks. |
 | Combine configured execution | Configured Kubernetes shell exec SHALL enter through one serialized Controller `OpenExec` decision and hand off command I/O directly to one Runtime validate-and-exec request. Current inputs, registered saved inputs and explicit `--use-applied-config` SHALL remain distinct selections. The handoff SHALL NOT claim Ready or freeze inputs after the decision. Applied selection SHALL preserve already-applied running state without setup, configuration or startup effects. Ordinary current/saved selection MAY use existing startup once after definite pre-command absence; changed identity, security refusal and unknown completion SHALL NOT trigger startup or replay. |
 | Remove | Removal SHALL default to the complete selected environment, with explicit component retention. It SHALL preserve unrelated environments and project registration, require existing authorization/confirmation, and not wait for agent tasks to finish. |
-| Mount auth | Selected Codex auth SHALL support `live` and `copy`, default live RW. Only the selected auth file SHALL be shared. RO/RW live mounts SHALL preserve source, target and access; cleanup SHALL not delete host sources. |
+| Mount auth | Selected Codex auth SHALL support `live` and `copy`, default live read-only with explicit read-write available. Only the selected auth file SHALL be shared. RO/RW live mounts SHALL preserve source, target and access; cleanup SHALL not delete host sources. |
 | Restrict authority | Hub requests SHALL only select authorized registered projects/environments. They SHALL not supply arbitrary engine commands, mounts, images, privileges or launch policy. Credentials and private input content SHALL not enter logs or public receipts. |
 | Preserve strong mode | Existing Docker native strong enforcement SHALL remain host-dependent and functional. Qualified Kubernetes strong mode SHALL use the existing runtime path with fresh installed-program read-back/comparison and actual-security admission. Neither Kubernetes hosting nor default-allow SHALL require the Docker native worker or silently fall back to its lifecycle. |
 

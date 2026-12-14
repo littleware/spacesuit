@@ -122,6 +122,16 @@ impl RuntimeProvider for KubernetesRuntimeProvider {
         let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
         Ok(self.active_runtime(resources, &selected)? == *expected)
     }
+    fn publish_live_auth_view(
+        &mut self,
+        resources: &KubernetesResourceSet,
+        mount: &spacesuit_core::projections::ProjectionMount,
+    ) -> Result<(), ProviderFailure> {
+        let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
+        self.client
+            .observe_auth_source(&self.deployment, &selected, mount)
+            .map_err(Into::into)
+    }
     fn runtime_is_quiescent(
         &mut self,
         resources: &KubernetesResourceSet,
