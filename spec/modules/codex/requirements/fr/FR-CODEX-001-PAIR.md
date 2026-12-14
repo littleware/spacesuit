@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-12-14'
 derived_from: [HLR-PLATFORM-002]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
@@ -40,6 +40,16 @@ current image starts without a network version lookup. Periodic preparation and
 safe activation follow FR-HOST-CONTROL-011-CODEX-UPDATES. Runtime discovery SHALL
 accept a valid updated package and SHALL NOT inspect unrelated container
 filesystem changes or require equality with the initial image release.
+
+Codex owns its package contents. Spacesuit SHALL support official Codex releases
+without a release allowlist, exact file inventory, helper-name requirement, or
+assumption about optional bundled resources. Image construction, managed updates,
+and runtime inspection SHALL NOT reject a release merely because upstream adds,
+removes, renames, or reorganizes internal files. Preserve the official package
+and its executable semantics. Verify acquisition integrity, safe installation,
+and the actual app-server operations Spacesuit requires. An actual integrity,
+installation-safety, or required-operation failure remains a visible failure;
+it never selects an older Codex release silently.
 
 ## Acceptance criteria
 
