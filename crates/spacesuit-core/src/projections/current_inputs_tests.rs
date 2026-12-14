@@ -283,6 +283,36 @@ fn large_private_capture_has_fixed_wire_size_and_redacted_debug() {
     assert_eq!(wire_lengths[0], wire_lengths[1]);
 }
 
+/// TC-CON-CONFIGURATION-POLICY-001: a new default can change preparation without a YAML edit.
+#[test]
+fn github_connector_default_refreshes_saved_inputs_once() {
+    let directory = source_directory();
+    let current = document(&project_value());
+    assert_eq!(current.github_connector_enabled(), Some(true));
+    let mut saved = current.value().clone();
+    saved["codex"]["configuration"]
+        .as_object_mut()
+        .unwrap()
+        .remove("apps");
+    let previous =
+        ConfigurationDocument::deserialize_prepared(json!([project_value(), saved])).unwrap();
+    assert_eq!(previous.github_connector_enabled(), None);
+    assert_eq!(
+        previous.configuration_digest(),
+        current.configuration_digest()
+    );
+
+    let inputs =
+        capture_current_projection_inputs(&current, directory.path(), &mut NoManager).unwrap();
+    for (configuration, matches) in [(&previous, false), (&current, true)] {
+        let selected = prepared(configuration, directory.path(), &mut NoManager);
+        assert_eq!(
+            compare_prepared_projection_inputs(configuration, &selected, None, &inputs).unwrap(),
+            matches
+        );
+    }
+}
+
 #[test]
 fn skill_content_changes_nonsecret_fingerprint_with_unchanged_configuration() {
     let directory = source_directory();

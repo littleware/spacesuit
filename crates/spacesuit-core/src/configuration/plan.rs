@@ -3139,6 +3139,7 @@ mod tests {
         ))
         .unwrap();
         let embedded: Value = serde_json::from_str(super::super::PLAN_SCHEMA).unwrap();
+        assert_eq!(embedded["$id"], canonical["$id"]);
         for definition in [
             "BackendCapabilityInput",
             "DockerBackendCapabilityInput",

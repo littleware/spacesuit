@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
-version: 13.1.0
+updated: '2026-12-14'
+version: 14.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '12.x'
+breaking_change_from: '13.x'
 deprecation_date: null
 ---
 
@@ -232,6 +232,12 @@ on an absent native host. Running environments keep their applied inputs.
   `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`.
   Compilation fills each missing key independently, including when enclosing
   optional objects are omitted; explicit values override these defaults.
+  The optional boolean `agents.codex.github_connector` selects the GitHub
+  app in the environment. It overrides the upstream per-app `enabled`
+  boolean when supplied. If neither is set, emit true at
+  `apps.connector_76869538009648d5b282a4bb21c3d157.enabled` in the Codex
+  configuration. Preserve all other app and tool settings. This controls
+  availability only. It neither selects a login nor provisions credentials.
   The outer environment remains the authority boundary. Model and effort values
   must be present in the pinned app-server's live supported model/config data.
   `agents.codex.auto_update` is an optional boolean defaulting true; explicit
@@ -484,6 +490,15 @@ fields remain errors.
 - `SPEC-RADIO-004-AGENT-COLLABORATION`
 
 ## Migration guidance
+
+Version 14 makes the enabled GitHub connector default explicit for schema 1
+projects and includes the effective choice in saved input comparisons.
+CLI, registration and runtime readers must support the new field before use.
+Reapply the project to refresh saved inputs. Connect a GitHub login in Codex
+and grant the app access on each repository owner. For CLI-only projects,
+set `agents.codex.github_connector: false` or keep a native GitHub app
+opt-out and authenticate `gh` independently. Git transport is unchanged.
+The existing projection consumers need no new wire fields or credentials.
 
 Version 10 adds public `agents.codex.personal_instructions` (private
 `codex.personalInstructions`), default true. Update strict configuration consumers

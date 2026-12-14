@@ -8,6 +8,10 @@ container:
     host: raw
 agents:
   codex:
+    # The GitHub connector defaults on. Connect the intended GitHub login
+    # and grant the app access on each repository owner. No GH_TOKEN needed.
+    # For CLI-only access, authenticate gh and uncomment the next line.
+    # github_connector: false
     configuration:
       approval_policy: never
       sandbox_mode: danger-full-access
