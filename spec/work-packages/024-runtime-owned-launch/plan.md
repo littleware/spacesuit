@@ -5,7 +5,7 @@ title: Move lifecycle ownership into the existing Controller
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-02'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-001-COMMAND, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
@@ -171,10 +171,11 @@ healthy. The Hub remains on its preceding qualified build.
 cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2
 cargo build --release --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller -j 2
 spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-a1b92ea
-spacesuit launch --project <existing-owner-project> --format json
-spacesuit exec --project <existing-owner-project> -- /bin/pwd
+spacesuit launch --project "$PROJECT" --format json
+spacesuit exec --project "$PROJECT" -- /bin/pwd
 ```
 
+Here, `PROJECT` refers to the existing owner project used in the original check.
 Both builds explicitly set the source revision and build ID above. Measure launch
 with a monotonic stopwatch, after compilation has finished. Inspect Docker events
 only in memory; retain fixed operation categories/counts and timings here.
@@ -2231,3 +2232,11 @@ keys, prepared inputs and output captures are removed; only the small ignored
 fixture configuration remains. Final focused specification checks, formatting,
 diff checks and regenerated ignored traces pass. This completes the checkbox
 correction, not the broader owner-run acceptance journeys.
+
+
+## T003 native client contract reconciliation
+
+Use the prepared and registered launch cases in TC-CON-CODEX-001. Cover
+project defaults, explicit user arguments, saved task selection and stale
+attachment observations with the existing native client tests. Preserve
+the Controller's applied configuration as the registered source.
