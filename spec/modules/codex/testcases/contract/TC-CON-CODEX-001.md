@@ -7,12 +7,16 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-16'
+updated: '2026-12-14'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
 use_case_refs: []
-automated_by: []
+automated_by:
+  - crates/spacesuit-admission-supervisor/src/package.rs::tests::codex_packages_preserve_arbitrary_content_links_and_executable_bits
+  - crates/spacesuit-admission-supervisor/src/package.rs::tests::codex_archive_safety_is_independent_of_filenames
+  - crates/spacesuit-admission-supervisor/src/package.rs::tests::codex_installation_rejects_corruption_and_writes_through_links
+  - crates/spacesuit-admission-supervisor/src/package.rs::tests::codex_inspection_rejects_mutable_content_external_links_and_wrong_owner
 ---
 
 # TC-CON-CODEX-001: Freeze and verify IFC-CODEX-SESSION-001
@@ -88,26 +92,29 @@ candidate release.
    of the image's original release, reject contradictory reported versions,
    and reconnect to a retained container with a large developed workspace.
    Unrelated filesystem changes must not affect inspection or trigger workspace
-   enumeration; retain the same container and workspace. Exercise the actual
-   facts script for valid zsh and for complete zsh absence with the voice helper.
-   A partial or linked zsh subtree fails even when the voice helper is valid.
-   Missing both helpers, a linked selected helper, and invalid selected-helper
-   ownership or mode fail without changing facts framing or observation count.
-   Fabricated facts alone do not prove helper selection; runtime facts do not
-   claim complete archive membership.
+   enumeration; retain the same container and workspace. Exercise actual runtime
+   inspection with added, removed and renamed optional upstream helpers/resources.
+   Those changes do not determine compatibility. Verify protected ownership and
+   executable permissions, safe internal links, and rejection of links escaping
+   the installation. No fixed auxiliary-helper list or observation count is an
+   upstream compatibility requirement. Fabricated facts alone do not prove the
+   installed package is usable.
 8. Through the public managed native connection, exercise official new, explicit
    resume, interactive `/resume`, and fork with the qualified client/runtime.
    Verify saved task permissions remain authoritative, an active command
    completes once on the same app-server, and a subsequent prompt has a visible
    result. Spacesuit supplies no native approval or sandbox override. Explicit
    user options remain literal, and the outer containment plan stays unchanged.
-9. Update an owned environment with the verified complete official package,
-   covering all three inventories in SPEC-CODEX-001-SESSION: the existing
-   11- and 54-member layouts and the 51-member layout with complete voice and no
-   zsh. Reject the common eight alone and partial zsh or voice subtrees. Reject
-   unexpected, duplicate, missing, linked or special archive members and inconsistent
-   digest/metadata/version before publication. Confirm native helpers retain
-   executable permissions and resources/notices remain present. Distinguish
+9. Update an owned environment with the verified complete official package.
+   Test arbitrary additional and renamed files, removed optional helpers, safe
+   internal links, and new optional upstream metadata without changing Spacesuit
+   code or a version list. Both image construction and managed updates accept
+   these changes. Reject digest mismatch, traversal, escaping links, duplicate
+   destinations, special devices and privilege-bearing permissions before
+   publication. Confirm every upstream executable retains its executable semantics
+   and all supplied resources/notices remain present. Run the selected latest
+   official Codex through actual app-server initialization, a file-producing task,
+   command execution and continuation after stop/start. Distinguish
    proven rejection from uncertain publication; a rejected automatic update
    reports deferral and retains the valid prior runtime. Reopen the journal
    and reconcile the matching interrupted-update intent under the shared
