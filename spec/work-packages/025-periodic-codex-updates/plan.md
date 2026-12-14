@@ -5,7 +5,7 @@ title: Controller-owned periodic Codex updates
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-01'
-updated: '2026-10-02'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/025-periodic-codex-updates/spec.md
 ---
 
@@ -511,3 +511,14 @@ Windows Git-decoding warning. Direct UTF-8 drift verification passed without
 warnings, as did `bin/spec-tools validate work-packages --profile agent` and
 `bin/spec-tools validate tasks --profile agent` on the final evidence amendment.
 No validator or trust policy changed.
+
+## T003 reconciliation of pending notices on long threads
+
+The owner approved integration of the December 11 repair under FR-HOST-CONTROL-011-CODEX-UPDATES
+and TC-ACC-HOST-CONTROL-003. A pending notice can block the next update when
+the conversation exceeds the transport limit. On Codex versions supporting
+paged history, resume without turns and check the existing successful shell
+output one item page at a time. Keep the existing frame limit, idle check and
+deadline. Incomplete history must leave the notice pending. Verify a match
+on a later page, incomplete and repeated cursors, and successful delivery on
+the retained services without starting a model turn.
