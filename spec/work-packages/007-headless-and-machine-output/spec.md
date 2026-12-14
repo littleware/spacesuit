@@ -172,3 +172,17 @@ result, never raw child or model output.
 - Added public data: only Rust representations/renderers of the already-frozen
   headless and machine schemas.
 - Added runtime dependencies: none; every first-party runtime change is Rust.
+
+## ADDED
+
+No new API, cancellation service or persistent run state.
+
+## MODIFIED
+
+- FR-CODEX-004-HEADLESS, SPEC-CODEX-001-SESSION and TC-CON-CODEX-001
+  distinguish a Docker transport outcome from the observed command result.
+  T003 covers foreground interruption, deadlines and output limits.
+
+## REMOVED
+
+No command or machine-output variant is removed.
