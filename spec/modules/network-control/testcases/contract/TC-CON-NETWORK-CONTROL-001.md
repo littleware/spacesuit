@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-14'
+updated: '2026-12-15'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -111,6 +111,9 @@ program; preserving a rule count or identity comment cannot conceal changed rule
     link-local and provider-protected destinations. Reject the whole unsafe
     answer set even without source restrictions. Preserve explicit address
     grants, separate host-service binding and the cluster IPv4 restriction.
+    Exercise concurrent route admission against a shared finite capacity.
+    Keep the active connection, drop excess work before dispatch and admit
+    the next connection when the worker finishes.
     Exercise ordinary TCP, UDP, server-first and exact TLS names separately.
 
 ## Expected results

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-27'
+updated: '2026-12-15'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -109,6 +109,11 @@ provider adapters require separate rate/capability qualification.
    Spacesuit-hosted OAuth redirect lifecycle are not claimed. Any Slack-owned
    workspace authorization UI remains a Slack interaction and does not create
    a Spacesuit callback endpoint.
+   Bound Socket Mode opening, including name lookup and TLS negotiation, to
+   ten seconds of caller wait and at most four outstanding attempts per process.
+   Use a two-second socket write timeout. Return control on heartbeat frames
+   and check shutdown during opening and the initial application handshake.
+
 2. After Radio is enabled, the local operation resolves each exact literal,
    `env://NAME`, or `op://vault/item/field` whole-value token source without a
    shell or interactive token prompt and writes the value only to an

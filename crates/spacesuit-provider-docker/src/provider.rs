@@ -7265,12 +7265,20 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             return Ok(());
         };
         require_fresh_ownership(&self.target, name, &observed.config.labels, recorded)?;
-        if observed.state.running {
+        if observed.state.running
+            || !valid_lower_hex(&observed.id, 64)
+            || observed.name.strip_prefix('/') != Some(name)
+        {
             return Err(provider_contract());
         }
         let auth = self.attached_auth_volume(&observed)?;
-        self.successful_docker(strings(["container", "rm", name]), true)?;
-        if self.container_exists(name).map_err(cleanup_uncertain)? {
+        // The name can be reassigned between inspect and rm. Never follow it.
+        self.successful_docker(strings(["container", "rm", observed.id.as_str()]), true)?;
+        if self
+            .container_exists(&observed.id)
+            .map_err(cleanup_uncertain)?
+            || self.container_exists(name).map_err(cleanup_uncertain)?
+        {
             return Err(uncertain());
         }
         if let Some(volume) = auth {
@@ -17289,7 +17297,7 @@ mod tests {
         };
         let expected_network = expected.network.as_ref().unwrap();
         let container = ContainerObservation {
-            id: "container-id".to_owned(),
+            id: "a".repeat(64),
             image_id: expected.image.digest().to_string(),
             name: format!("/{}", expected.container_name),
             config: ContainerConfig {
@@ -19847,6 +19855,55 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_never_follows_a_name_reassigned_after_inspection() {
+        struct Replacement(CleanupRunner);
+        impl CommandRunner for Replacement {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                // The inspected ID disappears while a new container takes the same name.
+                if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
+                    assert_eq!(arguments.last().unwrap(), &"a".repeat(64));
+                }
+                if arguments.iter().any(|arg| arg.starts_with("name=^/")) {
+                    self.0.container_present = true;
+                }
+                self.0.run(arguments)
+            }
+        }
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = stopped_recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(Replacement(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            })),
+        );
+        let proof = &resources.container_ownership;
+        let result = provider.remove_owned_container(proof.resource_id.as_str(), proof);
+        assert!(result.unwrap_err().may_have_mutated);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "rm"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn cleanup_is_scope_bounded_ownership_verified_and_dependency_ordered() {
         let (
             resources,
@@ -19903,6 +19960,7 @@ mod tests {
             .iter()
             .position(|call| call.windows(2).any(|pair| pair == ["container", "rm"]))
             .unwrap();
+        assert_eq!(calls[container_remove].last().unwrap(), &"a".repeat(64));
         let volume_remove = calls
             .iter()
             .position(|call| call.windows(2).any(|pair| pair == ["volume", "rm"]))
@@ -22309,7 +22367,7 @@ mod tests {
             self.calls.lock().unwrap().push(arguments.to_vec());
             assert_eq!(arguments[0], "--context");
             let stdout = if arguments[2..6] == ["container", "inspect", "--format", "{{json .}}"] {
-                assert_eq!(arguments[6], "container-id");
+                assert_eq!(arguments[6], "a".repeat(64));
                 self.inspections += 1;
                 if self.case == "primary-unavailable"
                     || (self.case == "final-unavailable" && self.inspections == 2)
@@ -22333,7 +22391,7 @@ mod tests {
             } else if arguments[2..4] == ["container", "cp"] {
                 assert_eq!(
                     arguments[4],
-                    format!("container-id:{}", super::ADMISSION_SUPERVISOR_STATUS)
+                    format!("{}:{}", "a".repeat(64), super::ADMISSION_SUPERVISOR_STATUS)
                 );
                 assert_eq!(arguments[5], "-");
                 if self.case == "epoch-unavailable" {
@@ -22367,7 +22425,7 @@ mod tests {
                         "developer",
                         "--workdir",
                         "/workspace",
-                        "container-id"
+                        &"a".repeat(64)
                     ]
                 );
                 let argv = &arguments[9..];

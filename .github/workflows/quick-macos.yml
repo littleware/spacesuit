@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
+      binding: ${{ steps.payload.outputs.binding }}
       revision: ${{ steps.identity.outputs.revision }}
     steps:
       - name: Check out the requested revision
@@ -59,6 +60,7 @@ jobs:
           platforms: arm64
 
       - name: Build and verify both Linux targets
+        id: payload
         run: |
           python3 -B packaging/collaboration/test_build_bundle.py
           python3 -B packaging/collaboration/build_bundle.py --output "$RUNNER_TEMP/collaboration.bundle.json"
@@ -115,6 +117,7 @@ jobs:
         env:
           HOMEBREW_PRECHECK: ${{ inputs.homebrew_precheck }}
           RETAIN_PACKAGES: ${{ inputs.retain_packages }}
+          SPACESUIT_COLLABORATION_BINDING: ${{ needs.collaboration-payload.outputs.binding }}
           SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
         run: |
           python3 -B release/cargo-about/build.py

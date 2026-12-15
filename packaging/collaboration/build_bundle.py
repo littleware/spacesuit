@@ -7,6 +7,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -121,6 +122,20 @@ def build_target(repository, platform):
     ], check=True)
 
 
+def source_binding(repository, encoded):
+    """The producer passes this value separately from the untrusted payload."""
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository).strip()
+    if len(revision) not in (40, 64) or any(c not in b"0123456789abcdef" for c in revision):
+        raise ValueError("invalid collaboration source revision")
+    return hashlib.sha256(revision + b"\0" + encoded).hexdigest()
+
+
+def require_binding(repository, encoded):
+    expected = os.environ.get("SPACESUIT_COLLABORATION_BINDING")
+    if not expected or expected != source_binding(repository, encoded):
+        raise ValueError("expected the trusted bundle binding for this revision")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -147,6 +162,7 @@ def main():
             encoded = stream.read(BUNDLE_LIMIT + 1)
         if len(encoded) > BUNDLE_LIMIT:
             raise ValueError("payload bundle exceeds 16 MiB")
+        require_binding(repository, encoded)
         bundle = json.loads(encoded, object_pairs_hook=unique_object)
         verify_bundle(bundle, version)
         write_bundle(bundle, output)
@@ -174,6 +190,11 @@ def main():
         raise ValueError("collaboration source changed during release assembly")
     verify_bundle(bundle, version)
     write_bundle(bundle, output)
+    binding = source_binding(repository, output.read_bytes())
+    print(f"SPACESUIT_COLLABORATION_BINDING={binding}")
+    if job_output := os.environ.get("GITHUB_OUTPUT"):
+        with open(job_output, "a", encoding="utf-8") as stream:
+            print(f"binding={binding}", file=stream)
 
 
 def write_bundle(bundle, output):

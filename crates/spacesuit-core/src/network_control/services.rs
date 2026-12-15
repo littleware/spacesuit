@@ -28,6 +28,8 @@ const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const SERVICE_POLL: Duration = Duration::from_millis(20);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+// Across all routes of this service. Each relay may own two copy workers.
+const MAX_TCP_CONNECTIONS: usize = 128;
 const MAX_DNS_MESSAGE: usize = 4096;
 const MAX_TLS_CLIENT_HELLO: usize = 64 * 1024;
 
@@ -734,9 +736,9 @@ fn serve_tcp_route(
                 }
                 let route = route.clone();
                 let stop = Arc::clone(&stopping);
-                let thread =
-                    thread::spawn(move || relay_tcp(stream, &route, stop, RouteTarget::resolve));
-                track_connection(&connection_threads, thread);
+                start_connection(&connection_threads, MAX_TCP_CONNECTIONS, move || {
+                    relay_tcp(stream, &route, stop, RouteTarget::resolve);
+                });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(SERVICE_POLL);
@@ -746,7 +748,11 @@ fn serve_tcp_route(
     }
 }
 
-fn track_connection(threads: &Mutex<Vec<JoinHandle<()>>>, thread: JoinHandle<()>) {
+fn start_connection(
+    threads: &Mutex<Vec<JoinHandle<()>>>,
+    limit: usize,
+    relay: impl FnOnce() + Send + 'static,
+) {
     let mut threads = threads
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -759,7 +765,12 @@ fn track_connection(threads: &Mutex<Vec<JoinHandle<()>>>, thread: JoinHandle<()>
             index += 1;
         }
     }
-    threads.push(thread);
+    // Reserve and start under the same lock so listeners cannot overbook.
+    if threads.len() < limit
+        && let Ok(thread) = thread::Builder::new().spawn(relay)
+    {
+        threads.push(thread);
+    }
 }
 
 struct RelayStop {
@@ -825,7 +836,7 @@ fn relay_tcp(
     }
     let outbound_stop = Arc::clone(&stopping);
     let expected_name = route.destination.clone();
-    let outbound = thread::spawn(move || {
+    let Ok(outbound) = thread::Builder::new().spawn(move || {
         // Connect and relay server-first data independently of the client's
         // first bytes. Hold only an actual TLS greeting before forwarding it.
         let greeting = greeting.or_else(|| {
@@ -851,7 +862,9 @@ fn relay_tcp(
         drop(greeting);
         copy_until_stopped(&mut inbound_reader, &mut upstream_writer, &outbound_stop);
         let _ = upstream_writer.shutdown(Shutdown::Write);
-    });
+    }) else {
+        return;
+    };
     let mut upstream_reader = upstream;
     let mut inbound_writer = inbound;
     copy_until_stopped(&mut upstream_reader, &mut inbound_writer, &stopping);
@@ -2054,6 +2067,26 @@ mod tests {
     #[test]
     fn non_tls_input_cannot_enter_an_exact_sni_route() {
         assert!(matches!(parse_client_hello_sni(b"GET /"), TlsSni::Invalid));
+    }
+
+    #[test]
+    fn shared_gateway_capacity_rejects_excess_work_and_reuses_finished_slots() {
+        let workers = std::sync::Mutex::new(Vec::new());
+        let (release, wait) = mpsc::channel();
+        super::start_connection(&workers, 1, move || wait.recv().unwrap());
+        let (send, receive) = mpsc::channel();
+        let excess = send.clone();
+        super::start_connection(&workers, 1, move || excess.send(false).unwrap());
+        assert_eq!(workers.lock().unwrap().len(), 1);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !workers.lock().unwrap()[0].is_finished() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        super::start_connection(&workers, 1, move || send.send(true).unwrap());
+        assert!(receive.recv_timeout(Duration::from_secs(3)).unwrap());
+        assert!(receive.recv().is_err());
     }
 
     #[test]

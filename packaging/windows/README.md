@@ -16,6 +16,12 @@ manifest-hashed `collaboration.bundle.json` is installed as data only. Project
 launch can materialize it into existing containers after explicit opt-in;
 ordinary installation adds no collaboration host executable or runtime process.
 
+For a prebuilt bundle, also set `SPACESUIT_COLLABORATION_BINDING` from the
+trusted producer job for the same clean commit. It hashes the full Git revision,
+a zero byte and the exact bundle bytes. Obtain this value through the job output
+independently of the downloaded payload. A checksum supplied with an untrusted
+file cannot establish its origin. Local builds can omit both variables.
+
 Packaging also requires `cargo-about` 0.9.3:
 
 ```powershell

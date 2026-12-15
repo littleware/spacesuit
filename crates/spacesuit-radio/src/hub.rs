@@ -1540,6 +1540,21 @@ pub fn connect_hub_slack_router(
     secrets_root: &Path,
     provider_registration_id: &RadioId,
 ) -> Result<HubSlackRouter, RadioError> {
+    open_slack_router(
+        state,
+        secrets_root,
+        provider_registration_id,
+        Arc::default(),
+    )
+}
+
+#[cfg(unix)]
+fn open_slack_router(
+    state: &HubState,
+    secrets_root: &Path,
+    provider_registration_id: &RadioId,
+    stopping: Arc<AtomicBool>,
+) -> Result<HubSlackRouter, RadioError> {
     let registration = state
         .provider(provider_registration_id)
         .filter(|registration| registration.provider_kind.as_str() == "slack")
@@ -1559,7 +1574,9 @@ pub fn connect_hub_slack_router(
                 "Slack provider credential is unavailable",
             )
         })?;
-    let connection = SlackTransport::new(credentials).connect()?;
+    let connection = SlackTransport::new(credentials)
+        .with_shutdown(stopping)
+        .connect()?;
     if connection.identity().team_id != registration.tenant_id {
         return Err(radio_error(
             RadioErrorCode::Identity,
@@ -3757,7 +3774,11 @@ struct HubLiveSlack {
 
 #[cfg(unix)]
 impl HubLiveSlack {
-    fn open(runtime: &mut HubRuntime, config: &HubConfig) -> Result<Option<Self>, RadioError> {
+    fn open(
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        stopping: Arc<AtomicBool>,
+    ) -> Result<Option<Self>, RadioError> {
         if !slack_connection_required(&runtime.state) {
             return Ok(None);
         }
@@ -3773,7 +3794,9 @@ impl HubLiveSlack {
                         "configured Slack credentials are unavailable",
                     )
                 })?;
-            let mut connection = SlackTransport::new(credentials).connect()?;
+            let mut connection = SlackTransport::new(credentials)
+                .with_shutdown(stopping)
+                .connect()?;
             let provider = runtime.register_setup_connection(&setup, &mut connection)?;
             (
                 provider.provider_registration_id,
@@ -3790,7 +3813,7 @@ impl HubLiveSlack {
                 return Ok(None);
             };
             let id = provider.provider_registration_id.clone();
-            let router = connect_hub_slack_router(&runtime.state, &config.secrets_root, &id)?;
+            let router = open_slack_router(&runtime.state, &config.secrets_root, &id, stopping)?;
             (id, router)
         };
         router
@@ -12230,7 +12253,7 @@ fn run_live_worker(
         }
         if slack_connection_required(&runtime.state) {
             if live.is_none() && Instant::now() >= next_live_retry {
-                match HubLiveSlack::open(&mut runtime, &config) {
+                match HubLiveSlack::open(&mut runtime, &config, Arc::clone(&stopping)) {
                     Ok(Some(value)) => live = Some(value),
                     Ok(None) => next_live_retry = Instant::now() + Duration::from_secs(5),
                     Err(error) => {

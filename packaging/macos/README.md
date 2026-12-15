@@ -19,6 +19,12 @@ materializes its worker, command and communication skill into existing
 containers; default installation creates no collaboration host command or
 runtime process.
 
+For a prebuilt bundle, also set `SPACESUIT_COLLABORATION_BINDING` from the
+trusted producer job for the same clean commit. It hashes the full Git revision,
+a zero byte and the exact bundle bytes. Obtain this value through the job output
+independently of the downloaded payload. A checksum supplied with an untrusted
+file cannot establish its origin. Local builds can omit both variables.
+
 Build the packaging-only notice tool from the repository root before assembly.
 
 ```bash

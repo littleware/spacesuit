@@ -112,7 +112,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         /run/spacesuit/radio/outbox
 
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
-RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
+RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 

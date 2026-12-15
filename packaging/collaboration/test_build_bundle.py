@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -35,6 +36,23 @@ def bundle_fixture():
 
 
 class BundleVerification(unittest.TestCase):
+    def test_trusted_binding_covers_revision_and_exact_bundle_bytes(self):
+        payload = json.dumps(bundle_fixture()).encode()
+        with patch.object(build_bundle.subprocess, "check_output") as revision, patch.dict(os.environ, clear=True):
+            revision.return_value = b"a" * 40
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+            os.environ["SPACESUIT_COLLABORATION_BINDING"] = build_bundle.source_binding(Path("."), payload)
+            build_bundle.require_binding(Path("."), payload)
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload + b" ")
+            revision.return_value = b"b" * 40
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+            revision.return_value = b"a" * 64
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+
     def test_both_exact_static_targets_are_accepted(self):
         verify_bundle(bundle_fixture(), "0.1.0")
 
@@ -98,6 +116,8 @@ class BundleVerification(unittest.TestCase):
                     (arm / "spacesuit-collaborate").unlink()
                 output = root / "bundle.json"
                 with (
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "job-output")}),
+                    patch.object(build_bundle.subprocess, "check_output", return_value=b"a"*64),
                     patch.object(build_bundle, "__file__", str(script)),
                     patch.object(sys, "argv", ["build_bundle", "--output", str(output), "--assemble-only"]),
                     patch.object(build_bundle, "build_target", side_effect=AssertionError("assembly must not build")),
@@ -106,6 +126,8 @@ class BundleVerification(unittest.TestCase):
                     if case == "valid":
                         build_bundle.main()
                         self.assertEqual(json.loads(output.read_bytes()), expected)
+                        binding = build_bundle.source_binding(root, output.read_bytes())
+                        self.assertEqual((root / "job-output").read_text().strip(), f"binding={binding}")
                     else:
                         with self.assertRaises((ValueError, FileNotFoundError)):
                             build_bundle.main()

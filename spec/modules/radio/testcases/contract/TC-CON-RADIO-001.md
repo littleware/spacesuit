@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-27'
+updated: '2026-12-15'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -43,6 +43,10 @@ initial, Ready, failed and unavailable root text, including literal rendering.
 Unknown metadata is explicit, never guessed; labels never select route identity
 or replace the independent Codex task title. Preserve Ready reply confirmation
 and its input cutoff unchanged.
+
+Exercise a stalled Socket Mode open with an expired deadline and cancellation.
+Verify both timeouts on a connected socket and cancellation while waiting for
+the initial application identity. Keep the credential out of errors and logs.
 
 Guided Remote setup amendment: drive both adapters through the shared flow with
 synthetic RPC responses. Verify existing-pair reuse, explicit additional device,

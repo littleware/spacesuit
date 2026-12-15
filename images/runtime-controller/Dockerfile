@@ -62,7 +62,7 @@ RUN apk upgrade --no-cache \
     && apk add --no-cache nftables=1.1.7-r0 iproute2=7.2.0-r0 libcap-utils=2.78-r4 \
     && test "$(nft --version)" = 'nftables v1.1.7 (Commodore Bullmoose #8)'
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
-RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
+RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 FROM network-tools AS network-engine
 COPY --from=build /build-output/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller

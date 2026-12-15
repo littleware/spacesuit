@@ -4,7 +4,11 @@ use std::{
     fmt,
     fs::{self, OpenOptions},
     io::{Read, Seek, Write},
-    net::TcpStream,
+    net::{TcpStream, ToSocketAddrs},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -614,6 +618,7 @@ pub struct SlackAuthIdentity {
 
 #[derive(Clone)]
 pub struct SlackTransport {
+    stopping: Arc<AtomicBool>,
     agent: ureq::Agent,
     file_agent: ureq::Agent,
     credentials: std::sync::Arc<SlackCredentials>,
@@ -1033,6 +1038,7 @@ impl SlackTransport {
             .http_status_as_error(false)
             .build();
         Self {
+            stopping: Arc::default(),
             agent: config.into(),
             file_agent: ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(120)))
@@ -1070,18 +1076,24 @@ impl SlackTransport {
         ))
     }
 
+    #[cfg(unix)]
+    pub(crate) fn with_shutdown(mut self, stopping: Arc<AtomicBool>) -> Self {
+        self.stopping = stopping;
+        self
+    }
+
     pub fn connect_socket(&self) -> Result<SlackSocket, RadioError> {
         let response = self.call_app("apps.connections.open", &json!({}))?;
         ensure_scope_equality(&response.granted_scopes, &APP_TOKEN_SCOPES)?;
-        socket_from_open_response(&response.value)
+        socket_from_open_response(&response.value, &self.stopping)
     }
 
     pub fn connect(self) -> Result<SlackConnection, RadioError> {
         let (identity, clock) = self.probe_bot_with_clock()?;
         let app = self.call_app("apps.connections.open", &json!({}))?;
         ensure_scope_equality(&app.granted_scopes, &APP_TOKEN_SCOPES)?;
-        let mut socket = socket_from_open_response(&app.value)?;
-        let application_id = authenticate_socket_application(&mut socket)?;
+        let mut socket = socket_from_open_response(&app.value, &self.stopping)?;
+        let application_id = authenticate_socket_application(&mut socket, &self.stopping)?;
         Ok(SlackConnection {
             transport: self,
             socket,
@@ -2402,7 +2414,41 @@ fn remove_partial_file(path: &std::path::Path) -> Result<(), RadioError> {
     })
 }
 
-fn socket_from_open_response(value: &Value) -> Result<SlackSocket, RadioError> {
+const SOCKET_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn socket_unavailable() -> RadioError {
+    provider_error(
+        RadioErrorCode::ProviderUnavailable,
+        true,
+        "Slack Socket Mode connection unavailable",
+    )
+}
+
+// The system resolver cannot be interrupted. Cap outstanding opens, including
+// abandoned lookups, and let shutdown stop waiting without joining the resolver.
+fn wait_for_socket<T>(
+    receiver: std::sync::mpsc::Receiver<T>,
+    stopping: &AtomicBool,
+    deadline: Instant,
+) -> Result<T, RadioError> {
+    while !stopping.load(Ordering::Acquire) {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match receiver.recv_timeout(left.min(SOCKET_READ_TIMEOUT)) {
+            Ok(value) if !stopping.load(Ordering::Acquire) => return Ok(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            _ => break,
+        }
+    }
+    Err(socket_unavailable())
+}
+
+fn socket_from_open_response(
+    value: &Value,
+    stopping: &Arc<AtomicBool>,
+) -> Result<SlackSocket, RadioError> {
     let url = Zeroizing::new(
         value
             .get("url")
@@ -2424,22 +2470,57 @@ fn socket_from_open_response(value: &Value) -> Result<SlackSocket, RadioError> {
             "Slack returned a Socket Mode URL outside its TLS origin",
         ));
     }
-    let (mut socket, _) = tungstenite::connect(request).map_err(|_| {
-        provider_error(
-            RadioErrorCode::ProviderUnavailable,
-            true,
-            "Slack Socket Mode connection failed",
-        )
-    })?;
-    set_socket_timeout(&mut socket)?;
-    Ok(SlackSocket { socket })
+    static OPENING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct Permit;
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            OPENING.fetch_sub(1, Ordering::Release);
+        }
+    }
+    let permit = Permit;
+    if OPENING.fetch_add(1, Ordering::Acquire) >= 4 || stopping.load(Ordering::Acquire) {
+        return Err(socket_unavailable());
+    }
+    let deadline = Instant::now() + SOCKET_OPEN_TIMEOUT;
+    let host = host.to_owned();
+    let stop = Arc::clone(stopping);
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _permit = permit;
+            let open = || {
+                let mut addresses = (host.as_str(), 443).to_socket_addrs().ok()?;
+                let stream = addresses.find_map(|address| {
+                    if stop.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    let left = deadline.checked_duration_since(Instant::now())?;
+                    TcpStream::connect_timeout(&address, left.min(SOCKET_WRITE_TIMEOUT)).ok()
+                })?;
+                if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    return None;
+                }
+                stream.set_read_timeout(Some(SOCKET_WRITE_TIMEOUT)).ok()?;
+                stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT)).ok()?;
+                // Perform a single TLS upgrade at the validated Slack origin.
+                let (mut socket, _) = tungstenite::client_tls(request, stream).ok()?;
+                set_socket_timeout(&mut socket).ok()?;
+                Some(SlackSocket { socket })
+            };
+            let _ = send.send(open());
+        })
+        .map_err(|_| socket_unavailable())?;
+    wait_for_socket(receive, stopping, deadline)?.ok_or_else(socket_unavailable)
 }
 
 // Scope probes and the authenticated Socket Mode hello must both complete
 // before a profile can enter a route. A configured app ID is not an observation.
-fn authenticate_socket_application(socket: &mut SlackSocket) -> Result<RadioId, RadioError> {
+fn authenticate_socket_application(
+    socket: &mut SlackSocket,
+    stopping: &AtomicBool,
+) -> Result<RadioId, RadioError> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
+    while !stopping.load(Ordering::Acquire) && Instant::now() < deadline {
         match socket.read()? {
             SlackSocketFrame::Hello { application_id } => return Ok(application_id),
             SlackSocketFrame::Idle => {}
@@ -2898,6 +2979,7 @@ impl SlackConnection {
             .unwrap();
         Self {
             transport: SlackTransport {
+                stopping: Arc::default(),
                 test_api_root: None,
                 reply_cooldown: None,
                 agent: agent.clone(),
@@ -2941,7 +3023,8 @@ impl SlackConnection {
             ));
         }
         let mut socket = self.transport.connect_socket()?;
-        let application_id = authenticate_socket_application(&mut socket)?;
+        let application_id =
+            authenticate_socket_application(&mut socket, &self.transport.stopping)?;
         if self.application_id.as_ref() != Some(&application_id) {
             return Err(provider_error(
                 RadioErrorCode::Identity,
@@ -4029,44 +4112,41 @@ pub struct SlackSocketDelivery {
 
 impl SlackSocket {
     pub fn read(&mut self) -> Result<SlackSocketFrame, RadioError> {
-        loop {
-            let message = match self.socket.read() {
-                Ok(message) => message,
-                Err(tungstenite::Error::Io(error))
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Ok(SlackSocketFrame::Idle);
-                }
-                Err(_) => {
-                    return Err(provider_error(
+        let message = match self.socket.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(SlackSocketFrame::Idle);
+            }
+            Err(_) => {
+                return Err(provider_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    "Slack Socket Mode read failed",
+                ));
+            }
+        };
+        match message {
+            Message::Text(text) => parse_socket_frame(text.as_str()),
+            Message::Ping(payload) => {
+                self.socket.send(Message::Pong(payload)).map_err(|_| {
+                    provider_error(
                         RadioErrorCode::ProviderUnavailable,
                         true,
-                        "Slack Socket Mode read failed",
-                    ));
-                }
-            };
-            match message {
-                Message::Text(text) => return parse_socket_frame(text.as_str()),
-                Message::Ping(payload) => {
-                    self.socket.send(Message::Pong(payload)).map_err(|_| {
-                        provider_error(
-                            RadioErrorCode::ProviderUnavailable,
-                            true,
-                            "Slack Socket Mode heartbeat failed",
-                        )
-                    })?;
-                }
-                Message::Close(_) => return Ok(SlackSocketFrame::Disconnect),
-                Message::Pong(_) | Message::Frame(_) => {}
-                Message::Binary(_) => {
-                    return Err(malformed_provider(
-                        "Slack Socket Mode sent an unsupported binary payload",
-                    ));
-                }
+                        "Slack Socket Mode heartbeat failed",
+                    )
+                })?;
+                Ok(SlackSocketFrame::Idle)
             }
+            Message::Close(_) => Ok(SlackSocketFrame::Disconnect),
+            Message::Pong(_) | Message::Frame(_) => Ok(SlackSocketFrame::Idle),
+            Message::Binary(_) => Err(malformed_provider(
+                "Slack Socket Mode sent an unsupported binary payload",
+            )),
         }
     }
 
@@ -4101,11 +4181,9 @@ impl SlackSocket {
 }
 
 fn set_socket_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Result<(), RadioError> {
-    let result = match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT)),
-        MaybeTlsStream::Rustls(stream) => {
-            stream.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT))
-        }
+    let stream = match socket.get_mut() {
+        MaybeTlsStream::Plain(stream) => stream,
+        MaybeTlsStream::Rustls(stream) => stream.get_ref(),
         _ => {
             return Err(provider_error(
                 RadioErrorCode::Unsupported,
@@ -4114,13 +4192,16 @@ fn set_socket_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Resu
             ));
         }
     };
-    result.map_err(|_| {
-        provider_error(
-            RadioErrorCode::ProviderUnavailable,
-            true,
-            "Slack Socket Mode receive timeout could not be configured",
-        )
-    })
+    stream
+        .set_read_timeout(Some(SOCKET_READ_TIMEOUT))
+        .and_then(|()| stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT)))
+        .map_err(|_| {
+            provider_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "Slack Socket Mode I/O timeout could not be configured",
+            )
+        })
 }
 
 impl SlackSocketDelivery {
@@ -10327,6 +10408,40 @@ mod tests {
             let error = super::remote_pair_receipt(response).unwrap_err();
             assert!(!error.to_string().contains("temporary secret"));
         }
+    }
+
+    #[test]
+    fn socket_open_and_hello_yield_to_shutdown_and_write_waits_are_bounded() {
+        use std::{net::TcpStream, time::Duration};
+        let stopped = std::sync::atomic::AtomicBool::new(true);
+        let (hold, rx) = std::sync::mpsc::channel::<()>();
+        assert!(
+            super::wait_for_socket(rx, &stopped, Instant::now() + Duration::from_secs(30)).is_err()
+        );
+        assert!(hold.send(()).is_err());
+        let (_hold, rx) = std::sync::mpsc::channel::<()>();
+        assert!(super::wait_for_socket(rx, &false.into(), Instant::now()).is_err());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_peer, _) = listener.accept().unwrap();
+        let check = client.try_clone().unwrap();
+        let mut socket = super::SlackSocket {
+            socket: tungstenite::WebSocket::from_raw_socket(
+                tungstenite::stream::MaybeTlsStream::Plain(client),
+                tungstenite::protocol::Role::Client,
+                None,
+            ),
+        };
+        super::set_socket_timeout(&mut socket.socket).unwrap();
+        assert_eq!(
+            check.write_timeout().unwrap(),
+            Some(super::SOCKET_WRITE_TIMEOUT)
+        );
+        assert_eq!(
+            check.read_timeout().unwrap(),
+            Some(super::SOCKET_READ_TIMEOUT)
+        );
+        assert!(super::authenticate_socket_application(&mut socket, &stopped).is_err());
     }
 
     #[test]
