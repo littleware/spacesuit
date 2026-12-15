@@ -20,8 +20,8 @@ use crate::configuration::Digest;
 use super::{
     CidrNetwork, Destination, DnsName, EffectiveNetworkInput, IpAddress,
     KubernetesPolicyListenerBinding, ManagedRouteProtocol, NetworkError, NetworkErrorCode,
-    NetworkId, NetworkPolicyPlan, NetworkRoute, PolicyRouteListener, PolicyUpstreamTls,
-    TransportProtocol,
+    NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkRoute, PolicyRouteListener,
+    PolicyUpstreamTls, TransportProtocol,
 };
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -33,6 +33,7 @@ const MAX_TLS_CLIENT_HELLO: usize = 64 * 1024;
 
 #[derive(Clone)]
 struct ListenerNetwork {
+    provider: NetworkProvider,
     bind_address: Ipv4Addr,
     peers: Vec<IpAddr>,
     protected_addresses: Vec<IpAddress>,
@@ -42,6 +43,7 @@ struct ListenerNetwork {
 impl Default for ListenerNetwork {
     fn default() -> Self {
         Self {
+            provider: NetworkProvider::Docker,
             bind_address: LOOPBACK,
             peers: Vec::new(),
             protected_addresses: Vec::new(),
@@ -56,28 +58,53 @@ impl ListenerNetwork {
     }
 
     fn resolve(&self, host: &str, port: u16) -> Option<Vec<SocketAddr>> {
-        let mut addresses: Vec<_> = (host, port).to_socket_addrs().ok()?.collect();
-        if !self.peers.is_empty() {
-            // Resolve once and connect to that exact address. Reject the whole
-            // answer set when any IPv4 result crosses the protected boundary;
-            // aliases and rebinding cannot select an unchecked second lookup.
-            if addresses.iter().any(|address| match address.ip() {
-                IpAddr::V4(address) => self.protected(address),
-                IpAddr::V6(_) => false,
-            }) {
-                return None;
-            }
+        self.checked_targets((host, port).to_socket_addrs().ok()?.collect())
+    }
+
+    fn checked_targets(&self, mut addresses: Vec<SocketAddr>) -> Option<Vec<SocketAddr>> {
+        // Peer authentication never authorizes an upstream. Reject a mixed
+        // answer as a unit and dial only these sockets, without another lookup.
+        if addresses.iter().any(|address| self.protected(address.ip())) {
+            return None;
+        }
+        if self.provider == NetworkProvider::KubernetesHosting {
             addresses.retain(SocketAddr::is_ipv4);
         }
         (!addresses.is_empty()).then_some(addresses)
     }
 
-    fn protected(&self, candidate: Ipv4Addr) -> bool {
+    fn protected(&self, ip: IpAddr) -> bool {
+        if self.peers.contains(&ip) {
+            return true;
+        }
+        let candidate = match ip {
+            IpAddr::V4(address) => address,
+            IpAddr::V6(address) => {
+                // Native IPv6 upstreams must be global unicast. Exclude
+                // 6to4, Teredo and the two documentation prefixes as well.
+                let [first, second, ..] = address.segments();
+                return !(0x2000..=0x3fff).contains(&first)
+                    || first == 0x2002
+                    || (first == 0x2001 && matches!(second, 0 | 0xdb8))
+                    || (first == 0x3fff && second < 0x1000);
+            }
+        };
         candidate.is_loopback()
-            || candidate.is_unspecified()
+            || candidate.is_private()
+            || candidate.is_link_local()
             || candidate.is_multicast()
-            || candidate.is_broadcast()
-            || candidate.octets()[0] == 0
+            || candidate.is_documentation()
+            // This network, reserved/broadcast, carrier NAT, benchmarking
+            // (including our synthetic DNS range), IETF protocol assignments
+            // and the Azure platform virtual IP.
+            || matches!(
+                candidate.octets(),
+                [0 | 240..=255, ..]
+                    | [100, 64..=127, ..]
+                    | [198, 18..=19, ..]
+                    | [192, 0, 0, _]
+                    | [168, 63, 129, 16]
+            )
             || self
                 .protected_addresses
                 .contains(&IpAddress::Ipv4 { address: candidate })
@@ -332,6 +359,7 @@ impl HostPolicyServices {
             policy,
             Some(&recorded),
             ListenerNetwork {
+                provider: NetworkProvider::KubernetesHosting,
                 bind_address: Ipv4Addr::UNSPECIFIED,
                 peers: peers
                     .iter()
@@ -472,7 +500,7 @@ impl HostPolicyServices {
                     let stop = Arc::clone(&stopping);
                     let health = Arc::clone(&healthy);
                     services.listener_threads.push(thread::spawn(move || {
-                        serve_udp_route(socket, route_for_thread, stop);
+                        serve_udp_route(socket, route_for_thread, stop, RouteTarget::resolve);
                         health.store(false, Ordering::Release);
                     }));
                     bindings.push(route.binding(synthetic_ipv4, port));
@@ -572,6 +600,10 @@ struct RouteTarget {
 }
 
 impl RouteTarget {
+    fn resolve(&self) -> Option<Vec<SocketAddr>> {
+        self.network.resolve(self.destination.as_str(), self.port)
+    }
+
     fn binding(&self, synthetic_ipv4: Ipv4Addr, host_port: u16) -> HostnameRouteBinding {
         HostnameRouteBinding {
             route_ids: self.route_ids.clone(),
@@ -702,7 +734,8 @@ fn serve_tcp_route(
                 }
                 let route = route.clone();
                 let stop = Arc::clone(&stopping);
-                let thread = thread::spawn(move || relay_tcp(stream, &route, stop));
+                let thread =
+                    thread::spawn(move || relay_tcp(stream, &route, stop, RouteTarget::resolve));
                 track_connection(&connection_threads, thread);
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -744,7 +777,12 @@ impl RelayStop {
     }
 }
 
-fn relay_tcp(mut inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBool>) {
+fn relay_tcp(
+    mut inbound: TcpStream,
+    route: &RouteTarget,
+    stopping: Arc<AtomicBool>,
+    resolve: impl FnOnce(&RouteTarget) -> Option<Vec<SocketAddr>>,
+) {
     let stopping = Arc::new(RelayStop {
         service: stopping,
         closed: AtomicBool::new(false),
@@ -765,8 +803,11 @@ fn relay_tcp(mut inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBo
     } else {
         None
     };
-    let Some(upstream) = connect_upstream(route.destination.as_str(), route.port, &route.network)
-    else {
+    let Some(upstream) = resolve(route).and_then(|addresses| {
+        addresses
+            .into_iter()
+            .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
+    }) else {
         let _ = inbound.shutdown(Shutdown::Both);
         return;
     };
@@ -866,14 +907,12 @@ fn write_until_stopped(writer: &mut TcpStream, mut bytes: &[u8], stopping: &Rela
     bytes.is_empty()
 }
 
-fn connect_upstream(host: &str, port: u16, network: &ListenerNetwork) -> Option<TcpStream> {
-    network
-        .resolve(host, port)?
-        .into_iter()
-        .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
-}
-
-fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBool>) {
+fn serve_udp_route(
+    socket: UdpSocket,
+    route: RouteTarget,
+    stopping: Arc<AtomicBool>,
+    resolve: impl Fn(&RouteTarget) -> Option<Vec<SocketAddr>>,
+) {
     let mut buffer = [0_u8; 65_507];
     while !stopping.load(Ordering::Acquire) {
         let Ok((length, client)) = socket.recv_from(&mut buffer) else {
@@ -882,10 +921,8 @@ fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBo
         if !route.network.permits_peer(client.ip()) {
             continue;
         }
-        let Some(upstream_address) = route
-            .network
-            .resolve(route.destination.as_str(), route.port)
-            .and_then(|addresses| addresses.into_iter().next())
+        let Some(upstream_address) =
+            resolve(&route).and_then(|addresses| addresses.into_iter().next())
         else {
             continue;
         };
@@ -1026,7 +1063,9 @@ fn dns_response_for(
     answers: &BTreeMap<String, Ipv4Addr>,
     network: &ListenerNetwork,
 ) -> Option<Vec<u8>> {
-    if !network.peers.is_empty() {
+    // Native DNS returns only synthetic listener addresses. The policy Pod
+    // additionally preflights DNS. Both gateways recheck at connection time.
+    if network.provider == NetworkProvider::KubernetesHosting {
         let (name, _) = decode_dns_name(request, 12)?;
         if answers.contains_key(&name.to_ascii_lowercase()) && network.resolve(&name, 443).is_none()
         {
@@ -1273,7 +1312,7 @@ mod tests {
     use std::{
         collections::BTreeMap,
         io::{Read, Write},
-        net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+        net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket},
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -1548,6 +1587,174 @@ mod tests {
         assert_eq!(resumed.binding(), &binding);
     }
 
+    // TC-CON-NETWORK-CONTROL-001 / FR-NETWORK-CONTROL-002 AC-9.
+    #[test]
+    fn native_hostname_cannot_reach_loopback_on_start_or_restore() {
+        use crate::network_control::*;
+
+        let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        upstream.set_nonblocking(true).unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let mut policy = recovery_policy();
+        let route_id = NetworkId::new("ordinary").unwrap();
+        policy
+            .input
+            .routes
+            .push(NetworkRoute::Transport(TransportRoute {
+                route_id: route_id.clone(),
+                destination: Destination::DnsName {
+                    value: DnsName::new("localhost").unwrap(),
+                },
+                protocols: vec![TransportProtocol::Tcp],
+                ports: vec![port],
+                routing_mode: RoutingMode::HostPolicyGateway,
+            }));
+        policy.rules.push(EnforcementRule {
+            rule_id: NetworkId::new("allow-ordinary").unwrap(),
+            origin_ids: policy.rules[0].origin_ids.clone(),
+            action: EnforcementAction::AllowRoute,
+            route_id: Some(route_id.clone()),
+        });
+
+        let check_denial = |services: &HostPolicyServices| {
+            let route = services
+                .binding()
+                .routes
+                .iter()
+                .find(|r| r.route_ids.contains(&route_id))
+                .unwrap();
+            let mut client =
+                TcpStream::connect((Ipv4Addr::LOCALHOST, route.host_loopback_port)).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            // An ordinary route dials immediately, even for a server-first protocol.
+            let closed = client.read(&mut [0]);
+            assert!(
+                matches!(upstream.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+                "protected listener received a connection"
+            );
+            assert_eq!(closed.unwrap(), 0);
+            assert!(services.is_healthy());
+        };
+        let services = HostPolicyServices::start(&policy).unwrap();
+        check_denial(&services);
+        let binding = services.binding().clone();
+        drop(services);
+        let restored = HostPolicyServices::restore(&policy, &binding).unwrap();
+        check_denial(&restored);
+    }
+
+    #[test]
+    fn hostname_answers_are_checked_as_a_set_on_every_resolution() {
+        let network = super::ListenerNetwork::default();
+        let public_v4 = "1.1.1.1:443".parse().unwrap();
+        let public_v6 = "[2606:4700:4700::1111]:443".parse().unwrap();
+        let public = vec![public_v4, public_v6];
+        assert_eq!(
+            network.checked_targets(public.clone()),
+            Some(public.clone())
+        );
+        assert!(network.checked_targets(Vec::new()).is_none());
+        for ip in [
+            "0.1.2.3",
+            "127.0.0.2",
+            "10.0.0.1",
+            "172.31.255.254",
+            "192.168.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "169.254.169.254",
+            "168.63.129.16",
+            "198.18.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fe80::1",
+            "fd00:ec2::254",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+        ] {
+            let protected = std::net::SocketAddr::new(ip.parse().unwrap(), 443);
+            assert!(
+                network
+                    .checked_targets(vec![public_v4, protected, public_v6])
+                    .is_none(),
+                "{ip}"
+            );
+        }
+        assert_eq!(network.checked_targets(public.clone()), Some(public));
+    }
+
+    #[test]
+    fn cluster_targets_obey_the_inventory_and_ipv4_only_binding() {
+        use crate::network_control::{CidrNetwork, IpAddress, NetworkProvider};
+
+        let network = super::ListenerNetwork {
+            provider: NetworkProvider::KubernetesHosting,
+            peers: vec!["8.8.4.4".parse().unwrap()],
+            protected_addresses: vec![IpAddress::parse("ipv4", "8.8.8.8").unwrap()],
+            protected_cidrs: vec![
+                CidrNetwork::new(IpAddress::parse("ipv4", "9.9.9.0").unwrap(), 24).unwrap(),
+            ],
+            ..Default::default()
+        };
+        let public = "1.1.1.1:443".parse().unwrap();
+        let v6 = "[2606:4700:4700::1111]:443".parse().unwrap();
+        assert_eq!(
+            network.checked_targets(vec![v6, public]),
+            Some(vec![public])
+        );
+        assert!(network.checked_targets(vec![v6]).is_none());
+        for target in ["8.8.4.4:443", "8.8.8.8:443", "9.9.9.254:443"] {
+            assert!(
+                network
+                    .checked_targets(vec![public, target.parse().unwrap()])
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_address_grants_do_not_become_hostname_or_host_service_grants() {
+        use crate::network_control::*;
+
+        let mut policy = recovery_policy();
+        let mut route = TransportRoute {
+            route_id: NetworkId::new("explicit").unwrap(),
+            destination: Destination::Ip {
+                address: IpAddress::parse("ipv4", "10.0.0.7").unwrap(),
+            },
+            protocols: vec![TransportProtocol::Tcp],
+            ports: vec![8080],
+            routing_mode: RoutingMode::DirectExplicitAddress,
+        };
+        route.validate().unwrap();
+        policy
+            .input
+            .routes
+            .push(NetworkRoute::Transport(route.clone()));
+        let services = HostPolicyServices::start(&policy).unwrap();
+        assert_eq!(services.binding().routes.len(), 1);
+        assert_eq!(
+            services.binding().routes[0].destination_dns_name.as_str(),
+            "model.example.test"
+        );
+        route.destination = Destination::HostService {
+            value: NetworkId::new("unbound").unwrap(),
+        };
+        route.routing_mode = RoutingMode::HostPolicyGateway;
+        policy.input.routes[0] = NetworkRoute::Transport(route);
+        assert!(
+            matches!(HostPolicyServices::start(&policy), Err(error) if error.code == NetworkErrorCode::RuleUnsupported)
+        );
+    }
+
+    // Transport tests supply a local socket after resolution. Production
+    // listeners always use RouteTarget::resolve, including on restoration.
     struct TcpRelay {
         client: TcpStream,
         upstream: TcpListener,
@@ -1557,9 +1764,8 @@ mod tests {
 
     impl TcpRelay {
         fn start(tls_required: bool) -> Self {
-            let upstream =
-                TcpListener::bind(("localhost", 0).to_socket_addrs().unwrap().next().unwrap())
-                    .unwrap();
+            let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let target = upstream.local_addr().unwrap();
             upstream.set_nonblocking(true).unwrap();
             let gateway = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             let client = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
@@ -1577,7 +1783,9 @@ mod tests {
             let stopping = Arc::new(AtomicBool::new(false));
             let stop = Arc::clone(&stopping);
             let worker = thread::spawn(move || {
-                relay_tcp(gateway.accept().unwrap().0, &route, stop);
+                relay_tcp(gateway.accept().unwrap().0, &route, stop, |_| {
+                    Some(vec![target])
+                });
             });
             Self {
                 client,
@@ -1786,8 +1994,8 @@ mod tests {
 
     #[test]
     fn ordinary_udp_route_relays_opaque_datagrams() {
-        let upstream =
-            UdpSocket::bind(("localhost", 0).to_socket_addrs().unwrap().next().unwrap()).unwrap();
+        let upstream = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let target = upstream.local_addr().unwrap();
         upstream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -1806,7 +2014,8 @@ mod tests {
         };
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let worker = thread::spawn(move || serve_udp_route(gateway, route, stop));
+        let worker =
+            thread::spawn(move || serve_udp_route(gateway, route, stop, |_| Some(vec![target])));
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(2)))

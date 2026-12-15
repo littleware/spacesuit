@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-10'
+updated: '2026-12-14'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -104,6 +104,14 @@ program; preserving a rule count or identity comment cannot conceal changed rule
     gateway addresses fail admission. Changed observations require a matching
     fresh kernel program. Prove public launch, authenticated SSH and retained
     restart with allow/deny checks on the native Windows runtime.
+
+12. Start and restore native listeners for an ordinary hostname with a
+    disposable loopback target. Require connection closure and no upstream
+    accept. Check mixed and changing IPv4 and IPv6 answers, private, mapped,
+    link-local and provider-protected destinations. Reject the whole unsafe
+    answer set even without source restrictions. Preserve explicit address
+    grants, separate host-service binding and the cluster IPv4 restriction.
+    Exercise ordinary TCP, UDP, server-first and exact TLS names separately.
 
 ## Expected results
 
