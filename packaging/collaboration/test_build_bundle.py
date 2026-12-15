@@ -36,6 +36,20 @@ def bundle_fixture():
 
 
 class BundleVerification(unittest.TestCase):
+    def test_size_limit_covers_the_complete_encoded_bundle(self):
+        bundle = bundle_fixture()
+        verify_bundle(bundle, "0.1.0")
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            build_bundle.write_bundle(bundle, root / "reference")
+            size = (root / "reference").stat().st_size
+            with patch.object(build_bundle, "BUNDLE_LIMIT", size):
+                build_bundle.write_bundle(bundle, root / "at-limit")
+            with patch.object(build_bundle, "BUNDLE_LIMIT", size - 1):
+                with self.assertRaises(ValueError):
+                    build_bundle.write_bundle(bundle, root / "oversized")
+                self.assertFalse((root / "oversized").exists())
+
     def test_trusted_binding_covers_revision_and_exact_bundle_bytes(self):
         payload = json.dumps(bundle_fixture()).encode()
         with patch.object(build_bundle.subprocess, "check_output") as revision, patch.dict(os.environ, clear=True):

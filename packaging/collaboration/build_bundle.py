@@ -115,6 +115,7 @@ def build_target(repository, platform):
         "--workdir", "/source", "--env", "CARGO_TARGET_DIR=/build",
         "--env", f"RUSTUP_TOOLCHAIN={toolchain}",
         "--env", "CARGO_PROFILE_RELEASE_STRIP=symbols",
+        "--env", "CARGO_PROFILE_RELEASE_OPT_LEVEL=s",
         "--env", "CARGO_PROFILE_RELEASE_LTO=thin",
         "--env", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
         f"rust:{toolchain}-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b", "cargo", "build", "--locked", "--release",
