@@ -21,7 +21,7 @@ RUN install -d -m 0755 /notices/spacesuit \
     && chmod 0444 /notices/spacesuit/*
 RUN cargo build --locked --release --package spacesuit-radio --bin spacesuit-radio-hub
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS runtime
+FROM cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS runtime
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates openssh-client openssh-keygen tini \

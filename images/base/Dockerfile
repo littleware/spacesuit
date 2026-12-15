@@ -46,7 +46,7 @@ RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --locked --release --package spacesuit-agent-session
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS runtime
+FROM cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS runtime
 
 ARG TARGETARCH
 
@@ -65,7 +65,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         diffutils \
         file \
         findutils \
-        gh=2.102.0-r2 \
+        gh=2.107.0-r1 \
         git \
         glibc-locale-en \
         gnutar \
