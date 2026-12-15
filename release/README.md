@@ -42,6 +42,51 @@ After replacement, verify the reported revisions, reconnect to retained
 projects and exercise the affected operations. Keep credentials and private
 project details out of the record. This local check grants no release approval.
 
+## Verify inputs before a candidate build
+
+Run the following from a clean checkout with Python 3.11 or later, GitHub CLI,
+Trivy and Cargo Audit. Use the exact official Codex tag selected for the build
+in place of `latest` to repeat a check. Keep scanner output outside the checkout.
+
+```sh
+set -eu
+checks=$(mktemp -d)
+mkdir "$checks/product" "$checks/notices" "$checks/codex"
+cp Cargo.lock "$checks/product/"
+cp release/cargo-about/Cargo.lock "$checks/notices/"
+python3 -B release/test_codex_inputs.py
+python3 -B release/codex_inputs.py latest "$checks/codex/Cargo.lock"
+cargo audit --file Cargo.lock
+cargo audit --file release/cargo-about/Cargo.lock
+trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --exit-code 1 "$checks"
+cargo audit --file "$checks/codex/Cargo.lock"
+```
+
+The candidate workflow checks these three lockfiles before building images.
+Windows-only and helper-only jobs omit Codex. Keep unfixed findings visible.
+The resolver records one release, source commit, lock hash and official hashes
+for both Linux packages. The base build rejects a changed commit or package.
+A workspace lock is a conservative screen. For a match, verify the actual
+target inventory and obtain a corrected upstream release before proceeding.
+A stripped binary with no dependency metadata is insufficient evidence.
+
+For each Linux architecture, run the following with Govulncheck 1.11.0 and
+four immutable local image references. The check reads OS inventories as
+the image users, compares them against the actual APK databases and scans
+the exact GitHub and Docker CLI binaries. The shell-free Controller is
+inspected as a stopped container. Its root identity is needed by the current
+owner-only state mount and Docker socket configuration. Treat the Controller
+as host-privileged even with a read-only filesystem and dropped capabilities.
+The separate network engine runs as UID 1000.
+
+```sh
+bash release/check_image_inventory.sh "$BASE" "$HUB" "$CONTROLLER" "$ENGINE"
+```
+
+Also scan every image, helper, native package, bottle and source archive at
+its final digest. Verify the signatures and source attestations before release.
+Local diagnostic builds carry no distribution approval.
+
 ## Staging release assets
 
 `stage.py` implements the asset-transfer and retry part of WP-017 T009.
