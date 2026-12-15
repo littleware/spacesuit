@@ -9901,7 +9901,7 @@ mod tests {
 
     #[test]
     fn system_stack_isolates_engine_authority_in_the_optional_controller() {
-        let compose: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+        let compose: yaml_serde::Value = yaml_serde::from_str(include_str!(
             "../../../images/system/spacesuit-system.compose.yaml"
         ))
         .unwrap();

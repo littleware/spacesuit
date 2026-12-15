@@ -16,13 +16,13 @@ pub fn compose_default_image_reference(project_root: &Path) -> Result<String, Ho
     }
     let source = fs::read_to_string(path)
         .map_err(|_| HostControlError::invalid("the project Compose service cannot be read"))?;
-    let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&source)
+    let document: yaml_serde::Value = yaml_serde::from_str(&source)
         .map_err(|_| HostControlError::invalid("the project Compose service is invalid"))?;
     let image = document
         .get("services")
         .and_then(|value| value.get("spacesuit"))
         .and_then(|value| value.get("image"))
-        .and_then(serde_yaml_ng::Value::as_str)
+        .and_then(yaml_serde::Value::as_str)
         .ok_or_else(|| HostControlError::invalid("the project Compose service has no image"))?;
     let reference = image
         .strip_prefix("${SPACESUIT_RESOLVED_IMAGE:-")

@@ -1284,7 +1284,7 @@ radio:
     fn personal_instructions() {
         // TC-ACC-PROJECTIONS-001: public default and opt-out reach exact copy claims.
         for setting in [None, Some(true), Some(false)] {
-            let mut value: serde_json::Value = serde_yaml_ng::from_str(MINIMAL_PROJECT).unwrap();
+            let mut value: serde_json::Value = yaml_serde::from_str(MINIMAL_PROJECT).unwrap();
             if let Some(setting) = setting {
                 value["agents"]["codex"]["personal_instructions"] = setting.into();
             }
@@ -1494,7 +1494,7 @@ workspace:
             enabled.configuration_digest(),
             default.configuration_digest()
         );
-        let value: serde_json::Value = serde_yaml_ng::from_str(&source).unwrap();
+        let value: serde_json::Value = yaml_serde::from_str(&source).unwrap();
         let mut disabled = value.clone();
         disabled["radio"]["enabled"] = serde_json::json!(false);
         disabled["radio"].as_object_mut().unwrap().remove("slack");

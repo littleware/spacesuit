@@ -694,7 +694,7 @@ mod tests {
         let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../spec/system/interfaces/host-control/init-template.yaml");
         let source = fs::read_to_string(contract).unwrap();
-        let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&source).unwrap();
+        let document: yaml_serde::Value = yaml_serde::from_str(&source).unwrap();
         assert_eq!(
             document["template"]["id"].as_str(),
             Some(super::INIT_TEMPLATE_ID)
