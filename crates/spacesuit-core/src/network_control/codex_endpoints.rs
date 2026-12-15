@@ -139,9 +139,9 @@ mod tests {
         include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml");
 
     fn document(codex_configuration: Value) -> ConfigurationDocument {
-        let mut value: Value = serde_yaml_ng::from_str(MINIMAL).unwrap();
+        let mut value: Value = yaml_serde::from_str(MINIMAL).unwrap();
         value["codex"]["configuration"] = codex_configuration;
-        ConfigurationDocument::from_yaml_bytes(serde_yaml_ng::to_string(&value).unwrap().as_bytes())
+        ConfigurationDocument::from_yaml_bytes(yaml_serde::to_string(&value).unwrap().as_bytes())
             .unwrap()
     }
 

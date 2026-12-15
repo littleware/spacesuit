@@ -574,7 +574,7 @@ fn optional_source_addition_and_removal_change_private_membership() {
 #[test]
 fn comparison_excludes_git_generated_outputs_and_deferred_secret_sources() {
     let directory = source_directory();
-    let mut value: Value = serde_yaml_ng::from_str(include_str!(
+    let mut value: Value = yaml_serde::from_str(include_str!(
         "../../../../tests/fixtures/configuration/valid/minimal.yaml"
     ))
     .unwrap();

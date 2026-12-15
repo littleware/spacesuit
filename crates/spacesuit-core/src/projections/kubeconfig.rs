@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use serde_yaml_ng::{Mapping, Value as YamlValue};
+use yaml_serde::{Mapping, Value as YamlValue};
 
 use crate::configuration::Digest;
 
@@ -58,7 +58,7 @@ pub(crate) fn transform(
     }
 
     let mut document: YamlValue = file.content.expose(|bytes| {
-        serde_yaml_ng::from_slice(bytes)
+        yaml_serde::from_slice(bytes)
             .map_err(|_| ProjectionError::context("seeded kubeconfig is not valid YAML"))
     })?;
     let root = document
@@ -77,7 +77,7 @@ pub(crate) fn transform(
         rewrite_loopback_servers(root, host, tls_server_name)?;
     }
 
-    let rendered = serde_yaml_ng::to_string(&document)
+    let rendered = yaml_serde::to_string(&document)
         .map_err(|_| ProjectionError::context("seeded kubeconfig cannot be serialized"))?;
     file.content = SecretBytes::new(rendered.into_bytes())?;
     file.integrity_digest = file.content.expose(Digest::of_bytes);

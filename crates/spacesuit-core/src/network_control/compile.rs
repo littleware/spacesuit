@@ -757,7 +757,7 @@ mod tests {
             "protocols": ["tcp"], "ports": [443]
         }]);
         let configuration = ConfigurationDocument::from_yaml_bytes(
-            serde_yaml_ng::to_string(&value).unwrap().as_bytes(),
+            yaml_serde::to_string(&value).unwrap().as_bytes(),
         )
         .unwrap();
         let plan = compile_test_plan(&configuration);

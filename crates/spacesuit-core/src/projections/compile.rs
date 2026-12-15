@@ -1449,7 +1449,7 @@ mod tests {
         include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml");
 
     fn base_value() -> Value {
-        serde_yaml_ng::from_str(MINIMAL).unwrap()
+        yaml_serde::from_str(MINIMAL).unwrap()
     }
 
     fn document(value: &Value) -> ConfigurationDocument {
