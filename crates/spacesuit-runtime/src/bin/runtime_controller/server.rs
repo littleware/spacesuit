@@ -701,6 +701,10 @@ pub(super) fn serve<R: RuntimeResources>(
 struct ConnectionPermit(Arc<AtomicUsize>);
 
 impl ConnectionPermit {
+    #[allow(
+        deprecated,
+        reason = "Atomic try_update is unstable on the Rust 1.94 minimum"
+    )]
     fn acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
         active
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {

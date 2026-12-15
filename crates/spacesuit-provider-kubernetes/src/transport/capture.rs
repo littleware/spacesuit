@@ -16,6 +16,10 @@ fn incomplete(detail: &'static str) -> KubernetesError {
 
 /// Async SDK pipes share one output allowance. No request creates an executor
 /// or blocking reader threads, and an error aborts every sibling I/O task.
+#[allow(
+    deprecated,
+    reason = "Atomic try_update is unstable on the Rust 1.94 minimum"
+)]
 async fn read_output(
     mut stream: impl AsyncRead + Unpin,
     remaining: Arc<AtomicUsize>,

@@ -74,15 +74,15 @@ fn caller_eligibility_requires_exact_top_level_native_task() {
 #[test]
 fn auxiliary_records_conform_to_the_current_closed_canonical_schema() {
     let contract: Value = serde_json::from_str(include_str!(
-        "../../../spec/work-packages/022-agent-collaboration/contracts/driver-auxiliary.schema.json"
+        "../../../../spec/work-packages/022-agent-collaboration/contracts/driver-auxiliary.schema.json"
     ))
     .unwrap();
     let native: Value = serde_json::from_str(include_str!(
-        "../../../spec/system/interfaces/codex/schema.json"
+        "../../../../spec/system/interfaces/codex/schema.json"
     ))
     .unwrap();
     let communication: Value = serde_json::from_str(include_str!(
-        "../../../spec/work-packages/022-agent-collaboration/contracts/collaboration.schema.json"
+        "../../../../spec/work-packages/022-agent-collaboration/contracts/collaboration.schema.json"
     ))
     .unwrap();
     let registry = jsonschema::Registry::new()

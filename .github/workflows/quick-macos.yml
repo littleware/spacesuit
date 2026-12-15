@@ -44,7 +44,7 @@ jobs:
       revision: ${{ steps.identity.outputs.revision }}
     steps:
       - name: Check out the requested revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -54,7 +54,7 @@ jobs:
         run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Enable the second Linux build architecture
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
 
@@ -64,7 +64,7 @@ jobs:
           python3 -B packaging/collaboration/build_bundle.py --output "$RUNNER_TEMP/collaboration.bundle.json"
 
       - name: Transfer the verified payload to native packaging
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: collaboration-payload-${{ github.run_attempt }}
           path: ${{ runner.temp }}/collaboration.bundle.json
@@ -86,7 +86,7 @@ jobs:
           - macos-15-intel
     steps:
       - name: Check out the requested revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.collaboration-payload.outputs.revision || inputs.ref || github.sha }}
           persist-credentials: false
@@ -105,7 +105,7 @@ jobs:
 
       - name: Retrieve the payload built from this revision
         if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: collaboration-payload-${{ github.run_attempt }}
           path: ${{ runner.temp }}/collaboration-payload
@@ -117,7 +117,7 @@ jobs:
           RETAIN_PACKAGES: ${{ inputs.retain_packages }}
           SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
         run: |
-          cargo install cargo-about --version 0.9.2 --locked --features cli
+          python3 -B release/cargo-about/build.py
           arguments=()
           if [[ "$HOMEBREW_PRECHECK" == true ]]; then arguments+=(--homebrew); fi
           if [[ "$RETAIN_PACKAGES" == true ]]; then arguments+=(--artifact-directory "$RUNNER_TEMP/spacesuit-macos-artifacts"); fi
@@ -125,7 +125,7 @@ jobs:
 
       - name: Retain the verified unsigned package
         if: ${{ inputs.retain_packages }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spacesuit-macos-unsigned-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/spacesuit-macos-artifacts/*
@@ -158,7 +158,7 @@ jobs:
           fi
 
       - name: Check out the verification code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

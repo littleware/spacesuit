@@ -16,11 +16,14 @@ manifest-hashed `collaboration.bundle.json` is installed as data only. Project
 launch can materialize it into existing containers after explicit opt-in;
 ordinary installation adds no collaboration host executable or runtime process.
 
-Packaging also requires `cargo-about` 0.9.2:
+Packaging also requires `cargo-about` 0.9.3:
 
 ```powershell
-cargo install cargo-about --version 0.9.2 --locked --features cli
+python -B release/cargo-about/build.py
 ```
+
+The build checks the upstream archive digest and uses the reviewed lockfile in
+`release/cargo-about`. Packaging reads the resulting tool from `target/notice-tools`.
 
 The archive includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's
 dependency inventory, actual license texts and source links, plus

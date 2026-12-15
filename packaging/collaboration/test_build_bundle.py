@@ -81,7 +81,7 @@ class BundleVerification(unittest.TestCase):
                 script.parent.mkdir(parents=True)
                 (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
                 (root / "Cargo.lock").write_text("")
-                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.94.1"\n')
+                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.100.1"\n')
                 expected = bundle_fixture()
                 for architecture, platform, _ in TARGETS:
                     release = root / "target/collaboration" / platform / "release"

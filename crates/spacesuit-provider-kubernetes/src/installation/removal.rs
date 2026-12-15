@@ -479,10 +479,7 @@ impl KubernetesClient {
             &deployment.system_namespace,
         ] {
             let deadline = Instant::now() + Duration::from_secs(180);
-            loop {
-                let Some(current) = self.removal_namespace_metadata(deployment, binding)? else {
-                    break;
-                };
+            while let Some(current) = self.removal_namespace_metadata(deployment, binding)? {
                 if current.deletion_timestamp.is_none() {
                     self.require_namespace_stopped(binding)?;
                     self.require_removal_selection(
