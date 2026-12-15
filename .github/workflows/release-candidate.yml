@@ -47,12 +47,15 @@ jobs:
   source:
     name: Freeze and validate source revision
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       revision: ${{ steps.identity.outputs.revision }}
       short_revision: ${{ steps.identity.outputs.short_revision }}
       version: ${{ steps.identity.outputs.version }}
       codex_release: ${{ steps.codex.outputs.release }}
+      codex_commit: ${{ steps.codex.outputs.commit }}
+      codex_amd64: ${{ steps.codex.outputs.amd64 }}
+      codex_arm64: ${{ steps.codex.outputs.arm64 }}
     steps:
       - name: Reject incompatible build selections
         if: ${{ (inputs.windows_only && inputs.publish_image) || (inputs.collaboration_resources_only && (inputs.windows_only || inputs.publish_image)) || (inputs.signed_packages && (!inputs.publish_image || inputs.windows_only || inputs.collaboration_resources_only)) }}
@@ -89,22 +92,40 @@ jobs:
           echo "short_revision=$short_revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve one official Codex release for both architectures
+      - name: Collect locked build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B release/test_codex_inputs.py
+          mkdir -p "$RUNNER_TEMP/locks"/{product,notices,codex}
+          cp Cargo.lock "$RUNNER_TEMP/locks/product/"
+          cp release/cargo-about/Cargo.lock "$RUNNER_TEMP/locks/notices/"
+
+      - name: Freeze the official Codex source and both packages
         if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
         id: codex
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_CODEX_RELEASE: ${{ inputs.codex_release || 'latest' }}
-          SOURCE_REVISION: ${{ steps.identity.outputs.revision }}
         run: |
           set -euo pipefail
-          [[ "$REQUESTED_CODEX_RELEASE" == latest || "$REQUESTED_CODEX_RELEASE" =~ ^tags/rust-v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
-          tag="$(gh api "repos/openai/codex/releases/$REQUESTED_CODEX_RELEASE" --jq '.tag_name')"
-          [[ "$tag" =~ ^rust-v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
-          [[ "$REQUESTED_CODEX_RELEASE" == latest || "$REQUESTED_CODEX_RELEASE" == "tags/$tag" ]]
-          echo "release=tags/$tag" >> "$GITHUB_OUTPUT"
-          printf 'Source: `%s`\n\nCodex release: `%s`\n' "$SOURCE_REVISION" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B release/codex_inputs.py "$REQUESTED_CODEX_RELEASE" "$RUNNER_TEMP/locks/codex/Cargo.lock" \
+            | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+      - name: Reject high or critical findings in locked inputs before assembly
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scan-ref: ${{ runner.temp }}/locks
+          exit-code: '1'
+          ignore-unfixed: false
+          scanners: vuln
+          vuln-type: library
+          severity: HIGH,CRITICAL
 
   collaboration-targets:
     name: Build native ${{ matrix.architecture }} collaboration payload
@@ -251,10 +272,13 @@ jobs:
         id: identity
         shell: bash
         env:
+          CODEX_COMMIT: ${{ needs.source.outputs.codex_commit }}
+          CODEX_DIGEST: ${{ needs.source.outputs[format('codex_{0}', matrix.architecture)] }}
           SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
+          [[ "$CODEX_COMMIT" =~ ^[0-9a-f]{40}$ && "$CODEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           reference="ghcr.io/${owner}/spacesuit"
           radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
@@ -329,6 +353,8 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
           build-args: |
             CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
+            EXPECTED_CODEX_COMMIT=${{ needs.source.outputs.codex_commit }}
+            EXPECTED_CODEX_DIGEST=${{ needs.source.outputs[format('codex_{0}', matrix.architecture)] }}
 
       - name: Build the containerized Radio Hub image
         if: ${{ !inputs.collaboration_resources_only }}
@@ -361,21 +387,6 @@ jobs:
           sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
-
-      - name: Scan locked Rust dependencies
-        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_IGNORE_UNFIXED: "false"
-        with:
-          scan-type: fs
-          scan-ref: Cargo.lock
-          format: table
-          exit-code: "1"
-          ignore-unfixed: false
-          scanners: vuln
-          vuln-type: library
-          severity: HIGH,CRITICAL
 
       - name: Build the native namespace network engine
         if: ${{ !inputs.collaboration_resources_only }}
@@ -419,6 +430,8 @@ jobs:
           ENGINE_IMAGE: ${{ steps.identity.outputs.network_engine_tags }}
         run: |
           set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           bash release/check_image_inventory.sh "$BASE_IMAGE" "$HUB_IMAGE" "$CONTROLLER_IMAGE" "$ENGINE_IMAGE"
           docker run --rm --network none "$HUB_IMAGE" --help
           docker run --rm --network none "$CONTROLLER_IMAGE" --help
@@ -476,6 +489,7 @@ jobs:
           TRIVY_IMAGE_SRC: docker
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.tags }}
           format: table
           exit-code: "1"
@@ -491,6 +505,7 @@ jobs:
           TRIVY_IMAGE_SRC: docker
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.radio_hub_tags }}
           format: table
           exit-code: "1"
@@ -506,6 +521,7 @@ jobs:
           TRIVY_IMAGE_SRC: docker
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.runtime_controller_tags }}
           format: table
           exit-code: "1"
@@ -521,6 +537,7 @@ jobs:
           TRIVY_IMAGE_SRC: docker
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.network_engine_tags }}
           format: table
           exit-code: "1"
@@ -659,6 +676,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.base_amd64 }}
           format: table
           exit-code: "1"
@@ -673,6 +691,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.base_arm64 }}
           format: table
           exit-code: "1"
@@ -687,6 +706,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.radio_hub_reference }}@${{ steps.platforms.outputs.radio_hub_amd64 }}
           format: table
           exit-code: "1"
@@ -701,6 +721,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.radio_hub_reference }}@${{ steps.platforms.outputs.radio_hub_arm64 }}
           format: table
           exit-code: "1"
@@ -715,6 +736,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.runtime_controller_reference }}@${{ steps.platforms.outputs.runtime_controller_amd64 }}
           format: table
           exit-code: "1"
@@ -729,6 +751,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.runtime_controller_reference }}@${{ steps.platforms.outputs.runtime_controller_arm64 }}
           format: table
           exit-code: "1"
@@ -743,6 +766,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.network_engine_reference }}@${{ steps.platforms.outputs.network_engine_amd64 }}
           format: table
           exit-code: "1"
@@ -757,6 +781,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           image-ref: ${{ steps.identity.outputs.network_engine_reference }}@${{ steps.platforms.outputs.network_engine_arm64 }}
           format: table
           exit-code: "1"
@@ -1001,6 +1026,7 @@ jobs:
         env:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret
@@ -1010,6 +1036,7 @@ jobs:
       - name: Generate the native dependency inventory
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: Cargo.lock
           format: cyclonedx

@@ -32,3 +32,12 @@ docker cp "$container:/usr/share/licenses/os/SOURCE.json" "$work/source"
 test -s "$work/installed"
 cmp "$work/installed" "$work/notice"
 cmp release/os-package-sources.json "$work/source"
+docker cp "$container:/usr/local/bin/docker" "$work/docker"
+docker rm "$container" >/dev/null
+container=$(docker create --network none --read-only --cap-drop ALL "$base")
+docker cp -L "$container:/usr/bin/gh" "$work/gh"
+
+# The OS package inventory does not cover the Go standard library or modules.
+for binary in "$work/docker" "$work/gh"; do
+    govulncheck -mode=binary "$binary"
+done

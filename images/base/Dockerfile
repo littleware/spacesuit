@@ -117,6 +117,8 @@ RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 
 ARG CODEX_RELEASE=latest
+ARG EXPECTED_CODEX_COMMIT=""
+ARG EXPECTED_CODEX_DIGEST=""
 
 ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /tmp/spacesuit-codex-release.json
 
@@ -139,6 +141,10 @@ RUN set -eux; \
     codex_source="$(curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         "https://api.github.com/repos/openai/codex/commits/${codex_tag}" \
         | jq -er '.sha | strings | select(test("^[0-9a-f]{40}$"))')"; \
+    if [ -n "$EXPECTED_CODEX_COMMIT$EXPECTED_CODEX_DIGEST" ]; then \
+        test "$codex_source" = "$EXPECTED_CODEX_COMMIT"; \
+        test "$package_digest" = "$EXPECTED_CODEX_DIGEST"; \
+    fi; \
     for notice in LICENSE NOTICE codex-rs/vendor/bubblewrap/COPYING third_party/wezterm/LICENSE; do \
         destination="/usr/share/licenses/codex/${notice}"; \
         install -d -m 0755 "$(dirname "$destination")"; \
