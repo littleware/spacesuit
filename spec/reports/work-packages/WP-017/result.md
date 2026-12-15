@@ -317,3 +317,53 @@ SBOMs respectively; these identify installed packages and build/source
 references, but do not by themselves prove complete shipped notices for
 Spacesuit, Codex or the copied Docker CLI. No image, signing, publication,
 physical-device or aggregate G9 verdict is inferred from this native slice.
+
+## Source dependency review, December 14, 2026
+
+For #202 and TC-SEC-PLATFORM-009, the WP-017 change on private base
+`1b62b7a` updates 19 locked versions without adding packages, changing
+their declared licenses or selecting a different crypto provider. The
+HTTPS and WSS graph uses [webpki-roots 1.0.12](https://rustsec.org/advisories/RUSTSEC-2026-0381.html)
+(including through the 0.26 wrapper) and
+[rustls-webpki 0.103.17](https://rustsec.org/advisories/RUSTSEC-2026-0382.html).
+Rustls 0.23.47 preserves the ring configuration. The root-certs package is
+updated for non-native targets. Kubernetes uses Rustls, so the kube-client
+OpenSSL advisory does not describe its configured backend.
+
+Using a fresh Cargo cache and [RustSec revision e38d1f9](https://github.com/RustSec/advisory-db/commit/e38d1f9528843c0beafa140dfd9f646e74728dec),
+Cargo Audit 0.23.0 checked 367 packages against 1,650 advisories. The
+baseline had 14 matches and eight warnings. With this change there were
+zero matches and one warning, with yanked checks enabled and no exceptions.
+[Unmaintained unsafe-libyaml](https://rustsec.org/advisories/RUSTSEC-2024-0449.html)
+remains via `serde_yaml_ng`. Replacing the parser needs separate compatibility
+review. A lockfile match alone does not establish exposure.
+
+The following passed locally on Apple Silicon. The workspace passed 1,742
+tests with 32 ignored by default. The focused runs passed 10 TLS, 558 Radio
+(one ignored) and seven updater tests. The package, release and handbook
+suites passed 42 tests. The Windows verifier script passed ten portable
+checks and skipped the Windows-only lock query.
+
+```sh
+cargo fetch --locked
+cargo audit --db "$ADVISORY_DB" --no-fetch --file Cargo.lock --json
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo test --locked --workspace --all-features tls
+cargo test --locked -p spacesuit-radio --all-features
+cargo test --locked -p spacesuit-runtime --all-features codex_update
+for f in $(git ls-files 'packaging/*test*.py' 'release/*test*.py' 'tests/test_public_content.py'); do python3 -B "$f" || exit 1; done
+pwsh -NoProfile -NonInteractive -File tests/platform/windows/pr86-native-verify.tests.ps1
+```
+
+`ADVISORY_DB` is a checkout of the cited database revision. The normal
+dependency graph (`cargo tree --locked --workspace --target "$target" -e normal`)
+resolved the same Rustls, verifier, roots and ring versions for macOS arm64,
+Windows x64 and Linux musl arm64 and x64. This is source evidence. Rebuild and
+qualify actual binaries and images, including notices and platform checks,
+before making a distribution or installed-product claim.
+
+Both explicit OrbStack tests in the [December 14 WP-010 result](../WP-010/result.md#hostname-destination-checks-december-14-2026)
+also passed with these dependencies and the merged gateway code, using the
+same existing image. This exercised the rebuilt native gateway and provider.
