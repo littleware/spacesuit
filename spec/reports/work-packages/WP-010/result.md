@@ -340,3 +340,30 @@ Validation on the amended `c63936b` checkout:
 The public-path fixture is retained only for the directly related recovery
 replay and will be removed through the product afterward. Native installation
 and physical Mac replay are reported separately; issue 113 remains open.
+
+## Hostname destination checks, December 14, 2026
+
+On private base `eba8a6a`, the new TC-CON-NETWORK-CONTROL-001 regression
+failed because a disposable loopback listener accepted an upstream connection.
+With the #202 correction it received no connection on native start or restore.
+FR-NETWORK-CONTROL-002 AC-9 now checks the whole answer set at each upstream
+use. The tests also cover changing answers, both families, peer and cluster
+restrictions, direct grants and separate host-service binding.
+
+Local Apple Silicon results for the working tree
+
+- `cargo test --locked -p spacesuit-core --lib network_control::` passed 43
+  with one external test selected separately below.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  and `cargo test --locked --workspace --all-features` passed. The workspace
+  ran 1,742 tests with 32 ignored by default.
+- On OrbStack, the two explicit checks below passed with the local project
+  image `sha256:d10aae96f4b7d742d672c5facc3685b926b8f1d58b71e39fd9ce7d05d7a83e94`.
+  This replay covered Docker admission, allow and deny behavior, recovery
+  and cleanup. The peer-address inventory assertion was added afterward.
+  Windows and a live Kubernetes cluster were outside this run.
+
+```sh
+cargo test --locked -p spacesuit-core --lib network_control::kernel::tests::live_kernel_readback_matches_compiled_intent_and_rejects_same_count_mutation -- --ignored --exact
+cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_enforces_the_network_policy_in_the_primary_namespace -- --ignored --exact
+```
