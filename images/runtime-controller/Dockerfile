@@ -2,9 +2,12 @@
 
 FROM cgr.dev/chainguard/glibc-dynamic@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763 AS runtime-base-input
 
-FROM rust:1.94-bookworm AS build
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS build
 
-RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+ADD --checksum=sha256:f2309e4e7cd6fbb25c4c8d68e69c728936dec58a0cb7940dcb382d5be32aa52b https://static.crates.io/crates/cargo-about/cargo-about-0.9.3.crate /tmp/cargo-about.crate
+COPY release/cargo-about/Cargo.lock /tmp/cargo-about/Cargo.lock
+RUN tar xzf /tmp/cargo-about.crate --strip-components=1 -C /tmp/cargo-about --exclude=cargo-about-0.9.3/Cargo.lock \
+    && CARGO_BUILD_JOBS=4 cargo install --path /tmp/cargo-about --locked --features cli
 
 COPY --from=runtime-base-input /lib/apk/db/installed /notices/os/installed.apk.txt
 COPY release/os-package-sources.json /notices/os/SOURCE.json
@@ -17,7 +20,7 @@ RUN install -d -m 0755 /tmp/docker-cli-source \
     && tar -xzf /tmp/docker-cli-source.tar.gz -C /tmp/docker-cli-source --strip-components=1 \
     && cd /tmp/docker-cli-source \
     && find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' \) \
-        -exec cp --parents '{}' /notices/docker-cli/ \; \
+        -exec sh -ec 'for file do install -D -m 0444 "$file" "/notices/docker-cli/$file"; done' sh '{}' + \
     && cp vendor.mod vendor.sum vendor/modules.txt /notices/docker-cli/ \
     && printf '%s\n' \
         'Docker CLI 29.10.2; commit 57d3ebd50e85d419aea23dcbab0d012e0863e930; Go 1.27.5.' \

@@ -4,6 +4,8 @@
 !LICENSE
 !release/
 !release/about.toml
+!release/cargo-about/
+!release/cargo-about/Cargo.lock
 !release/third-party-notices.hbs
 !crates/
 !crates/**

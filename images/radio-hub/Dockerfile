@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1.7
 
-FROM rust:1.94-bookworm AS build
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS build
 
-RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+ADD --checksum=sha256:f2309e4e7cd6fbb25c4c8d68e69c728936dec58a0cb7940dcb382d5be32aa52b https://static.crates.io/crates/cargo-about/cargo-about-0.9.3.crate /tmp/cargo-about.crate
+COPY release/cargo-about/Cargo.lock /tmp/cargo-about/Cargo.lock
+RUN tar xzf /tmp/cargo-about.crate --strip-components=1 -C /tmp/cargo-about --exclude=cargo-about-0.9.3/Cargo.lock \
+    && CARGO_BUILD_JOBS=4 cargo install --path /tmp/cargo-about --locked --features cli
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

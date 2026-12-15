@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS helper-builder
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS helper-builder
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -20,9 +20,12 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
         /src/commit-attribution-hook.rs \
         -o /spacesuit-codex-commit-attribution-hook
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS attribution-tools
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS attribution-tools
 
-RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+ADD --checksum=sha256:f2309e4e7cd6fbb25c4c8d68e69c728936dec58a0cb7940dcb382d5be32aa52b https://static.crates.io/crates/cargo-about/cargo-about-0.9.3.crate /tmp/cargo-about.crate
+COPY release/cargo-about/Cargo.lock /tmp/cargo-about/Cargo.lock
+RUN tar xzf /tmp/cargo-about.crate --strip-components=1 -C /tmp/cargo-about --exclude=cargo-about-0.9.3/Cargo.lock \
+    && CARGO_BUILD_JOBS=4 cargo install --path /tmp/cargo-about --locked --features cli
 
 FROM attribution-tools AS agent-session-builder
 

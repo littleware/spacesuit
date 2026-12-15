@@ -1076,6 +1076,10 @@ impl NativeCodexDriver {
         }
     }
 
+    #[allow(
+        deprecated,
+        reason = "Atomic try_update is unstable on the Rust 1.94 minimum"
+    )]
     fn retain_approval_display(
         &self,
         text: &BoundedText,

@@ -35,9 +35,10 @@ if ($sourceStatus) {
 if (Test-Path -LiteralPath $output) {
     throw 'The package output directory must not already exist.'
 }
-$noticeTool = cargo about --version 2>$null
-if ($LASTEXITCODE -ne 0 -or $noticeTool -ne 'cargo-about 0.9.2') {
-    throw 'Packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked --features cli.'
+$noticePath = Join-Path $repository 'target/notice-tools/bin/cargo-about.exe'
+$noticeTool = & $noticePath --version 2>$null
+if ($LASTEXITCODE -ne 0 -or $noticeTool -ne 'cargo-about 0.9.3') {
+    throw 'Packaging requires cargo-about 0.9.3; run python -B release/cargo-about/build.py.'
 }
 $rustRoot = rustc --print sysroot
 if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain discovery failed.' }
@@ -67,7 +68,7 @@ if ($env:SPACESUIT_COLLABORATION_BUNDLE) {
 python (Join-Path $repository 'packaging/collaboration/build_bundle.py') @bundleArguments | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The fixed Linux collaboration payload build failed.' }
 $notices = Join-Path $root 'THIRD_PARTY_NOTICES.txt'
-cargo about generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `
+& $noticePath generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `
     --config (Join-Path $repository 'release/about.toml') --output-file $notices `
     (Join-Path $repository 'release/third-party-notices.hbs')
 if ($LASTEXITCODE -ne 0) { throw 'Dependency notice generation failed.' }
