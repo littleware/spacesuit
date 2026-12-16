@@ -317,6 +317,8 @@ Dispatch **Quick macOS** at that same revision for native Mac checks and package
 prechecks. The workflow builds ARM64 and AMD64 helpers on native Linux
 runners at one frozen commit. It verifies both targets and binds the bundle
 to that revision before either Mac runner uses it.
+The Homebrew precheck trusts only the generated test formula. It keeps this
+entry in the temporary test directory and removes it during cleanup.
 The dedicated tap's manually dispatched workflows qualify and publish
 Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
 a replacement for the hosted Windows jobs. Keep qualification and publication
