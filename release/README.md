@@ -70,6 +70,15 @@ A workspace lock is a conservative screen. For a match, verify the actual
 target inventory and obtain a corrected upstream release before proceeding.
 A stripped binary with no dependency metadata is insufficient evidence.
 
+When updating the Rust Alpine builder, inspect the pinned index used by the
+image Dockerfiles with `docker buildx imagetools inspect --raw <image>@<digest>`.
+Copy the Linux AMD64 and ARM64 manifest digests into `RUST_BUILDER_DIGESTS`
+in `packaging/collaboration/build_bundle.py`. A single Docker daemon must be
+able to load both architectures without reassigning the same digest. Run
+`python3 -B packaging/collaboration/test_build_bundle.py` and build both
+targets together with `python3 -B packaging/collaboration/build_bundle.py
+--output "$checks/collaboration.bundle.json"` to verify the bundle.
+
 For each Linux architecture, run the following with Govulncheck 1.11.0 and
 four immutable local image references. The check reads OS inventories as
 the image users, compares them against the actual APK databases and scans
@@ -305,7 +314,12 @@ The complete hosted build option remains available. Dispatch **Candidate build
 and prequalification** at the selected revision with `windows_only=true` for
 Windows checks and packaging; its normal mode also builds the candidate images.
 Dispatch **Quick macOS** at that same revision for native Mac checks and package
-prechecks. The dedicated tap's manually dispatched workflows qualify and publish
+prechecks. The workflow builds ARM64 and AMD64 helpers on native Linux
+runners at one frozen commit. It verifies both targets and binds the bundle
+to that revision before either Mac runner uses it.
+The Homebrew precheck trusts only the generated test formula. It keeps this
+entry in the temporary test directory and removes it during cleanup.
+The dedicated tap's manually dispatched workflows qualify and publish
 Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
 a replacement for the hosted Windows jobs. Keep qualification and publication
 claims bound to the actual tested source and artifact bytes.

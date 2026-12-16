@@ -138,6 +138,9 @@ PY
   tap_created=true
   tap_root=$(brew --repository "$tap")
   cp "$scratch/spacesuit.rb" "$tap_root/Formula/spacesuit.rb"
+  # Trust only our generated fixture, with no persistent Homebrew trust entry.
+  export XDG_CONFIG_HOME="$scratch/config"
+  brew trust --formula "$formula"
   cache=$(brew --cache --formula "$formula")
   [[ ! -e $cache && ! -L $cache ]] || { echo 'Refusing to replace an existing Homebrew download.' >&2; exit 1; }
   mkdir -p "$(dirname "$cache")"

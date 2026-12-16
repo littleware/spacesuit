@@ -36,6 +36,25 @@ def bundle_fixture():
 
 
 class BundleVerification(unittest.TestCase):
+    def test_dual_build_uses_distinct_pinned_linux_manifests(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(build_bundle.subprocess, "run") as run:
+            root = Path(directory)
+            (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.100.1"\n')
+            for platform in ("amd64", "arm64"):
+                build_bundle.build_target(root, platform)
+            with self.assertRaises(ValueError):
+                build_bundle.build_target(root, "unknown")
+            self.assertEqual(run.call_count, 2)
+            images = set()
+            for platform, call in zip(("amd64", "arm64"), run.call_args_list):
+                command = call.args[0]
+                self.assertEqual(command[command.index("--platform") + 1], f"linux/{platform}")
+                image = command[command.index("cargo") - 1]
+                self.assertRegex(image, r"^rust:1\.100\.1-alpine@sha256:[0-9a-f]{64}$")
+                self.assertEqual(image.split("@")[1], build_bundle.RUST_BUILDER_DIGESTS[platform])
+                images.add(image)
+            self.assertEqual(len(images), 2)
+
     def test_size_limit_covers_the_complete_encoded_bundle(self):
         bundle = bundle_fixture()
         verify_bundle(bundle, "0.1.0")

@@ -16,6 +16,11 @@ import tomllib
 
 BUNDLE_LIMIT = 16 * 1024 * 1024
 TARGETS = [("x86-64", "amd64", 62), ("aarch64", "arm64", 183)]
+# Pin each Linux manifest so a single Docker daemon can pull both builders.
+RUST_BUILDER_DIGESTS = {
+    "amd64": "sha256:f591aca0861d3f65e216266d3fbc12a79985c6dce9f07c36ce18fe6f32eb8bfa",
+    "arm64": "sha256:a0112df77ceac6c8b3d3d9717aa1cd7da88ff8c6ca26a2eec979fe208bf10cfa",
+}
 ARTIFACTS = {
     "spacesuit-collaboration-worker": (0o500, BUNDLE_LIMIT),
     "spacesuit-collaborate": (0o555, 2 * 1024 * 1024),
@@ -118,7 +123,8 @@ def build_target(repository, platform):
         "--env", "CARGO_PROFILE_RELEASE_OPT_LEVEL=s",
         "--env", "CARGO_PROFILE_RELEASE_LTO=thin",
         "--env", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
-        f"rust:{toolchain}-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b", "cargo", "build", "--locked", "--release",
+        f"rust:{toolchain}-alpine@{RUST_BUILDER_DIGESTS[platform]}",
+        "cargo", "build", "--locked", "--release",
         "--package", "spacesuit-collaboration", "--bins",
     ], check=True)
 
