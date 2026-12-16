@@ -10436,7 +10436,6 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (_peer, _) = listener.accept().unwrap();
-        let check = client.try_clone().unwrap();
         let mut socket = super::SlackSocket {
             socket: tungstenite::WebSocket::from_raw_socket(
                 tungstenite::stream::MaybeTlsStream::Plain(client),
@@ -10445,6 +10444,11 @@ mod tests {
             ),
         };
         super::set_socket_timeout(&mut socket.socket).unwrap();
+        // Inspect the configured handle. A pre-existing Windows duplicate can
+        // still report the timeout it had when it was cloned.
+        let tungstenite::stream::MaybeTlsStream::Plain(check) = socket.socket.get_ref() else {
+            panic!("expected the plain loopback connection");
+        };
         assert_eq!(
             check.write_timeout().unwrap(),
             Some(super::SOCKET_WRITE_TIMEOUT)
