@@ -213,6 +213,7 @@ impl NativeCodexDriver {
         self.pending.insert(
             request_ref.clone(),
             PendingRequest {
+                #[cfg(any(unix, test))]
                 question_preview: Some(question_preview(&questions[0].text)),
                 upstream_id: json!(key),
                 kind: PendingRequestKind::AsyncQuestion(if answered {

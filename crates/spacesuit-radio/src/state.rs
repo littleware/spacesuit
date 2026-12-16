@@ -3040,7 +3040,7 @@ impl RadioCore {
         receipts
     }
 
-    #[cfg(test)]
+    #[cfg(all(unix, test))]
     pub(crate) fn jobs_for_test(&self) -> impl Iterator<Item = &RadioJob> {
         self.jobs.values()
     }

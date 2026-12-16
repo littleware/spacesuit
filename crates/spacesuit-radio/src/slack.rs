@@ -183,10 +183,12 @@ pub fn parse_slack_hub_resume(
 }
 
 /// Pairing is a Hub control and must never become agent input or history replay.
+#[cfg(any(unix, test))]
 pub(crate) fn is_remote_pair_command(text: &str, bot_user_id: &RadioId) -> bool {
     remote_pair_new_device(text, bot_user_id).is_some()
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn remote_pair_new_device(text: &str, bot_user_id: &RadioId) -> Option<bool> {
     leading_control(text, bot_user_id)
         .ok()
