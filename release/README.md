@@ -314,7 +314,10 @@ The complete hosted build option remains available. Dispatch **Candidate build
 and prequalification** at the selected revision with `windows_only=true` for
 Windows checks and packaging; its normal mode also builds the candidate images.
 Dispatch **Quick macOS** at that same revision for native Mac checks and package
-prechecks. The dedicated tap's manually dispatched workflows qualify and publish
+prechecks. The workflow builds ARM64 and AMD64 helpers on native Linux
+runners at one frozen commit. It verifies both targets and binds the bundle
+to that revision before either Mac runner uses it.
+The dedicated tap's manually dispatched workflows qualify and publish
 Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
 a replacement for the hosted Windows jobs. Keep qualification and publication
 claims bound to the actual tested source and artifact bytes.
