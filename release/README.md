@@ -70,6 +70,15 @@ A workspace lock is a conservative screen. For a match, verify the actual
 target inventory and obtain a corrected upstream release before proceeding.
 A stripped binary with no dependency metadata is insufficient evidence.
 
+When updating the Rust Alpine builder, inspect the pinned index used by the
+image Dockerfiles with `docker buildx imagetools inspect --raw <image>@<digest>`.
+Copy the Linux AMD64 and ARM64 manifest digests into `RUST_BUILDER_DIGESTS`
+in `packaging/collaboration/build_bundle.py`. A single Docker daemon must be
+able to load both architectures without reassigning the same digest. Run
+`python3 -B packaging/collaboration/test_build_bundle.py` and build both
+targets together with `python3 -B packaging/collaboration/build_bundle.py
+--output "$checks/collaboration.bundle.json"` to verify the bundle.
+
 For each Linux architecture, run the following with Govulncheck 1.11.0 and
 four immutable local image references. The check reads OS inventories as
 the image users, compares them against the actual APK databases and scans
