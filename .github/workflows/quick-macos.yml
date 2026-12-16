@@ -122,7 +122,11 @@ jobs:
     if: ${{ !cancelled() && inputs.tap_revision == '' && (needs.collaboration-payload.result == 'success' || !(inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages)) }}
     name: Cargo (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ inputs.homebrew_precheck && 40 || (inputs.package_precheck || inputs.retain_packages) && 30 || 15 }}
+    # Cold Intel builds compile the workspace, notice tool and release CLI.
+    timeout-minutes: >-
+      ${{ (inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages)
+          && (matrix.runner == 'macos-15-intel' && 60 || inputs.homebrew_precheck && 40 || 30)
+          || 15 }}
     strategy:
       fail-fast: false
       matrix:
