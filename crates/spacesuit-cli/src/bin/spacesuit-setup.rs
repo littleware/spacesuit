@@ -503,12 +503,14 @@ mod setup {
 
     #[cfg(windows)]
     fn decode_registry_string(bytes: &[u8]) -> Result<String, SetupError> {
-        if !bytes.len().is_multiple_of(2) {
+        let (pairs, remainder) = bytes.as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err(SetupError("current-user PATH registry value is invalid"));
         }
-        let mut units = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        let mut units = pairs
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect::<Vec<_>>();
         while units.last() == Some(&0) {
             units.pop();
@@ -1512,6 +1514,17 @@ mod setup {
             TRANSACTION_SCHEMA, UserPath, inspect_package, install_with_user_path, read_manifest,
             sibling, uninstall_with_user_path, write_transaction,
         };
+
+        #[cfg(windows)]
+        #[test]
+        fn registry_path_accepts_utf16_and_rejects_partial_or_embedded_units() {
+            let path = r"C:\Tools\東京";
+            let encoded = super::encode_registry_string(path);
+            assert_eq!(super::decode_registry_string(&encoded).unwrap(), path);
+            assert!(super::decode_registry_string(&encoded[1..]).is_err());
+            assert!(super::decode_registry_string(&[65, 0, 0, 0, 66, 0]).is_err());
+            assert!(super::decode_registry_string(&[0, 0xd8]).is_err());
+        }
 
         #[derive(Default)]
         struct TestUserPath {

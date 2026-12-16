@@ -396,7 +396,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         &self.driver
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, test))]
     pub(crate) fn driver_mut(&mut self) -> &mut D {
         &mut self.driver
     }

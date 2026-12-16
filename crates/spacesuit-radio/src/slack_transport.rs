@@ -41,13 +41,14 @@ use crate::{
     AttachmentAcquisition, AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText,
     HubLifecycleAction, InboundAction, MediaClass, NotificationHint, OpaqueRef,
     OutboundPresentation, ProviderAttachmentIntent, ProviderAttachmentMetadata,
-    ProviderConversation, ProviderHistoryItem, ProviderInboundEnvelope,
-    ProviderInteractiveQuestion, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
-    ProviderReconciliation, ProviderRoute, ProviderWatermark, RadioError, RadioErrorCode, RadioId,
-    RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind, escape_slack_text,
-    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_hub_resume,
-    parse_slack_message,
+    ProviderConversation, ProviderInboundEnvelope, ProviderInteractiveQuestion,
+    ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderRoute, RadioError,
+    RadioErrorCode, RadioId, RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind,
+    escape_slack_text, parse_slack_attachment_text, parse_slack_hub_lifecycle,
+    parse_slack_hub_resume, parse_slack_message,
 };
+#[cfg(any(unix, test))]
+use crate::{ProviderHistoryItem, ProviderReconciliation, ProviderWatermark};
 
 const SLACK_API_ROOT: &str = "https://slack.com/api";
 const MAX_SLACK_FRAME_BYTES: usize = 1024 * 1024;
@@ -58,11 +59,16 @@ const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = 3_000;
 const MAX_QUESTION_PREVIEW_CHARACTERS: usize = 1_500;
 const MAX_SLACK_RETRY_AFTER_SECONDS: u64 = 3_600;
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(250);
+#[cfg(unix)]
 const SLACK_HISTORY_PAGE_LIMIT: usize = 200;
+#[cfg(any(unix, test))]
 const EXPIRED_HISTORY_CURSOR: &str = "Slack history cursor expired";
+#[cfg(unix)]
 const HISTORY_WALK_STALLED: &str = "Slack history pagination did not advance";
+#[cfg(unix)]
 const HISTORY_BODY_TOO_LARGE: &str = "Slack history page exceeds its byte budget";
 
+#[cfg(unix)]
 /// Used only to cross sparse provider pages at the same durable boundary.
 #[derive(Default)]
 pub(crate) struct SlackHistoryWalk {
@@ -76,6 +82,7 @@ pub(crate) struct SlackHistoryWalk {
     scanned_through: Option<jiff::Timestamp>,
 }
 
+#[cfg(unix)]
 impl SlackHistoryWalk {
     fn reset_page(&mut self, anchor: &RadioId) {
         self.oldest = Some(anchor.clone());
@@ -1538,6 +1545,7 @@ impl SlackTransport {
         })
     }
 
+    #[cfg(unix)]
     fn call_bot_history(
         &self,
         method: &'static str,
@@ -1557,6 +1565,7 @@ impl SlackTransport {
         result
     }
 
+    #[cfg(unix)]
     fn call_history_raw(
         &self,
         method: &'static str,
@@ -1868,6 +1877,7 @@ fn normalize_history_messages(
     )
 }
 
+#[cfg(any(unix, test))]
 fn normalize_history_messages_after(
     messages: Vec<Value>,
     binding: &ProviderRoute,
@@ -3037,7 +3047,7 @@ impl SlackConnection {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(unix, test))]
     pub(crate) fn transport_for_test_quota(
         &mut self,
         root: &std::path::Path,
@@ -3047,6 +3057,7 @@ impl SlackConnection {
         self.transport.use_reply_quota(root, team, app);
     }
 
+    #[cfg(unix)]
     pub(crate) fn use_reply_quota(&mut self, root: &std::path::Path) -> Result<(), RadioError> {
         let app = self
             .application_id
@@ -3057,6 +3068,7 @@ impl SlackConnection {
         Ok(())
     }
 
+    #[cfg(unix)]
     pub(crate) fn history_cutover(
         &self,
         observed_at: &RadioTimestamp,
@@ -3077,6 +3089,7 @@ impl SlackConnection {
 
     /// Read and validate a single chronological prefix. Busy threads yield to
     /// other routes. A persisted timestamp also works after a provider cursor expires.
+    #[cfg(unix)]
     pub(crate) fn reconcile_history_page(
         &mut self,
         binding: &ProviderRoute,
@@ -9068,7 +9081,6 @@ fn ensure_scope_equality<const N: usize>(
     }
 }
 
-#[cfg(any(unix, test))]
 fn validate_permalink_coordinates(
     conversation_id: &RadioId,
     provider_thread_id: &RadioId,
@@ -9273,6 +9285,7 @@ fn validate_api_response(
     }
 }
 
+#[cfg(any(unix, test))]
 fn validate_history_api_response(
     value: Value,
     retry_after_seconds: Option<u64>,
@@ -9632,7 +9645,6 @@ impl ProviderAgentControlSource for SlackMissionControlAgentControl {
 mod tests {
     use serde_json::{Value, json};
     use spacesuit_core::configuration::Digest;
-    #[cfg(unix)]
     use std::time::Instant;
 
     #[cfg(unix)]
@@ -11594,6 +11606,26 @@ mod tests {
         let rendered = super::render_slack_creation_progress(text).unwrap();
         assert_eq!(rendered["text"], text);
         assert!(super::render_slack_creation_progress(&"a".repeat(1_501)).is_err());
+    }
+
+    #[test]
+    fn closing_a_question_rejects_a_malformed_message_id_before_updating_slack() {
+        let credentials = SlackCredentials::new(
+            ["xapp", "test-placeholder"].join("-"),
+            ["xoxb", "test-placeholder"].join("-"),
+        )
+        .unwrap();
+        let mut transport = super::SlackTransport::new(credentials);
+        transport.test_api_root = Some("http://127.0.0.1:0".into());
+        let envelope = notification_context_envelope(
+            OutboundPresentation::QuestionClosed {
+                provider_message_id: id("1700000000.000001:other"),
+            },
+            NotificationHint::None,
+        );
+        let error = transport.post_presentation(&envelope, &[]).unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Malformed);
+        assert!(!error.retryable);
     }
 
     #[test]
