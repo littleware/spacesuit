@@ -95,6 +95,7 @@ pub(crate) struct RetainedPendingRequestDisplay {
     _lease: PendingDisplayLease,
 }
 
+#[cfg(any(unix, test))]
 fn question_preview(text: &BoundedText) -> String {
     let mut chars = text.as_str().chars();
     let mut preview: String = chars.by_ref().take(240).collect();
@@ -813,6 +814,7 @@ impl PendingQuestionAnswer {
 
 #[derive(Clone)]
 struct PendingRequest {
+    #[cfg(any(unix, test))]
     question_preview: Option<String>,
     upstream_id: Value,
     kind: PendingRequestKind,
@@ -1043,7 +1045,7 @@ impl NativeCodexDriver {
             .then(|| Arc::clone(display))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, test))]
     pub(crate) fn pending_question_preview(
         &self,
         request: &OpaqueRef,
@@ -4492,6 +4494,7 @@ impl NativeCodexDriver {
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
+                            #[cfg(any(unix, test))]
                             question_preview: None,
                             upstream_id,
                             kind: PendingRequestKind::CommandApproval,
@@ -4524,6 +4527,7 @@ impl NativeCodexDriver {
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
+                            #[cfg(any(unix, test))]
                             question_preview: None,
                             upstream_id,
                             kind: PendingRequestKind::FileApproval,
@@ -4590,6 +4594,7 @@ impl NativeCodexDriver {
         self.pending.insert(
             request_ref.clone(),
             PendingRequest {
+                #[cfg(any(unix, test))]
                 question_preview: normalized.first().map(|q| question_preview(&q.text)),
                 upstream_id,
                 kind: PendingRequestKind::RequestUserInput {

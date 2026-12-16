@@ -7,7 +7,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -17,8 +16,12 @@ flate2.workspace = true
 tar.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+getrandom.workspace = true
 rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process"] }
 signal-hook = { version = "0.3.18", default-features = false }
+
+[dev-dependencies]
+getrandom.workspace = true
 
 [lints]
 workspace = true
