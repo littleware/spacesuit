@@ -6,7 +6,6 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Command, Output},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use flate2::read::GzDecoder;
@@ -20,14 +19,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "spacesuit-diagnostic-{}-{nonce}",
-            std::process::id()
-        ));
+        let mut nonce = [0_u8; 16];
+        getrandom::getrandom(&mut nonce).unwrap();
+        let id = u128::from_ne_bytes(nonce);
+        let root = std::env::temp_dir().join(format!("spacesuit-diagnostic-{id:032x}"));
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("home")).unwrap();
         let state = if cfg!(windows) {
