@@ -255,6 +255,7 @@ jobs:
             git -C "$core" checkout --detach FETCH_HEAD
           fi
           brew install --force-bottle rust cargo-about python@3.13
+          export PATH="$(brew --prefix python@3.13)/libexec/bin:$PATH"
 
           # Seed only the disposable runner cache. No GitHub credentials enter the build.
           cache="$HOMEBREW_CACHE/spacesuit--git"
@@ -264,3 +265,4 @@ jobs:
           git -C "$cache" remote set-url origin "$url"
           git -C "$cache" config --local "url.file://$GITHUB_WORKSPACE/source.insteadOf" "$url"
           bash source/release/homebrew/smoke.sh "$GITHUB_WORKSPACE/tap" "$TAP_REVISION"
+          shasum -a 256 "${TMPDIR:-/tmp}"/spacesuit-bottle-precheck.*/spacesuit--*.bottle.tar.gz
