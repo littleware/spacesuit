@@ -1,76 +1,56 @@
-# Homebrew release support
+# Homebrew release checks
 
-The tap installs the same architecture-specific Mac DMGs as direct downloads.
-Homebrew owns the binary, completions and notices in its keg; it does not run
-Spacesuit's standalone setup executable or install a Docker runtime.
+The dedicated tap builds the CLI from locked source and creates native bottles.
+The standalone Mac installer has its own DMG verification. Neither precheck
+publishes a release, creates a tag or uploads a bottle to a registry.
 
-After verifying the signed/notarized artifacts, their source revision and
-downloaded SHA-256 values, the publisher obtains the GitHub release JSON and
-renders `Formula/spacesuit.rb`:
+## Quick macOS
 
-```sh
-gh api repos/littleware/spacesuit/releases/tags/v0.1.0 > release.json
-python3 release/homebrew/render.py --repository littleware/spacesuit \
-  --version 0.1.0 --revision "$SOURCE_REVISION" --release-json release.json \
-  > "$TAP_CHECKOUT/Formula/spacesuit.rb"
-```
+Select `homebrew_precheck` and supply the reviewed full tap commit as
+`tap_revision`. The workflow freezes one source revision, builds both Linux
+helpers and verifies the bundle before the bottle build. By default both
+Mac architectures run. Select `homebrew_intel_only` when the same revision
+has been checked on a local Apple Silicon Mac. Keep that local result with
+the Intel run.
 
-Use `--private` while the release repository is private. That formula reuses
-`lib/github_private_repo.rb` already present in the owner-selected tap. Public
-releases use ordinary download URLs and do not require this helper. The
-renderer writes only to stdout and rejects missing/duplicate architecture
-assets, invalid upload state or digests, and mismatched repository/version
-URLs. Rendering checks metadata; it does not verify signatures or qualify a
-release. Never insert credentials into the formula or release JSON.
+Private checks use `littleware/homebrew-spacesuit`. A read-only
+deploy key for that tap goes in the source repository's
+`HOMEBREW_PRECHECK_KEY` Actions secret for the check. Only the tap checkout
+uses it. Remove the key and secret after the check. The public workflow
+uses `littleware/homebrew-spacesuit` without a private key. The formula
+receives the source repository name and a local Git mirror of the checkout
+in a disposable Homebrew cache.
 
-The publication workflow must submit the generated formula through the tap's
-required PR and squash merge, then verify the merged formula and downloaded
-bytes. A generated formula or an open PR is not completed publication. That
-public publisher and signing accounts remain pending.
+The Intel runner uses the tap's reviewed Homebrew core snapshot for bottled
+build tools. Keep its pin aligned with the tap when refreshing dependencies.
+The tap's own release workflow still verifies actual downloads and provenance.
 
-## Private unsigned delivery
+Select `package_precheck` independently to exercise installation, integrity
+and removal of the standalone unsigned DMG. `retain_packages` retains only
+those standalone packages. When neither distribution is requested, the
+workflow runs the normal Mac workspace checks.
 
-For internal testing, run **Quick macOS** with `homebrew_precheck` and
-`retain_packages` enabled against one exact source commit. Each native runner
-retains only its tested DMG, checksum and manifest for 14 days. Publish those
-exact files in the private repository as a non-latest prerelease tagged
-`homebrew-test-<first 12 characters of source commit>`. Keep the unsigned
-filenames; never replace an existing tag's files with a rebuild.
+## Local native check
 
-Render that release's formula with both `--private` and `--unsigned-precheck`.
-The renderer requires the source-derived test tag and a published prerelease.
-Its Homebrew version is `<product version>-pre.<source prefix>`, while its
-test verifies the binary's actual product version and full source commit.
-The formula caveat explicitly identifies the unsigned test build. This test
-tag does not reserve or publish the eventual public version.
-
-After merging `Formula/spacesuit.rb` through the tap's PR, run **Quick macOS**
-with `ref` set to the exact package source and `tap_revision` set to the tap's
-full merge commit. Leave all build/precheck/retention inputs false. This mode
-downloads the real tap and DMG into an empty cache, verifies checksums and
-manifest/payload bytes, tests version ordering, install/reinstall/uninstall,
-and cleans up its own tap, keg, mount and download on both Mac architectures.
-It creates no Spacesuit environment or Desktop registration.
-
-The workflow needs `HOMEBREW_TAP_TOKEN` with read-only Contents access to the
-private `littleware/homebrew-spacesuit` repository. Its built-in repository token reads
-Spacesuit release assets. No cross-repository write token is needed for this
-test; the formula PR is prepared and merged using the maintainer's existing
-GitHub access. Signing/notarization and public downloads remain separate.
-
-For the nonpublishing check, select `homebrew_precheck` in **Quick macOS**, or
-on a disposable native Mac with Homebrew and the package prerequisites run:
+Use a clean Mac with Homebrew, Python 3.11 or newer, Docker and clean
+checkouts of the source and tap. The selected source commit must be
+available to Git. Keep private access in Git configuration. Do not embed
+credentials in the formula or URLs. The tap refuses an existing Spacesuit
+keg or command in the test prefix.
 
 ```sh
-bash tests/platform/macos/package-smoke.sh --homebrew
+export SPACESUIT_SOURCE_REPOSITORY=OWNER/REPOSITORY
+bash release/homebrew/smoke.sh "$TAP_CHECKOUT" "$REVIEWED_TAP_COMMIT"
 ```
 
-This runs the existing package checks and tests the rendered formula with the
-same native unsigned DMG. It places that file in Homebrew's checksum-verified
-download cache using disposable release metadata; no GitHub release or tap
-update occurs. It verifies install, reinstall, CLI source/version/architecture,
-unchanged executable bytes, completions, notices, uninstall and preservation of
-the installed package list.
-The test refuses an existing Spacesuit installation or cached download and
-cleans up its own tap, keg and download. Both hosted architectures must pass;
-signed distribution and real download access are separate final checks.
+The script builds the Linux helpers locally. To reuse the verified build
+from the same revision, set `SPACESUIT_COLLABORATION_BUNDLE` to its absolute
+file path and `SPACESUIT_COLLABORATION_BINDING` to the value provided by
+the trusted producer. A mismatch stops the check before installation.
+
+The tap builds and pours the bottle, tests it, reinstalls it, repeats the
+tests and verifies removal. Its tests cover revision, architecture, bundle
+binding, completions, notices and valid and invalid configuration. Use the
+printed bottle directory only for local verification. Its temporary formula
+references local files. This check cannot establish public availability,
+signing, notarization or installation at another prefix.

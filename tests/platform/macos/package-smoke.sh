@@ -6,7 +6,6 @@ fail() {
   exit 1
 }
 
-homebrew=false
 artifact_directory=
 signing_identity=
 notary_profile=
@@ -16,7 +15,6 @@ expected_manifest=
 expected_revision=
 while (($#)); do
   case "$1" in
-    --homebrew) homebrew=true; shift ;;
     --artifact-directory)
       (($# >= 2)) || fail 'missing artifact directory'
       artifact_directory=$2
@@ -218,10 +216,6 @@ chmod 0644 "$install_root/completions/spacesuit.bash"
 [[ -f $install_root/foreign.txt ]] || fail 'uninstall removed a foreign file'
 [[ ! -e $install_root/bin/spacesuit ]] || fail 'uninstall retained an owned executable'
 [[ ! -e $install_root/install-manifest.json ]] || fail 'uninstall retained its ownership manifest'
-
-if [[ $homebrew == true ]]; then
-  bash "$repository/release/homebrew/smoke.sh" "$dmg" "$package_root/release-manifest.json"
-fi
 
 if [[ -n $artifact_directory ]]; then
   mkdir "$artifact_directory"
