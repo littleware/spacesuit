@@ -300,16 +300,16 @@ evidence_record_requirements:
 
 version_window_policy:
   rule: >-
-    Each release publishes a signed compatibility manifest with exact minimum,
-    maximum, and fully tested host OS, local runtime, k3d, Kubernetes API,
+    Before qualification, define the minimum, maximum and primary test
+    versions for the host OS, local runtime, k3d, Kubernetes API,
     kubeconfig rewrite, and tool versions. Optional cloud evaluation records
     exact provider facts but is not release-blocking. Boundary versions and the
-    primary qualification version are real-cell tested; versions outside the manifest fail
+    primary qualification version are real-cell tested; versions outside the supported window fail
     preflight.
-  freeze_point: "The release-candidate compatibility manifest freezes before G9 testing begins."
+  freeze_point: "The candidate test matrix and version windows freeze before G9 testing begins."
   image_owned_codex: >-
-    Verified image metadata selects one exact release and the cached native
-    client must match it; updates do not expand the platform manifest silently.
+    Verified image metadata selects one exact runtime release. The installed
+    native client may differ in version. Qualify the observed pair by behavior.
   radio_provider_window: >-
     Each release records and tests the exact supported official app-server,
     generated protocol schema, Slack Socket Mode and Web API behavior, Slack app manifest, and

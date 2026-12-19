@@ -415,8 +415,8 @@ implementation before the applicable gates pass.
   local-only workspace declaration; otherwise one validated credential-free
   origin plus an explicit ref, symbolic branch, or detached commit supplies
   the remote declaration. Project identity is derived by the frozen SHA-256
-  rule, and the image reference/digest comes only from the installed build's
-  verified signed compatibility manifest. Init performs no network, backend,
+  rule, and the default image reference comes from the installed
+  build's embedded template. Init performs no network, backend,
   environment, credential, or Codex-session access and returns a dedicated
   initialization result without an environment identity.
 - Codex authentication originates from the host Codex authentication file and

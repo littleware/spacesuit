@@ -277,7 +277,7 @@ risks:
     likelihood: "medium"
     impact: "critical"
     trigger: "An update crosses an unsupported compatibility window, strands durable state, changes authority, or migrates public-content identity silently."
-    mitigation: "Signed compatibility manifest, preview, backups, explicit migrations, interrupted-write recovery, rollback disposition, and public-content contract tests."
+    mitigation: "Version checks, preview, backups, explicit migrations, interrupted-write recovery, rollback disposition, and public-content contract tests."
     stop_or_release_condition: "An update that strands durable data, broadens authority, or loses public identity blocks release."
     requirements: ["NFR-PLATFORM-OPS-002", "FR-CONFIGURATION-POLICY-005-CHANGE", "FR-PLATFORM-003-RELEASE"]
     adrs: ["ADR-010", "ADR-012"]
