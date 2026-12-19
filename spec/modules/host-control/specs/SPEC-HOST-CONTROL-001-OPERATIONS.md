@@ -200,8 +200,8 @@ scopes must remain intact or the destructive request is rejected.
    renders an empty managed Git workspace declaration. Otherwise the renderer
    requires one valid credential-free local Git `origin` and uses an explicit
    typed ref, the current symbolic branch, or the exact detached commit. It
-   derives the stable project ID and obtains the image reference/digest only
-   from the installed build's verified signed compatibility manifest. It
+   derives the stable project ID and renders the default image reference
+   from the installed build's embedded template. It
    performs no network, backend, environment, credential, or Codex-session
    access. Preview carries the fully rendered bytes, byte length, content
    digest, and ordered manifest digest. Atomic creation uses those identical
