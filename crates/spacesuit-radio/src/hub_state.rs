@@ -4315,15 +4315,7 @@ pub struct HubStateStore(PathBuf);
 /// root. The OS releases the lock if that process exits unexpectedly.
 #[derive(Debug)]
 pub struct HubOwnerLease {
-    _file: File,
-}
-
-impl Drop for HubOwnerLease {
-    fn drop(&mut self) {
-        // Release ownership explicitly: a concurrently spawned child may
-        // briefly inherit the open description until its close-on-exec runs.
-        let _ = self._file.unlock();
-    }
+    _file: crate::store::StateLock,
 }
 
 impl HubStateStore {
@@ -4396,7 +4388,8 @@ impl HubStateStore {
             .map_err(|_| storage("Hub state publish failed"))?;
         directory_sync(&self.0)?;
         remove_file(&paths.previous)?;
-        File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))
+        lock.unlock()
+            .map_err(|_| storage("Hub state unlock failed"))
     }
 
     pub fn read(&self) -> Result<Option<HubState>, RadioError> {
@@ -4418,7 +4411,8 @@ impl HubStateStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // Explicitly unlock before initial publication: another thread
                 // may have spawned a child that briefly inherited this handle.
-                File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))?;
+                lock.unlock()
+                    .map_err(|_| storage("Hub state unlock failed"))?;
                 return Ok(None);
             }
             Err(_) => return Err(storage("Hub state cannot be read")),
@@ -4435,7 +4429,8 @@ impl HubStateStore {
         file.read_to_end(&mut bytes)
             .map_err(|_| storage("Hub state cannot be read"))?;
         let state = HubState::restore(&bytes)?;
-        File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))?;
+        lock.unlock()
+            .map_err(|_| storage("Hub state unlock failed"))?;
         Ok(Some(state))
     }
 }
@@ -4481,7 +4476,7 @@ fn reject_existing(path: &Path) -> Result<(), RadioError> {
     }
 }
 
-fn acquire_lock(path: &Path) -> Result<File, RadioError> {
+fn acquire_lock(path: &Path) -> Result<crate::store::StateLock, RadioError> {
     if path
         .symlink_metadata()
         .is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -4497,7 +4492,7 @@ fn acquire_lock(path: &Path) -> Result<File, RadioError> {
         .map_err(|_| storage("Hub state lock cannot be opened"))?;
     file.try_lock()
         .map_err(|_| error(RadioErrorCode::Lease, "Hub state is locked"))?;
-    Ok(file)
+    Ok(crate::store::StateLock::new(file))
 }
 
 fn recover(

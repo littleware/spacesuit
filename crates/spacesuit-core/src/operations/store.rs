@@ -1191,7 +1191,7 @@ mod tests {
             std::slice::from_ref(&runtime)
         );
         assert!(store.write_runtime(&runtime).is_err());
-        drop(reader);
+        reader.unlock().unwrap();
         let writer = super::locked_file(&settings_lock, "busy").unwrap();
         assert!(store.read_runtime::<Target>(&runtime.name).is_err());
         assert!(store.runtimes::<Target>().is_err());
@@ -1217,7 +1217,7 @@ mod tests {
             assert!(store.read_runtime::<Target>(&runtime.name).is_err());
             assert!(store.runtimes::<Target>().is_err());
             assert!(!path.exists() && backup.is_file() && stage.is_file());
-            drop(reader);
+            reader.unlock().unwrap();
             if listing {
                 assert_eq!(
                     store.runtimes::<Target>().unwrap().as_slice(),
@@ -1317,7 +1317,7 @@ mod tests {
         let reader = fs::File::open(store.root.join("runtime-settings/settings.lock")).unwrap();
         reader.try_lock_shared().unwrap();
         assert!(store.forget_runtime(&selected, &installation).is_err());
-        drop(reader);
+        reader.unlock().unwrap();
         store.forget_runtime(&selected, &installation).unwrap();
         store.forget_runtime(&selected, &installation).unwrap();
         assert!(
