@@ -1,10 +1,13 @@
 # Security reporting
 
-Report a suspected vulnerability through the repository's
-[private vulnerability report form](https://github.com/littleware/spacesuit/security/advisories/new).
-Do not open a public
-issue containing credentials, private source, prompts, model output, target
-identities, or a sensitive diagnostic archive.
+When available, use **Security** and **Report a vulnerability** on GitHub.
+If the option is missing, open an issue titled **Private contact requested**
+with no other details. Wait for the maintainer to arrange a confidential
+channel before sharing any information about the problem.
+
+Keep vulnerability details out of public issues and pull requests. Never
+send credentials, private source, prompts, model output, target identities
+or a sensitive diagnostic archive.
 
 ## Before reporting
 
