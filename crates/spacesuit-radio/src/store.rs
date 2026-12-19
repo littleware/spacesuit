@@ -554,7 +554,35 @@ fn ensure_directory(path: &Path) -> Result<(), RadioError> {
     Ok(())
 }
 
-fn locked_file(path: &Path) -> Result<File, RadioError> {
+// An inherited descriptor can outlive this operation while a child starts.
+// Release the lock at the owning scope boundary, including early returns.
+#[derive(Debug)]
+pub(crate) struct StateLock {
+    file: File,
+    held: bool,
+}
+
+impl StateLock {
+    pub(crate) fn new(file: File) -> Self {
+        Self { file, held: true }
+    }
+
+    pub(crate) fn unlock(mut self) -> std::io::Result<()> {
+        self.file.unlock()?;
+        self.held = false;
+        Ok(())
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        if self.held {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+fn locked_file(path: &Path) -> Result<StateLock, RadioError> {
     reject_link_or_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -571,7 +599,7 @@ fn locked_file(path: &Path) -> Result<File, RadioError> {
         ),
         std::fs::TryLockError::Error(_) => storage_error("Radio state lock could not be acquired"),
     })?;
-    Ok(file)
+    Ok(StateLock::new(file))
 }
 
 fn recover_interrupted_replace(path: &Path) -> Result<(), RadioError> {
@@ -662,6 +690,26 @@ mod tests {
             {
                 let _ = fs::remove_dir_all(&self.0);
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_lock_ends_with_the_owner_even_with_a_duplicate_descriptor() {
+        let root = TestRoot::new();
+        fs::create_dir_all(&root.0).unwrap();
+        let path = root.0.join("radio-state.lock");
+        for explicit in [false, true] {
+            let lock = super::locked_file(&path).unwrap();
+            let duplicate = lock.file.try_clone().unwrap();
+            assert!(super::locked_file(&path).is_err());
+            if explicit {
+                lock.unlock().unwrap();
+            } else {
+                drop(lock);
+            }
+            super::locked_file(&path).unwrap().unlock().unwrap();
+            drop(duplicate);
         }
     }
 
