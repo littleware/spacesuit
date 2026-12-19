@@ -13,15 +13,17 @@ Mac architectures run. Select `homebrew_intel_only` when the same revision
 has been checked on a local Apple Silicon Mac. Keep that local result with
 the Intel run.
 
-Private checks use `littleware/homebrew-spacesuit`. A read-only
+Hosted checks use `littleware/homebrew-spacesuit`. If private repository
+policy allows deploy keys, a temporary read-only
 deploy key for that tap goes in the source repository's
 `HOMEBREW_PRECHECK_KEY` Actions secret for the check. Only the tap checkout
-uses it. Remove the key and secret after the check. The public workflow
-uses `littleware/homebrew-spacesuit` without a private key. The formula
+uses it. Remove the key and secret after the check. If policy prevents this,
+use clean local checkouts on the matching hardware. Public checks need
+no deploy key. The formula
 receives the source repository name and a local Git mirror of the checkout
 in a disposable Homebrew cache.
 
-The Intel runner uses the tap's reviewed Homebrew core snapshot for bottled
+Each Mac runner uses the tap's reviewed Homebrew core snapshot for bottled
 build tools. Keep its pin aligned with the tap when refreshing dependencies.
 The tap's own release workflow still verifies actual downloads and provenance.
 

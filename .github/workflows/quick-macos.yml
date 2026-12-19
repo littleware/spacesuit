@@ -168,8 +168,8 @@ jobs:
       - name: Run the bounded Rust checks
         run: |
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-          cargo test --workspace --all-features
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features
 
       - name: Retrieve the payload built from this revision
         if: ${{ inputs.package_precheck || inputs.retain_packages }}
@@ -214,7 +214,7 @@ jobs:
       - name: Check out the reviewed tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.event.repository.private && 'littleware/homebrew-spacesuit' || 'littleware/homebrew-spacesuit' }}
+          repository: littleware/homebrew-spacesuit
           ref: ${{ inputs.tap_revision }}
           path: tap
           ssh-key: ${{ github.event.repository.private && secrets.HOMEBREW_PRECHECK_KEY || '' }}
@@ -243,17 +243,15 @@ jobs:
           HOMEBREW_CACHE: ${{ runner.temp }}/homebrew-cache
         run: |
           set -euo pipefail
-          # Use the same Intel-compatible core snapshot as the tap. Never build Rust from source.
-          if [[ $(uname -m) == x86_64 ]]; then
-            export HOMEBREW_NO_INSTALL_FROM_API=1
-            core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
-            if [[ ! -d "$core/.git" ]]; then
-              git init "$core"
-              git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
-            fi
-            git -C "$core" fetch --depth=1 origin f12daddaa72b27c7c2e239093de71304d9805666
-            git -C "$core" checkout --detach FETCH_HEAD
+          # Match the tap's build dependencies on both native architectures.
+          export HOMEBREW_NO_INSTALL_FROM_API=1
+          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          if [[ ! -d "$core/.git" ]]; then
+            git init "$core"
+            git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
           fi
+          git -C "$core" fetch --depth=1 origin f12daddaa72b27c7c2e239093de71304d9805666
+          git -C "$core" checkout --detach FETCH_HEAD
           brew install --force-bottle rust cargo-about python@3.13
           export PATH="$(brew --prefix python@3.13)/libexec/bin:$PATH"
 
