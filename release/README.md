@@ -123,8 +123,8 @@ uploads after an interruption.
 This helper checks asset transfer. The signed public publisher below adds
 candidate, provenance, image and Homebrew verification. The private publisher
 preserves the separate unsigned rehearsal. The dedicated
-[Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit) builds its
-source formula and native Mac bottles independently.
+[Homebrew precheck](homebrew/README.md) uses the reviewed tap to build the
+source formula and exercise local bottles independently of DMG installation.
 
 Focused checks: `python3 -B release/test_stage.py`.
 
@@ -317,8 +317,9 @@ Dispatch **Quick macOS** at that same revision for native Mac checks and package
 prechecks. The workflow builds ARM64 and AMD64 helpers on native Linux
 runners at one frozen commit. It verifies both targets and binds the bundle
 to that revision before either Mac runner uses it.
-The Homebrew precheck trusts only the generated test formula. It keeps this
-entry in the temporary test directory and removes it during cleanup.
+For a local bottle, select `homebrew_precheck` with the full `tap_revision`.
+The [tap check](homebrew/README.md) uses disposable formula trust. Select
+`package_precheck` to exercise the standalone installer.
 The dedicated tap's manually dispatched workflows qualify and publish
 Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
 a replacement for the hosted Windows jobs. Keep qualification and publication
