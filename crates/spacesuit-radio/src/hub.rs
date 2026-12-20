@@ -12890,7 +12890,7 @@ mod tests {
     }
 
     fn credentials() -> Vec<u8> {
-        br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
+        br#"{"credentialRef":"slack-credential","appToken":"xapp-<test-app-initial>","botToken":"xoxb-<test-bot-initial>"}"#.to_vec()
     }
 
     #[test]
@@ -13187,7 +13187,7 @@ mod tests {
         .unwrap();
         assert!(!provider_connection_dirty.load(Ordering::SeqCst));
 
-        let changed = br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456-changed","botToken":"xoxb-1234567890123456-changed"}"#;
+        let changed = br#"{"credentialRef":"slack-credential","appToken":"xapp-<test-app-replacement>","botToken":"xoxb-<test-bot-replacement>"}"#;
         let mut replacement =
             MemoryAdminStream::request(AdminAction::InstallSlackCredentials, changed);
         serve_admin(
