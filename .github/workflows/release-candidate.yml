@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       codex_release:
-        description: Use latest, or pin one official Codex release as tags/rust-vX.Y.Z
+        description: For Spacesuit 0.1.0 select tags/rust-v0.179.0 for the reviewed workspace. Other selections use strict checks.
         required: false
         type: string
         default: latest
@@ -97,6 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B release/test_codex_inputs.py
+          python3 -B release/test_review_codex.py
           mkdir -p "$RUNNER_TEMP/locks"/{product,notices,codex}
           cp Cargo.lock "$RUNNER_TEMP/locks/product/"
           cp release/cargo-about/Cargo.lock "$RUNNER_TEMP/locks/notices/"
@@ -111,9 +112,40 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B release/codex_inputs.py "$REQUESTED_CODEX_RELEASE" "$RUNNER_TEMP/locks/codex/Cargo.lock" \
-            | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+            | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/codex-inputs"
 
-      - name: Reject high or critical findings in locked inputs before assembly
+      - name: Report the explicitly selected Codex 0.179.0 workspace
+        id: workspace
+        if: >-
+          ${{ steps.codex.outcome == 'success' && steps.identity.outputs.version == '0.1.0'
+              && inputs.codex_release == 'tags/rust-v0.179.0' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scan-ref: ${{ runner.temp }}/locks/codex
+          scanners: vuln
+          vuln-type: library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          format: json
+          list-all-pkgs: true
+          output: ${{ runner.temp }}/codex-report.json
+
+      - name: Require the reviewed inputs and report every Codex workspace finding
+        if: ${{ steps.workspace.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B release/review_codex.py "$RUNNER_TEMP/codex-inputs" \
+            "$RUNNER_TEMP/locks/codex/Cargo.lock" "$RUNNER_TEMP/codex-report.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          # Only the verified workspace has already been checked separately.
+          mv "$RUNNER_TEMP/locks/codex/Cargo.lock" "$RUNNER_TEMP/reviewed-codex.lock"
+
+      - name: Reject high or critical findings in all remaining locked inputs before assembly
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_IGNORE_UNFIXED: "false"

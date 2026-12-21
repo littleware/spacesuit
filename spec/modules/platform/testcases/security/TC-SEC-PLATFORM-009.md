@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-12-20'
 level: security
 verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
@@ -78,6 +78,13 @@ automated_by: []
 - For image-including runs, retain all six image/platform scans and their
   existing failure behavior. Windows package creation is independent, but its
   success must not make a failed mixed workflow or final release pass.
+- For Spacesuit 0.1.0 with an explicit Codex 0.179.0 selection, verify the
+  upstream commit, lock and both Linux package digests. Report the two
+  reviewed HIGH workspace matches for hickory-proto and hickory-resolver
+  0.25.2 without blocking assembly on those matches alone. Reject changed
+  inputs, missing or invalid reports, any other HIGH match or any CRITICAL
+  match. Exercise the same findings on other selections and the product
+  and notice locks and verify they still block. Preserve all artifact checks.
 
 ### Scenario 5: Complete manual publication
 
