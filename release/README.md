@@ -44,31 +44,50 @@ project details out of the record. This local check grants no release approval.
 
 ## Verify inputs before a candidate build
 
-Run the following from a clean checkout with Python 3.11 or later, GitHub CLI,
-Trivy and Cargo Audit. Use the exact official Codex tag selected for the build
-in place of `latest` to repeat a check. Keep scanner output outside the checkout.
+For **Spacesuit 0.1.0**, set `codex_release=tags/rust-v0.179.0` when
+dispatching **Candidate build and prequalification**. This explicit selection
+uses the [reviewed inputs](review_codex.py). The default `latest`, version
+tag pushes and other selections use the strict check on all three locks,
+even if they happen to resolve to the same Codex version. Windows-only
+and helper-only checks omit Codex.
+
+The official Codex workspace covers more than the Linux binaries. For this
+selection only, the candidate checks the exact upstream commit, lock SHA-256
+and both official Linux package digests. It reports these two HIGH matches in
+the run summary and allows assembly to continue with the recorded risk.
+
+| Upstream package | Version | Advisory |
+| --- | --- | --- |
+| hickory-proto | 0.25.2 | GHSA-3v94-mw7p-v465 |
+| hickory-resolver | 0.25.2 | GHSA-5j98-2g5x-46v6 |
+
+Binary reachability is unknown. A changed input, scanner error, missing or
+invalid report, other HIGH match or any CRITICAL match blocks assembly.
+The product and notice-tool locks, image checks and native archive checks
+keep their full blocking rules, including unfixed findings. The base build
+checks the selected commit and package digest again.
+
+To repeat the input review locally, use a clean checkout with Python 3.11
+or later, GitHub CLI, Trivy 0.77.0 and Cargo Audit. Keep the output outside
+the checkout. The final Cargo Audit command is a separate diagnostic and
+can still report upstream advisories and return a nonzero status.
 
 ```sh
 set -eu
 checks=$(mktemp -d)
-mkdir "$checks/product" "$checks/notices" "$checks/codex"
-cp Cargo.lock "$checks/product/"
-cp release/cargo-about/Cargo.lock "$checks/notices/"
+mkdir -p "$checks/locks/product" "$checks/locks/notices" "$checks/codex"
+cp Cargo.lock "$checks/locks/product/"
+cp release/cargo-about/Cargo.lock "$checks/locks/notices/"
 python3 -B release/test_codex_inputs.py
-python3 -B release/codex_inputs.py latest "$checks/codex/Cargo.lock"
+python3 -B release/test_review_codex.py
+python3 -B release/codex_inputs.py tags/rust-v0.179.0 "$checks/codex/Cargo.lock" > "$checks/codex-inputs"
 cargo audit --file Cargo.lock
 cargo audit --file release/cargo-about/Cargo.lock
-trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --exit-code 1 "$checks"
+trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --exit-code 1 "$checks/locks"
+trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --format json --list-all-pkgs --output "$checks/codex-report.json" "$checks/codex"
+python3 -B release/review_codex.py "$checks/codex-inputs" "$checks/codex/Cargo.lock" "$checks/codex-report.json"
 cargo audit --file "$checks/codex/Cargo.lock"
 ```
-
-The candidate workflow checks these three lockfiles before building images.
-Windows-only and helper-only jobs omit Codex. Keep unfixed findings visible.
-The resolver records one release, source commit, lock hash and official hashes
-for both Linux packages. The base build rejects a changed commit or package.
-A workspace lock is a conservative screen. For a match, verify the actual
-target inventory and obtain a corrected upstream release before proceeding.
-A stripped binary with no dependency metadata is insufficient evidence.
 
 When updating the Rust Alpine builder, inspect the pinned index used by the
 image Dockerfiles with `docker buildx imagetools inspect --raw <image>@<digest>`.
@@ -141,7 +160,9 @@ visibility, or clear repository history for publication.
    [attestation availability](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
    Run **Candidate build and prequalification** from `main`
    with `signed_packages=true`, `publish_image=true`, and the exact main source
-   revision. Unsigned Windows-only/resource checks remain separate options.
+   revision. For Spacesuit 0.1.0, select `codex_release=tags/rust-v0.179.0`
+   as described in [input verification](#verify-inputs-before-a-candidate-build).
+   Unsigned Windows-only/resource checks remain separate options.
    Both Windows executables are signed before hashing. Both Mac DMGs are
    Developer ID signed, notarized, stapled and tested natively. All four image
    components are built and scanned on Linux AMD64 and ARM64.
