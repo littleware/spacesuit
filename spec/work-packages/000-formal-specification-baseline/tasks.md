@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-12-21'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -300,3 +300,17 @@ base-image build failure; neither full specification tooling nor release accepta
   3. Record concise evidence and limits without changing release or native-provider qualification claims.
 - Definition of done:
   - The corrected pages describe current behavior, the content revision reproduces, and bounded documentation checks and full specification validation pass.
+
+### T016 - Show what agents share in the README
+- Depends on: ["T011"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-004", "HLR-PLATFORM-005", "HLR-PLATFORM-009", "NFR-PLATFORM-OPS-003", "FR-PLATFORM-003-RELEASE"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002"]
+- Steps:
+  1. Show when to share a workspace or start fresh. Cover personal instructions, selected skills, and optional private Docker engines. Include a Slack collaboration example and check the native Fresh and Codex version limits against the Radio guide.
+  2. Amend the README rules, publish the private-engine part of `CLAIM-DOCKER-ENGINES`, and recompute `contentRevision`.
+  3. Run the manifest schema, digest, revision, punctuation, and link checks.
+- Definition of done:
+  - Every new README statement matches its focused page and a published claim, and the content revision reproduces.

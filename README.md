@@ -15,12 +15,14 @@
   <a href="docs/reference/platform-matrix.md"><img src="docs/assets/badges/runs-on-macos-windows.svg" alt="Runs on macOS and Windows"></a>
 </p>
 
-Spacesuit gives your coding agents a complete, reproducible workstation for a
-real project, with exactly the access you allow. It works alongside the
-official Codex apps: start a task in Codex Desktop, pick it up in the Codex
-CLI, on your phone with Codex Remote, or in Slack, and open the same workspace
-in VS Code. [Read the docs](docs/README.md) or visit
-[spacesuit.dev](https://spacesuit.dev).
+Spacesuit gives your coding agents a reproducible workstation with the tools
+and access you choose. Use the official Codex apps (Desktop, CLI, or Remote)
+or Slack to continue a task, and open the same workspace in VS Code. Agents
+can share a workspace or try different approaches in fresh ones. On supported
+Codex versions, you can enable
+[collaboration](docs/guides/radio-and-slack.md#optional-agent-collaboration)
+so agents can ask each other questions in Slack. [Read the docs](docs/README.md)
+or visit [spacesuit.dev](https://spacesuit.dev).
 
 ```text
 $ spacesuit launch
@@ -41,23 +43,31 @@ Spacesuit environment is ready.
   notifies you when an agent needs an answer or an approval, so you do not
   have to keep checking. Your computer opens every connection, so you need no
   public endpoint, VPN, port forwarding, or Spacesuit cloud service.
+- **Choose what agents share.** Start a second task in the same environment
+  to test an uncommitted fix against the services already running there.
+  Both agents can edit the same files. To try a different fix independently,
+  start a fresh environment from the project's selected source. Attach VS Code
+  to either environment to work with the agent's files, Git state, and services.
+- **Build and run containers.** On Docker Desktop, you can enable a private
+  Docker Engine for an environment and deny access to the host engine. Tasks
+  in that environment share the images and containers they create. Native
+  **Fresh** launches from Slack require the private engine to be off.
+- **Let agents compare notes in Slack.** Optional agent collaboration
+  currently requires Codex 0.160.0. Agents on the same project can agree on
+  an interface in a private Slack thread and implement it in separate
+  workspaces. You can read the discussion and join in.
 - **Built for your project.** Give the agent the repository, compilers,
   language servers, browsers, databases, services, tests, instructions,
-  skills, and MCP servers the project needs. The environment is defined with
-  the project, so every new one starts the same way.
+  skills, and MCP servers the project needs. By default, Spacesuit copies
+  your personal Codex instructions when you launch or reconnect locally.
+  You can add your own skills or pin your team's skills to a Git revision.
 - **You set the rules.** Host files, credentials, network routes, ports,
   container engines, devices, and external targets are available only when
   you allow them, and `spacesuit policy` shows exactly what the environment
   can reach.
-- **One workspace for you and the agent.** Attach VS Code to the same files,
-  Git state, processes, and services, with nothing to copy between
-  workspaces.
 - **Done? Delete it.** Everything the agent installs, downloads, caches, and
   writes inside the environment goes away with `spacesuit remove`. There are
   no stray files to hunt down on your computer.
-- **Agents that talk to each other.** Turn on collaboration and the agents on
-  a project can ask each other questions in a Slack discussion that you can
-  read and join.
 
 ## What carries across interfaces
 
@@ -86,9 +96,11 @@ Spacesuit environment is ready.
 The official Codex apps stay on your devices, while the tools started by the
 agent run inside the project environment. Spacesuit does not replace Codex or
 silently run those tools directly on your computer. The starter configuration
-lets the project use your container engine for convenience, which Spacesuit
-reports as broad access; [how Spacesuit works](docs/concepts/how-it-works.md)
-explains how to restrict it and how the network rules are enforced.
+grants broad access to your host container engine. On Docker Desktop, you
+can turn off host access and enable a
+[private Docker Engine](docs/guides/docker-and-registry.md#environment-private-engine)
+for the environment. See [how Spacesuit works](docs/concepts/how-it-works.md)
+for details on access controls and network rules.
 
 ## Get started
 

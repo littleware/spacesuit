@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-12-21'
 modules_touched:
 - platform
 - configuration-policy
@@ -190,6 +190,31 @@ Given the current configuration and CLI contracts and enabled lifecycle controls
 When a reader follows a corrected configuration fragment or command reference
 Then the keys and arguments match the shipped schema and parser
 And conversation approvals remain separate from signed environment controls
+And the public-content revision is reproducible from all declared files
+```
+
+## README sharing and collaboration amendment (2026-12-05)
+
+The README explains when to share a writable workspace and running services
+and when to start fresh from the project's selected source. It gives an
+example of agents agreeing on an interface in Slack and implementing it
+in separate workspaces. It names the supported Codex version for that
+optional collaboration.
+
+On Docker Desktop, tasks can share an environment's private Docker engine
+with host access denied. The README distinguishes this choice from native
+Fresh launches in Slack, which require the private engine to be off. It
+also explains selected skills and the default handling of personal Codex
+instructions at local launch or reconnect. This amendment changes only
+documentation. A hosted offering stays out of the README until its
+acceptance evidence exists.
+
+```gherkin
+Given the README and the existing workspace, collaboration, skills, and Docker engine pages
+When a developer compares the examples in the introduction and benefits
+Then they can choose between sharing one environment and a fresh environment
+And they can identify the limits on private engines and Slack collaboration
+And each statement maps to a claim the README publishes
 And the public-content revision is reproducible from all declared files
 ```
 
@@ -595,7 +620,8 @@ implementation before the applicable gates pass.
   are the headline and subline, an asset export's format is an open lowercase
   name, and a path may contain `@`.
 - SPEC-PLATFORM-002-DOCUMENTATION: the six-part README with the headline,
-  subline, badges, and launch transcript, and the claims the README publishes.
+  subline, badges, and launch transcript, and the claims the README publishes,
+  including the environment-private engine part of `CLAIM-DOCKER-ENGINES`.
 - TC-ACC-PLATFORM-002: verifies the six-part README, its badges, and its real
   launch transcript.
 - TC-CON-PLATFORM-001: verifies the closed headline and subline.
