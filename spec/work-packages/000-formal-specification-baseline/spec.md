@@ -198,8 +198,7 @@ And the public-content revision is reproducible from all declared files
 The README explains when to share a writable workspace and running services
 and when to start fresh from the project's selected source. It gives an
 example of agents agreeing on an interface in Slack and implementing it
-in separate workspaces. It names the supported Codex version for that
-optional collaboration.
+in separate workspaces when collaboration is enabled for their project.
 
 On Docker Desktop, tasks can share an environment's private Docker engine
 with host access denied. The README distinguishes this choice from native
@@ -213,7 +212,7 @@ acceptance evidence exists.
 Given the README and the existing workspace, collaboration, skills, and Docker engine pages
 When a developer compares the examples in the introduction and benefits
 Then they can choose between sharing one environment and a fresh environment
-And they can identify the limits on private engines and Slack collaboration
+And they can identify when private engines are available and how to enable collaboration
 And each statement maps to a claim the README publishes
 And the public-content revision is reproducible from all declared files
 ```

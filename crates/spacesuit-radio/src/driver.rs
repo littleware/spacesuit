@@ -6224,6 +6224,84 @@ mod tests {
         assert_eq!(sent[2]["params"]["includeLayers"], false);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn collaboration_discovers_peers_across_runtime_versions_with_matching_bindings() {
+        use super::collaboration::{
+            AuxiliaryVersion, CatalogRequestKind, NativeSourceStatus, NativeTaskObserver,
+            NativeTaskPageRequest,
+        };
+
+        let identity = session_identity(1);
+        let mut inbound = session_frame(
+            json!({
+                "kind":"session-accepted", "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
+                "identity":identity, "connectionGeneration":1
+            }),
+            &[],
+        );
+        inbound.extend(session_reply(1, None));
+        inbound.extend(session_reply(
+            2,
+            Some(json!({
+                "id":"spacesuit-collaboration-1",
+                "result":{"platformFamily":"unix","platformOs":"linux"}
+            })),
+        ));
+        inbound.extend(session_reply(3, None));
+        inbound.extend(session_reply(4, None));
+        inbound.extend(session_reply(
+            5,
+            Some(json!({
+                "id":"spacesuit-collaboration-2",
+                "result":{"data":[{
+                    "id":"native-peer-task-id","parentThreadId":null,"canAcceptDirectInput":true
+                }],"nextCursor":null}
+            })),
+        ));
+        let connect = |pending, compatibility: &AcceptedDriverCompatibility| {
+            NativeTaskObserver::connect_environment_session(
+                (Cursor::new(inbound.clone()), Vec::new()),
+                identity.clone(),
+                pending,
+                compatibility,
+                format!(
+                    "{}/{}/spacesuit-collaborate",
+                    spacesuit_collaboration_protocol::AGENT_ROOT,
+                    "a".repeat(64)
+                ),
+                Arc::default(),
+                Arc::default(),
+            )
+        };
+        for version in ["0.179.0", "0.150.0", "42.0.0-preview.1", "nightly"] {
+            let current = crate::accepted_driver_compatibility(
+                version,
+                &digest("runtime"),
+                DriverArchitecture::LinuxAmd64,
+            )
+            .unwrap();
+            let mut observer = connect(pending_route(&current), &current).unwrap();
+            let page = observer.catalog(
+                &NativeTaskPageRequest {
+                    contract_version: AuxiliaryVersion::Value,
+                    kind: CatalogRequestKind::Value,
+                    route: route(&current),
+                    cursor: None,
+                    limit: 8,
+                },
+                Instant::now() + Duration::from_secs(5),
+            );
+            assert_eq!(page.source_status, NativeSourceStatus::Observed);
+            assert_eq!(page.tasks.len(), 1);
+            assert_eq!(page.tasks[0].thread_ref.as_str(), "native-peer-task-id");
+
+            let mut stale = pending_route(&current);
+            stale.driver_compatibility_digest = digest("other runtime");
+            assert!(connect(stale, &current).is_err());
+        }
+    }
+
     #[test]
     fn authenticated_session_dispatches_with_older_and_newer_cached_observations() {
         for cached_generation in [1, 5] {

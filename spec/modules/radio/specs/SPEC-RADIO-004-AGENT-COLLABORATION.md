@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-04'
+updated: '2026-12-21'
 implements:
 - FR-RADIO-012-COLLABORATION
 - NFR-PLATFORM-REL-003
@@ -73,7 +73,10 @@ peer thread by explicit tools. Unknown writes/input are not automatically retrie
 ## Authentication and native task coverage
 
 Observers use existing authenticated environment sessions and documented stock
-app-server operations. They enumerate loaded tasks at activation and observe
+app-server operations. The runtime version contributes to the session's
+compatibility digest. Observers accept any runtime version with a matching
+binding and determine availability from actual native responses.
+They enumerate loaded tasks at activation and observe
 new/active thread notifications. A task without a persisted rollout can become
 subscribable at its first active turn. No Slack attachment is required.
 
