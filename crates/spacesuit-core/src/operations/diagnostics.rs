@@ -466,31 +466,28 @@ pub struct DiagnosticBundleResult {
 }
 
 #[cfg(test)]
+pub(super) fn version_report() -> VersionReport {
+    use super::{ProductBuild, TargetArchitecture, TargetOs};
+
+    let build = ProductBuild::new(
+        "0.1.0",
+        "test-diagnostics",
+        "0".repeat(40),
+        TargetOs::Windows,
+        TargetArchitecture::Amd64,
+    )
+    .unwrap();
+    VersionReport::new(build, SchemaSupport::current()).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use std::{fs, fs::File, io::Read};
 
     use flate2::read::GzDecoder;
 
-    use super::{DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot};
-    use crate::{
-        host_control::test_support::TestDirectory,
-        operations::{ProductBuild, SchemaSupport, TargetArchitecture, TargetOs, VersionReport},
-    };
-
-    fn version_report() -> VersionReport {
-        VersionReport::new(
-            ProductBuild::new(
-                "0.1.0",
-                "test-diagnostics",
-                "0000000000000000000000000000000000000000",
-                TargetOs::Windows,
-                TargetArchitecture::Amd64,
-            )
-            .unwrap(),
-            SchemaSupport::current(),
-        )
-        .unwrap()
-    }
+    use super::{DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, version_report};
+    use crate::host_control::test_support::TestDirectory;
 
     #[test]
     fn bundle_contains_only_explicit_snapshot_records() {

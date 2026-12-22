@@ -6,14 +6,12 @@ use super::{MAX_DIAGNOSTIC_BYTES, OperationsStore, read_bounded_file_limit};
 use crate::{
     configuration::Digest,
     host_control::test_support::TestDirectory,
-    operations::{DiagnosticDestination, DiagnosticSnapshot, VersionReport},
+    operations::{DiagnosticDestination, DiagnosticSnapshot, diagnostics::version_report},
 };
 
 fn snapshot() -> DiagnosticSnapshot {
     let mut snapshot = DiagnosticSnapshot::new();
-    snapshot
-        .add_version(&VersionReport::current().unwrap())
-        .unwrap();
+    snapshot.add_version(&version_report()).unwrap();
     snapshot
 }
 

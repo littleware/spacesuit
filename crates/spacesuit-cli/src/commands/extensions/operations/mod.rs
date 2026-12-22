@@ -3335,7 +3335,8 @@ mod tests {
         operations::{
             DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
             DurabilityScope, EnvironmentStateRecord, LifecycleState, OperationScope,
-            OperationsStore, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
+            OperationsStore, ProductBuild, ResolvedSchemaVersions, ResourceActivity,
+            ResourceObservation, SchemaSupport, TargetArchitecture, TargetOs, VersionReport,
         },
     };
 
@@ -3350,6 +3351,18 @@ mod tests {
     };
     use crate::commands::CommandError;
 
+    fn status_version() -> VersionReport {
+        let build = ProductBuild::new(
+            "0.1.0",
+            "test-status",
+            "0".repeat(40),
+            TargetOs::Macos,
+            TargetArchitecture::Arm64,
+        )
+        .unwrap();
+        VersionReport::new(build, SchemaSupport::current()).unwrap()
+    }
+
     #[test]
     fn controller_inspection_preserves_degraded_admission_without_current_proof() {
         use spacesuit_core::{
@@ -3360,7 +3373,7 @@ mod tests {
                 ObservationLoss, WorkloadNetworkAuthority,
             },
             network_control::{GovernedOrigin, NetworkId, NetworkProvider, OriginClass},
-            operations::{CompatibilityVerdict, EnvironmentCompatibilityReport, VersionReport},
+            operations::{CompatibilityVerdict, EnvironmentCompatibilityReport},
         };
         use spacesuit_runtime::ControllerAdminResponse;
 
@@ -3445,8 +3458,9 @@ mod tests {
             response, ProviderKind::Kubernetes, &project, &environment
         )
         .unwrap();
+        let version = status_version();
         let report = EnvironmentCompatibilityReport::from_state(
-            &VersionReport::current().unwrap(),
+            &version,
             &state,
             "2026-10-13T06:02:00Z".to_owned(),
         )
@@ -3493,7 +3507,7 @@ mod tests {
             assert!(enforcement.is_none());
             assert_eq!(
                 EnvironmentCompatibilityReport::from_state(
-                    &VersionReport::current().unwrap(),
+                    &version,
                     &state,
                     "2026-10-13T06:02:00Z",
                 )
@@ -4001,11 +4015,11 @@ mod tests {
         use super::{StatusFormat, render_status};
         use spacesuit_core::operations::{
             BackendCompatibility, CompatibilityVerdict, ContractRecordReference,
-            EnvironmentCompatibilityReport, VersionReport,
+            EnvironmentCompatibilityReport,
         };
 
         let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
-        let version = VersionReport::current().unwrap();
+        let version = status_version();
         let mut state = EnvironmentStateRecord::new(
             Id::new("project-status").unwrap(),
             Id::new("environment-status").unwrap(),
