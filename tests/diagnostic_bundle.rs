@@ -1,16 +1,13 @@
 //! TC-ACC-HOST-CONTROL-001: exercise the actual CLI in separate processes.
 
 use std::{
-    collections::BTreeMap,
     fs,
-    io::Read,
     path::PathBuf,
     process::{Command, Output},
 };
 
-use flate2::read::GzDecoder;
+#[cfg(any(target_os = "macos", windows))]
 use serde_json::Value;
-use spacesuit_core::configuration::Digest;
 
 struct Fixture {
     root: PathBuf,
@@ -55,7 +52,10 @@ impl Fixture {
             .output()
             .unwrap()
     }
+}
 
+#[cfg(any(target_os = "macos", windows))]
+impl Fixture {
     fn json(&self, args: &[&str]) -> Value {
         let output = self.run(args);
         assert!(
@@ -79,12 +79,32 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(not(any(target_os = "macos", windows)))]
+#[test]
+fn unsupported_host_refuses_bundle_preview_without_writing_records() {
+    let fixture = Fixture::new();
+    let output = fixture.run(&["doctor", "bundle-preview", "bundle.tar.gz"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("OPS_INVALID_REQUEST"));
+    assert!(error.contains("not a supported native Spacesuit host"));
+    assert!(!fixture.state.join("diagnostic-preview.json").exists());
+    assert!(!fixture.root.join("bundle.tar.gz").exists());
+}
+
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 #[cfg_attr(
     windows,
     ignore = "uses native per-user operations store; requires an unused diagnostic preview slot"
 )]
 fn separate_commands_archive_exact_previewed_records_after_observation_changes() {
+    use std::{collections::BTreeMap, io::Read};
+
+    use flate2::read::GzDecoder;
+    use spacesuit_core::configuration::Digest;
+
     let fixture = Fixture::new();
     let preview = fixture.json(&["doctor", "bundle-preview", "bundle.tar.gz"]);
     assert!(!fixture.root.join("bundle.tar.gz").exists());
@@ -126,6 +146,7 @@ fn separate_commands_archive_exact_previewed_records_after_observation_changes()
     assert_ne!(doctor["evaluatedAt"], later["evaluatedAt"]);
 }
 
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 #[cfg_attr(
     windows,
