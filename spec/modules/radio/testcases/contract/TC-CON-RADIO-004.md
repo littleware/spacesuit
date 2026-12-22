@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-04'
+updated: '2026-12-21'
 verifies:
 - FR-RADIO-012-COLLABORATION
 - FR-CONFIGURATION-POLICY-007-RADIO
@@ -44,7 +44,7 @@ types in the communication policy. No raw transcript/evidence corpus is needed.
 | --- | --- |
 | C01 schemas/configuration | Round-trip every operation/result/worker/driver variant. Reject unknown fields, unsupported versions, malformed refs, invalid operation field combinations and excessive UTF-8 bytes. Validate enabled/instructions inheritance and current generation. |
 | C02 discovery | Post queries and correlated automatic descriptor replies in one fixed project lobby. Separate queries never become channel roots or mix response correlation. Query success, response success/failure/uncertainty and unavailable source counts stay separate. No model turn answers discovery. |
-| C03 native catalogs | Include existing unarchived top-level native tasks without Slack attachments. Page beyond eight and beyond the old source's aggregate cutoff. Preserve selected model or null; never export title, path, prompt or history. |
+| C03 native catalogs | Connect with different runtime versions and matching route bindings. Discover the same unarchived top-level native tasks without Slack attachments. Reject a mismatched compatibility digest. Page beyond eight and beyond the old source's aggregate cutoff. Preserve the selected model or null. Never export title, path, prompt or history. |
 | C04 paging | List/read across provider pages, including empty filtered pages and repeated parent records. Continue until no cursor; root and replies remain distinct. Crossed/stale cursors fail. Edits, deletion, access loss, archived channels and content_limit remain visible. |
 | C05 post/reply | One addressed conversation is one provider post. Confirmation requires matching provider coordinates. Offline addressed tasks do not prevent posting; separate native notification outcomes remain explicit. Replies notify creator/original addresses once, excluding sender/duplicates. Closed discussions reject tool replies and remain readable. |
 | C06 source/readiness | Split readiness frames across native deltas, attach after helper startup, issue a fresh challenge, then authorize only its exact successful canonical native completion. Both qualified Bash path spellings work; unrelated output cannot be a completion. |

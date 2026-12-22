@@ -438,6 +438,11 @@ pending and cannot authorize reuse or unbounded new file allocation.
 
 ## Compatibility and qualification
 
+Collaboration accepts any agent runtime version. The Hub checks the current
+session and route binding, including the compatibility digest. It uses native
+responses to establish task eligibility and reports unavailable sources when
+it cannot observe them.
+
 This unreleased replacement rejects old collaboration request/worker/state
 formats explicitly. It does not convert room state into provider history,
 replay messages, delete retained evidence or keep both engines running.

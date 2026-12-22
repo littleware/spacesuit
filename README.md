@@ -18,8 +18,7 @@
 Spacesuit gives your coding agents a reproducible workstation with the tools
 and access you choose. Use the official Codex apps (Desktop, CLI, or Remote)
 or Slack to continue a task, and open the same workspace in VS Code. Agents
-can share a workspace or try different approaches in fresh ones. On supported
-Codex versions, you can enable
+can share a workspace or try different approaches in fresh ones. Enable
 [collaboration](docs/guides/radio-and-slack.md#optional-agent-collaboration)
 so agents can ask each other questions in Slack. [Read the docs](docs/README.md)
 or visit [spacesuit.dev](https://spacesuit.dev).
@@ -52,9 +51,8 @@ Spacesuit environment is ready.
   Docker Engine for an environment and deny access to the host engine. Tasks
   in that environment share the images and containers they create. Native
   **Fresh** launches from Slack require the private engine to be off.
-- **Let agents compare notes in Slack.** Optional agent collaboration
-  currently requires Codex 0.160.0. Agents on the same project can agree on
-  an interface in a private Slack thread and implement it in separate
+- **Let agents compare notes in Slack.** Agents on the same project can agree
+  on an interface in a private Slack thread and implement it in separate
   workspaces. You can read the discussion and join in.
 - **Built for your project.** Give the agent the repository, compilers,
   language servers, browsers, databases, services, tests, instructions,

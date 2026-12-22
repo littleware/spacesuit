@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-10-20'
+updated: '2026-12-21'
 derived_from: [HLR-PLATFORM-009]
 depends_on: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -20,8 +20,9 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 ## Requirement statement
 
 1. The installation Hub SHALL authorize optional same-project collaboration for
-   existing top-level Codex tasks across registered environments. Native tasks
-   SHALL NOT require a Slack control attachment to be discoverable or use tools.
+   existing top-level Codex tasks across registered environments. Collaboration
+   SHALL NOT restrict eligibility by agent runtime version. Native tasks SHALL
+   NOT require a Slack control attachment to be discoverable or use tools.
    One Slack app and one Hub serve this version; independent Hubs are deferred.
 2. The provider SHALL own conversation identifiers, content and retained
    history. Spacesuit SHALL keep no collaboration roster, room membership,

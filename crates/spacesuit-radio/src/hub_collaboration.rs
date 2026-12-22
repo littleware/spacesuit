@@ -401,8 +401,9 @@ impl Collaboration {
                     environment.plan_fingerprint.clone(),
                     environment.driver_compatibility.digest()?,
                 )?;
+                let connection = connection.bounded(Arc::clone(&self.io_deadline))?;
                 let mut native = NativeTaskObserver::connect_environment_session(
-                    connection,
+                    (connection.reader, connection.writer),
                     identity,
                     pending,
                     &environment.driver_compatibility,

@@ -86,7 +86,7 @@ The README uses this order and purpose:
    and supported-platform badges, one short benefit-led paragraph that says
    "coding agents", names the official Codex clients, Slack, and VS Code, says
    that agents can share one environment's state or each get a fresh one and
-   can ask each other questions in Slack on supported Codex versions, and
+   can ask each other questions in Slack when collaboration is enabled, and
    links to the documentation index and the project site, `spacesuit.dev`,
    and one launch transcript captured from a real `spacesuit launch` run.
 2. **What Spacesuit does:** concise user benefits, led by picking up the same
@@ -99,9 +99,8 @@ The README uses this order and purpose:
      developer can open either workspace in VS Code.
    - On Docker Desktop, tasks in one environment can share an optional
      private Docker engine. Native Fresh launches from Slack require it off.
-   - On a compatible Codex runtime, agents can agree on an interface in a
-     Slack discussion and implement it in separate workspaces. The README
-     names the version supported by the collaboration guide.
+   - With collaboration enabled, agents on the same project can agree on an
+     interface in a Slack discussion and implement it in separate workspaces.
    - The project defines its tools and selected skills. Local launch and
      reconnect copy personal Codex instructions by default.
    - The owner controls outside access and removes the environment to clean up.

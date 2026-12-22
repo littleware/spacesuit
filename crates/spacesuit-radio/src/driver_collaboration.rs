@@ -245,7 +245,7 @@ mod observation {
     impl NativeTaskObserver {
         #[cfg(unix)]
         pub(crate) fn connect_environment_session(
-            connection: crate::HubSshConnection,
+            (reader, writer): (impl Read + Send + 'static, impl Write + Send + 'static),
             identity: AgentSessionIdentity,
             pending: crate::PendingDriverRouteBinding,
             compatibility: &AcceptedDriverCompatibility,
@@ -258,15 +258,12 @@ mod observation {
                 || pending.environment_generation != identity.environment_generation
                 || pending.app_server_instance_id.as_str() != identity.app_server_id.as_str()
                 || pending.driver_compatibility_digest != compatibility.digest()?
-                || compatibility.runtime_version != "0.160.0"
             {
                 return Err(unavailable());
             }
             let deadline = Instant::now() + CALL_TIMEOUT;
             io_deadline.arm(deadline).map_err(|_| unavailable())?;
-            let connection = connection.bounded(Arc::clone(&io_deadline))?;
-            let wire =
-                SessionAppServerWire::connect(connection.reader, connection.writer, identity)?;
+            let wire = SessionAppServerWire::connect(reader, writer, identity)?;
             let route = pending.bind_connection(wire.session.connection_generation())?;
             let mut observer = Self::new(Box::new(wire), route, executable, budget)?;
             observer.io_deadline = Some(io_deadline);

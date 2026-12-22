@@ -302,9 +302,10 @@ discussion. Discovery includes eligible tasks in registered environments even
 when they have no Slack task attachment. It reports each observed model, or
 unknown when the native runtime supplies none.
 
-The current native observer is qualified for Codex 0.160.0. Other runtime
-versions remain unavailable to collaboration; check the selected environment
-with `spacesuit codex status` before enabling it.
+Agents in the same project can collaborate across different runtime versions.
+Spacesuit checks each task's eligibility through its authenticated session.
+If an environment cannot supply task information, discovery reports that
+source as unavailable. Other environments can still participate.
 
 Use the supplied workspace-local Slack manifest and its seven bot scopes.
 Slack's app editor currently restricts custom metadata schema registration to

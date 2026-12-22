@@ -309,7 +309,7 @@ base-image build failure; neither full specification tooling nor release accepta
   - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
   - Tests: ["TC-ACC-PLATFORM-002"]
 - Steps:
-  1. Show when to share a workspace or start fresh. Cover personal instructions, selected skills, and optional private Docker engines. Include a Slack collaboration example and check the native Fresh and Codex version limits against the Radio guide.
+  1. Show when to share a workspace or start fresh. Cover personal instructions, selected skills, and optional private Docker engines. Check the Slack collaboration example and native Fresh restrictions against the Radio guide.
   2. Amend the README rules, publish the private-engine part of `CLAIM-DOCKER-ENGINES`, and recompute `contentRevision`.
   3. Run the manifest schema, digest, revision, punctuation, and link checks.
 - Definition of done:
