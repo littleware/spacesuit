@@ -34,17 +34,17 @@ jsonschema = { version = "0.50.0", default-features = false }
 keyring-core = "1.0.0"
 libc = "0.2.189"
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "zeroize"] }
-rustls = { version = "=0.23.43", default-features = false, features = ["ring", "std"] }
-rustls-webpki = { version = "=0.103.15", default-features = false, features = ["ring", "std"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-serde_yaml_ng = "0.10.0"
+rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+yaml_serde = "0.10.7"
 sha2 = "0.11.0"
 tar = "0.4.46"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 unicode-normalization = "0.1.24"
 ureq = { version = "3.4.0", default-features = false, features = ["json", "rustls"] }
-url = "2.5.8"
+url = "2.5.9"
 zeroize = "1.9.0"
 
 [workspace.lints.rust]

@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-16'
+updated: '2026-12-14'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -128,10 +128,17 @@ race with shutdown; recovery and an owner-visible update notice are required.
    only if the handshake/content rule selects it.
 5. Pass unknown Codex arguments byte-for-byte unless they conflict with the
    protected fields or a documented accepted-compatibility rule.
-   The native Remote invocation does not inject approval or sandbox overrides.
-   Official new, resume, interactive `/resume`, and fork retain server/task
-   permission semantics within the unchanged outer Spacesuit plan; explicit
-   user arguments remain upstream-owned and literal.
+   For a new native Remote invocation, pass the configured project approval,
+   reviewer, sandbox and permission profile fields before explicit user
+   arguments. Use the validated applied configuration on registered-only
+   launches. Preserve nested settings and literal user overrides without
+   changing host defaults or outer containment. Omit project permission
+   arguments for explicit resume and fork. Upstream owns saved permissions
+   and interactive `/resume`.
+   Record compatibility only after a successful correlated attachment with
+   unchanged client identity. Doctor can reuse it only for the same client
+   executable and release, active owned compute, generation and runtime
+   identity. An installed executable or reachable port alone is insufficient.
 6. Preserve official CLI and Desktop new, resume, fork, reconnect, interrupt, concurrent,
    approval, attachment, slash-command, MCP, skill, hook, shell, Git, search,
    status-line, and subagent behavior required by the production contract and
@@ -148,7 +155,12 @@ race with shutdown; recovery and an owner-visible update notice are required.
    backpressure reason, bounded accounting and observed process result only when
    termination is confirmed, without dropping, reordering, fabricating, or decoding
    upstream events. Apply FR-CODEX-004-HEADLESS and IFC-CODEX-SESSION-001's
-   confirmed-versus-unknown boundary. For Kubernetes, the immutable supervisor
+   confirmed-versus-unknown boundary. On Docker, observe the foreground exec
+   transport before abort or cancellation. Preserve an observed numeric exit
+   and separate streams. Reap the local client and report unknown completion
+   if the container result is unconfirmed. A host signal cannot establish a
+   remote signal. Never automatically repeat the invocation.
+   For Kubernetes, the immutable supervisor
    emits a bounded PID/start-time prefix consumed by the provider, then replaces
    itself with the literal owner command using exec and the same PID. Ctrl+C
    opens one cancellation exec against the original Pod/container/admission
@@ -240,29 +252,31 @@ race with shutdown; recovery and an owner-visible update notice are required.
 
 ## Failure modes and recovery
 
-- Managed-update archive validation and maintained-image construction accept
-  exactly three complete known official inventories. The common eight members
-  are `bin/`, `bin/codex`, `bin/codex-code-mode-host`, `codex-package.json`,
-  `codex-path/`, `codex-path/rg`, `codex-resources/` and `codex-resources/bwrap`.
-  Together with the three members under `codex-resources/zsh/` they form the
-  existing 11-member layout; adding the complete 43-member voice subtree forms
-  the existing 54-member layout. The common eight plus that complete voice
-  subtree, without zsh, form the verified 51-member layout. The common eight
-  alone are unsupported. Select by exact inventory, without a release-number
-  cutoff or treating the two subtrees as independently optional. Preserve the
-  seven-field package manifest and `layoutVersion: 1`. Validate the published
-  digest, exact member inventory, regular-file/directory types, metadata, target
-  and reported version before atomic publication. An observed rejection before
-  publication leaves the valid current package authoritative; automatic updates
-  report deferral. Uncertain publication remains visible.
-- Active-runtime inspection preserves its existing five NUL-delimited facts
-  fields and thirteen ownership/mode observations. The existing auxiliary-helper
-  position observes `codex-resources/zsh/bin/zsh` when the zsh subtree is present.
-  A present subtree, including a malformed path or dangling link, must pass the
-  required path, file, ownership and mode checks; it cannot fall through to voice.
-  Only complete zsh absence selects `codex-resources/voice/bin/codex-voice-host`
-  with the same protections. Absence of both helpers fails inspection. These
-  bounded runtime facts do not establish the complete archive inventory.
+- Managed-update archive validation and maintained-image construction install
+  the complete verified official Codex distribution without enumerating its
+  internal filenames, helpers, resources, metadata fields, or release numbers.
+  Use upstream installation metadata where needed to locate its executable;
+  do not turn incidental package contents into a Spacesuit compatibility schema.
+  Preserve executable bits and safe internal links while protecting the installed
+  package against workload writes. New or removed optional content is accepted
+  without a Spacesuit release. Compatibility is determined by the actual
+  app-server initialization and required operations.
+- Before publication, verify the selected official asset's digest and platform,
+  enforce the existing transfer/storage bounds, and extract into an owned private
+  staging directory. Reject path traversal, writes or links outside that directory,
+  ambiguous duplicate destinations, special device entries and privilege-bearing
+  permissions. These are content-independent installation boundaries. Neither a
+  changed helper inventory nor an unknown optional metadata field is an integrity
+  failure. Preserve upstream notices and resources as supplied. An observed
+  rejection before publication leaves the valid current package authoritative;
+  automatic updates report deferral. Uncertain publication remains visible.
+- Active-runtime inspection verifies the active package identity, protected
+  installation and executable entrypoint, reported release and required behavior.
+  It does not require any named auxiliary helper or particular resource subtree.
+  Keep observations bounded to the owned Codex installation and existing Spacesuit
+  runtime paths; never enumerate the project workspace or unrelated filesystem.
+  Private observations describe the protection being verified, independently of
+  the number or names of files in an upstream package.
 - Every managed updater holds the same exclusive package lock through fresh
   ownership-checked package inspection and publication. Recheck quiescence under
   that lock; active Codex work still defers replacement. An interrupted update

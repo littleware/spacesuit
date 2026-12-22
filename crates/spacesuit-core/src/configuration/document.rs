@@ -396,6 +396,16 @@ impl ConfigurationDocument {
             .and_then(Value::as_object)
     }
 
+    /// A saved expansion can predate the default. Absence must remain distinct
+    /// from an explicit choice when comparing it with current inputs.
+    pub(crate) fn github_connector_enabled(&self) -> Option<bool> {
+        self.codex_configuration()?
+            .get("apps")?
+            .get(project::GITHUB_APP_ID)?
+            .get("enabled")?
+            .as_bool()
+    }
+
     /// Public project files expand both defaults explicitly. An older internal
     /// plan without these fields retains its original volume storage.
     #[must_use]

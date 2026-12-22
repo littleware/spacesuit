@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-07'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [FR-CONFIGURATION-POLICY-001-CONFIG, HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
@@ -14,6 +14,29 @@ rollout_strategy: replacement-before-release
 ---
 
 # Implementation plan: Radio control plane and multi-project Mission Control
+
+## T019 bounded Slack gap recovery
+
+Keep the unfinished upper boundary alongside the route's existing durable
+watermark. Send both time bounds on every page, including retries and cursor
+recovery. Use a provider-confirmed cutover so a difference between the Hub and
+Slack clocks cannot omit an offline message. Keep one shared durable UTC
+not-before deadline per Slack app, workspace and affected reply-read method.
+Check it before transport I/O, including immediately after process restart.
+Keep normal Socket Mode intake, live delivery and other methods independent.
+
+## T019 Slack follow-up delivery
+
+Keep ordinary text as authenticated message input. Reuse the existing
+expected-turn steer and stable client message identity when an active turn is
+known. Persist its exact target before dispatch. Fail visibly on an ambiguous
+or stale submission and never replay it into a successor. Existing pending
+Hub work keeps its recorded disposition. At idle use the existing start/resume
+path. A text-command message selects native queue admission on the exact bound
+thread. Use the official `thread/queue/add` operation and verify the returned
+client identity. Codex owns subsequent editing, deletion and execution.
+Use the existing driver, journal and transcript projection. No new store,
+process, dependency, or scheduling loop is required.
 
 ## T019 continuous recovery and question resolution
 
@@ -1483,3 +1506,13 @@ Remove tests of discarded cache transitions and retain behavioral coverage for
 old-record reuse, unchanged native state after profile-only observations, Fresh
 completion, stop/removal and interrupted recovery. Rebuild and verify the
 installed native command; unchanged Hub and Controller images need no rebuild.
+
+## T019 retained Radio connections after a Codex update
+
+During the December 11 local rollout, Codex 0.177.1 reported a product name
+containing a space before the version slash. Under FR-RADIO-004-AGENT-DRIVER
+and TC-ACC-RADIO-003, parse the server version from that product even when
+Desktop connected first. Check the installed response, a single-word name
+and an earlier server without paging. Verify both existing Hub routes and
+their retained sessions after deployment. Preserve the existing paging
+threshold and read and resume semantics during integration.

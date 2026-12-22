@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-11-19'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -142,7 +142,15 @@ And malformed ambiguous unsupported or exhausted project discovery fails visibly
 
 ## Data requirements
 
-- Inputs: Installed Spacesuit product/build identity and supported schema sets; selected project/environment identity; committed Controller-known lifecycle, generation and last full verification; bounded current exact-target compute and managed-process observation; accepted plan fingerprint when one exists; active configuration, state, journal, machine-output, and host-control contract schema versions; typed backend runtime, environment image, Codex pair/evidence, and optional active-session records; current journal, bounded component logs, ownership inventory, compatibility manifest, redaction policy, and explicit diagnostic or destructive authorization.
+An owned running environment using live Codex auth SHALL follow a confirmed
+change of login owner or workspace after the serving Codex process is observed
+idle. Missing or ambiguous identifiers, an unstable source, active work or
+an unavailable client observation SHALL defer activation. Ordinary token
+renewal in the same login and workspace SHALL preserve the serving process.
+Only the configured file participates. Source identity is never inferred
+from token contents, account email or file modification time.
+
+- Inputs: Installed Spacesuit product/build identity and supported schema sets; selected project/environment identity; committed Controller-known lifecycle, generation and last full verification; bounded current exact-target compute and managed-process observation; accepted plan fingerprint when one exists; active configuration, state, journal, machine-output, and host-control contract schema versions; typed backend runtime, environment image, Codex pair/evidence, and optional active-session records; current journal, bounded component logs, ownership inventory, supported version windows, redaction policy, and explicit diagnostic or destructive authorization.
 - Outputs: A closed global `VersionReport`; a closed environment-scoped `EnvironmentStatusReport` returned by ordinary JSON status; the existing `EnvironmentCompatibilityReport` returned by `status --deep --format json`; typed human status/doctor results derived from the same records; bounded log stream; previewed local diagnostic bundle; recovery plan; export receipt; and owned-only garbage-collection diff.
 - Ordinary-status contract: `schema` is `spacesuit.environment-status/v1`. Its other fields are `projectId`, `environmentId`, nullable `planFingerprint`, `recordedLifecycle` using the existing `LifecycleState`, nullable positive `environmentGeneration`, nullable `current` containing `observedAt`, boolean `computeRunning` and nullable boolean `appServerRunning`, and nullable `lastVerification` containing the original `verifiedAt`, `observedAt` and existing `AdmissionObservation` state/cause in `observation`. Committed records do not supply missing current facts. Failed, partial or changed-identity observation leaves affected current facts unknown; only exact observed absence establishes absence. Historical verification is never relabeled as current. The report introduces no TTL, freshness taxonomy, compatibility verdict or authority.
 - Validation rules: Global version performs no project discovery, configuration resolution, backend access, credential access, or mutation. Both status modes are read-only and use only the selected scope. Deep environment compatibility inspection represents unavailable required plan/backend/image/Codex facts as null plus an `unverified` aggregate rather than guessing, and exposes evidence references rather than secret bytes or host-private paths. A null session means that no session is active and does not by itself change the aggregate verdict. A `compatible` aggregate requires every required component verdict to be compatible and the reported plan/schema/product identities to match the observed environment; incompatible takes precedence over unverified. No report carries selectors, grants, destructive authorization, secret handles, or any other authority. Diagnostics are explicit, local, bounded, and redacted; their source allowlist categorically excludes full process-environment listings/blocks and core, minidump, crash-dump, crash-report, or debugger-memory artifacts, which are not opened or read even after ordinary bundle consent. Garbage collection uses immutable ownership proof. Host control has no package-install authority.

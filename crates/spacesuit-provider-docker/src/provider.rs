@@ -121,6 +121,8 @@ const WORKSPACE_PATH: &str = "/workspace";
 #[path = "runtime.rs"]
 mod runtime;
 
+#[path = "provider_auth_view.rs"]
+mod auth_view;
 #[path = "provider_collaboration.rs"]
 mod collaboration;
 const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";
@@ -3144,17 +3146,12 @@ impl DockerFoundationProvider {
             "0600",
             authorized_keys.into_bytes(),
         )?;
+        let session_environment = desktop_ssh_environment(&codex_home, &resources.engine_authority);
         let sshd_configuration = format!(
-            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys_path}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
+            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys_path}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv {session_environment}\nSubsystem sftp internal-sftp\n",
             publication.environment_port,
             resources.runtime_user.as_str(),
         );
-        self.publish_desktop_ssh_file(
-            &resources,
-            &configuration,
-            "0600",
-            sshd_configuration.into_bytes(),
-        )?;
         self.container_exec(
             &resources,
             resources.runtime_user.as_str(),
@@ -3184,11 +3181,52 @@ impl DockerFoundationProvider {
             return Err(uncertain());
         }
 
-        let running = self.observe_desktop_sshd(&resources, &configuration)?;
-        if running > 1 {
-            return Err(provider_contract());
+        let mut listener = self.desktop_ssh_listener(&resources, &configuration)?;
+        if self
+            .container_read_file(
+                &resources,
+                &configuration,
+                resources.runtime_user.as_str(),
+                16 * 1024,
+            )?
+            .as_deref()
+            != Some(sshd_configuration.as_bytes())
+        {
+            // Retire the listener before publishing. An interrupted upgrade
+            // then has either the old config or no listener, so retry converges.
+            // OpenSSH handles established sessions in independent children.
+            if let Some(pid) = listener {
+                self.container_exec(
+                    &resources,
+                    resources.runtime_user.as_str(),
+                    [
+                        "pkill",
+                        "--signal",
+                        "TERM",
+                        "--pid",
+                        &pid.to_string(),
+                        "--exact",
+                        "sshd",
+                    ],
+                    true,
+                )?;
+                let deadline = Instant::now() + DESKTOP_SSH_READY_TIMEOUT;
+                while let Some(current) = self.desktop_ssh_listener(&resources, &configuration)? {
+                    if current != pid || Instant::now() >= deadline {
+                        return Err(uncertain());
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                listener = None;
+            }
+            self.publish_desktop_ssh_file(
+                &resources,
+                &configuration,
+                "0600",
+                sshd_configuration.into_bytes(),
+            )?;
         }
-        if running == 0 {
+        if listener.is_none() {
             self.successful_docker(
                 strings([
                     "container",
@@ -3286,23 +3324,18 @@ impl DockerFoundationProvider {
         Ok(())
     }
 
-    fn observe_desktop_sshd(
+    fn desktop_ssh_listener(
         &mut self,
         resources: &DockerResourceSet,
         configuration: &str,
-    ) -> Result<usize, ProviderFailure> {
+    ) -> Result<Option<u32>, ProviderFailure> {
         let outcome = self.container_exec(
             resources,
             resources.runtime_user.as_str(),
-            ["ps", "--no-headers", "-eo", "args"],
+            ["ps", "--no-headers", "-eo", "pid,comm,args"],
             false,
         )?;
-        let expected = format!("/usr/sbin/sshd -D -e -f {configuration}");
-        let output = std::str::from_utf8(&outcome.stdout).map_err(|_| provider_contract())?;
-        Ok(output
-            .lines()
-            .filter(|line| line.trim() == expected)
-            .count())
+        desktop_ssh_listener_pid(&outcome.stdout, configuration)
     }
 
     fn desktop_ssh_host_key_is_ready(
@@ -5180,6 +5213,17 @@ impl DockerFoundationProvider {
         self.remove_owned_container(&resources.container_name, &resources.container_ownership)
             .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
         removed.push(resources.container_ownership.clone());
+        for mount in resources
+            .projection_mounts
+            .iter()
+            .filter(|m| m.follow_symlink)
+        {
+            self.remove_auth_volume(&auth_view::Volume::for_resources(
+                &resources,
+                &mount.source_path_digest,
+            ))
+            .map_err(|failure| cleanup_failure(failure, true))?;
+        }
 
         if let (Some(name), Some(ownership)) =
             (&resources.network_name, &resources.network_ownership)
@@ -7221,12 +7265,24 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             return Ok(());
         };
         require_fresh_ownership(&self.target, name, &observed.config.labels, recorded)?;
-        if observed.state.running {
+        if observed.state.running
+            || !valid_lower_hex(&observed.id, 64)
+            || observed.name.strip_prefix('/') != Some(name)
+        {
             return Err(provider_contract());
         }
-        self.successful_docker(strings(["container", "rm", name]), true)?;
-        if self.container_exists(name).map_err(cleanup_uncertain)? {
+        let auth = self.attached_auth_volume(&observed)?;
+        // The name can be reassigned between inspect and rm. Never follow it.
+        self.successful_docker(strings(["container", "rm", observed.id.as_str()]), true)?;
+        if self
+            .container_exists(&observed.id)
+            .map_err(cleanup_uncertain)?
+            || self.container_exists(name).map_err(cleanup_uncertain)?
+        {
             return Err(uncertain());
+        }
+        if let Some(volume) = auth {
+            self.remove_auth_volume(&volume)?;
         }
         Ok(())
     }
@@ -7530,7 +7586,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         if observed.id != id.as_str()
             || observed.config.image != prior.image.as_str()
             || !recorded_container_mounts_match(
-                &observed.mounts,
+                &observed,
                 prior.volume_name.as_deref(),
                 prior.codex_session_volume_name.as_deref(),
                 &codex_home_path(&prior.runtime_user),
@@ -9595,10 +9651,10 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         for gpu in &expected.gpus {
             arguments.extend(["--gpus".to_owned(), gpu_argument(gpu)]);
         }
+        for setting in expected_engine_environment(&expected.engine_authority) {
+            arguments.extend(strings(["--env", setting]));
+        }
         if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
-            if expected.private_engine.is_none() {
-                arguments.extend(strings(["--env", HOST_ENGINE_ENVIRONMENT]));
-            }
             arguments.extend(strings([
                 "--group-add",
                 "0",
@@ -9608,8 +9664,6 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         }
         if let Some(private_engine) = &expected.private_engine {
             arguments.extend(strings([
-                "--env",
-                PRIVATE_ENGINE_ENVIRONMENT,
                 "--mount",
                 &private_engine_volume_mount(
                     &private_engine.socket_volume_name,
@@ -9620,10 +9674,22 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         for binding in &expected.projection_environment {
             arguments.extend(["--env".to_owned(), binding.name().to_owned()]);
         }
+        let mut auth_volume = None;
         for mount in &expected.projection_mounts {
             arguments.extend([
                 "--mount".to_owned(),
-                projection_mount_argument(mount).ok_or_else(provider_contract)?,
+                if mount.follows_auth_symlink() {
+                    let volume = auth_view::Volume::from_labels(
+                        &expected.container_labels,
+                        mount.source_path_digest(),
+                    )
+                    .ok_or_else(provider_contract)?;
+                    let argument = volume.read_only_mount();
+                    auth_volume = Some(volume);
+                    argument
+                } else {
+                    projection_mount_argument(mount).ok_or_else(provider_contract)?
+                },
             ]);
         }
         arguments.extend(strings(["--workdir", WORKSPACE_PATH]));
@@ -9675,7 +9741,10 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         } else {
             arguments.extend(strings(["sleep", "infinity"]));
         }
-        if expected.projection_environment.is_empty() {
+        if let Some(volume) = &auth_volume {
+            self.prepare_auth_volume(volume)?;
+        }
+        let created = if expected.projection_environment.is_empty() {
             self.successful_docker(arguments, true).map(|_| ())
         } else {
             self.successful_docker_with_environment(
@@ -9684,7 +9753,17 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 true,
             )
             .map(|_| ())
+        };
+        if created.is_err()
+            && let Some(volume) = auth_volume
+            && self
+                .observe_container(&expected.container_name)
+                .map_err(observation_failure)?
+                .is_none()
+        {
+            self.remove_auth_volume(&volume)?;
         }
+        created
     }
 
     fn create_private_engine_container(
@@ -11780,7 +11859,7 @@ impl ExpectedWorkspace {
             .host_config
             .runtime_resources_match(self.runtime_resources.as_ref());
         let mounts_match = container_mounts_match(
-            &observed.mounts,
+            observed,
             self.workspace_volume(),
             self.codex_home_volume(),
             &codex_home_path(&self.runtime_user),
@@ -12845,7 +12924,7 @@ fn recorded_matches_container(
             .host_config
             .runtime_resources_match(recorded.runtime_resources.as_ref())
         || !recorded_container_mounts_match(
-            &observed.mounts,
+            observed,
             recorded.volume_name.as_deref(),
             recorded.codex_session_volume_name.as_deref(),
             &codex_home_path(&recorded.runtime_user),
@@ -13402,7 +13481,7 @@ fn is_engine_environment(value: &str) -> bool {
 }
 
 fn container_mounts_match(
-    mounts: &[ContainerMount],
+    container: &ContainerObservation,
     volume_name: Option<&str>,
     codex_session_volume_name: Option<&str>,
     codex_home: &str,
@@ -13410,6 +13489,7 @@ fn container_mounts_match(
     private_socket_volume: Option<&str>,
     projection_mounts: &[ProjectionMount],
 ) -> bool {
+    let mounts = &container.mounts;
     if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
         || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
@@ -13448,6 +13528,9 @@ fn container_mounts_match(
         _ => return false,
     };
     let projections_match = projection_mounts.iter().all(|expected| {
+        if expected.follows_auth_symlink() {
+            return auth_view::mounted(container, expected.source_path_digest());
+        }
         mounts
             .iter()
             .filter(|mount| {
@@ -13481,7 +13564,7 @@ fn storage_mount_matches(mounts: &[ContainerMount], volume: Option<&str>, path: 
 }
 
 fn recorded_container_mounts_match(
-    mounts: &[ContainerMount],
+    container: &ContainerObservation,
     volume_name: Option<&str>,
     codex_session_volume_name: Option<&str>,
     codex_home: &str,
@@ -13489,6 +13572,7 @@ fn recorded_container_mounts_match(
     private_socket_volume: Option<&str>,
     projection_mounts: &[DockerProjectionMountRecord],
 ) -> bool {
+    let mounts = &container.mounts;
     if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
         || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
@@ -13531,6 +13615,9 @@ fn recorded_container_mounts_match(
         _ => return false,
     };
     let projections_match = projection_mounts.iter().all(|expected| {
+        if expected.follow_symlink {
+            return auth_view::mounted(container, &expected.source_path_digest);
+        }
         mounts
             .iter()
             .filter(|mount| {
@@ -13776,6 +13863,53 @@ fn publication_argument(
         "{address}:{host_port}:{}/{protocol}",
         publication.environment_port
     )
+}
+
+fn desktop_ssh_environment(
+    codex_home: &str,
+    authority: &crate::DockerEngineAuthorityRequest,
+) -> String {
+    let mut environment = format!("CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}");
+    for setting in expected_engine_environment(authority) {
+        environment.push(' ');
+        environment.push_str(setting);
+    }
+    environment
+}
+
+fn desktop_ssh_listener_pid(
+    output: &[u8],
+    configuration: &str,
+) -> Result<Option<u32>, ProviderFailure> {
+    let invocation = format!("/usr/sbin/sshd -D -e -f {configuration}");
+    let listener_title = format!("sshd: {invocation} [listener]");
+    let mut listener = None;
+    for line in std::str::from_utf8(output)
+        .map_err(|_| provider_contract())?
+        .lines()
+    {
+        let mut fields = line.split_ascii_whitespace();
+        let pid = fields.next();
+        if fields.next() != Some("sshd") {
+            continue;
+        }
+        let arguments = fields.collect::<Vec<_>>().join(" ");
+        if arguments != invocation
+            && !arguments
+                .strip_prefix(&listener_title)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+        {
+            continue;
+        }
+        let pid = pid
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|pid| *pid > 1)
+            .ok_or_else(provider_contract)?;
+        if listener.replace(pid).is_some() {
+            return Err(provider_contract());
+        }
+    }
+    Ok(listener)
 }
 
 fn desktop_ssh_endpoint(
@@ -14338,6 +14472,8 @@ struct VolumeObservation {
     name: String,
     driver: String,
     #[serde(default, deserialize_with = "null_default")]
+    options: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
 }
 
@@ -14444,6 +14580,8 @@ impl ContainerConfig {
 #[serde(rename_all = "PascalCase")]
 struct ContainerHostConfig {
     network_mode: String,
+    #[serde(default, deserialize_with = "null_default")]
+    mounts: Vec<serde_json::Value>,
     #[serde(default)]
     nano_cpus: i64,
     #[serde(default)]
@@ -17148,16 +17286,18 @@ mod tests {
         let volume = VolumeObservation {
             name: expected.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: expected.volume_labels.clone(),
         };
         let codex_session_volume = VolumeObservation {
             name: expected.codex_session_volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: expected.codex_session_volume_labels.clone(),
         };
         let expected_network = expected.network.as_ref().unwrap();
         let container = ContainerObservation {
-            id: "container-id".to_owned(),
+            id: "a".repeat(64),
             image_id: expected.image.digest().to_string(),
             name: format!("/{}", expected.container_name),
             config: ContainerConfig {
@@ -19715,6 +19855,55 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_never_follows_a_name_reassigned_after_inspection() {
+        struct Replacement(CleanupRunner);
+        impl CommandRunner for Replacement {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                // The inspected ID disappears while a new container takes the same name.
+                if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
+                    assert_eq!(arguments.last().unwrap(), &"a".repeat(64));
+                }
+                if arguments.iter().any(|arg| arg.starts_with("name=^/")) {
+                    self.0.container_present = true;
+                }
+                self.0.run(arguments)
+            }
+        }
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = stopped_recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(Replacement(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            })),
+        );
+        let proof = &resources.container_ownership;
+        let result = provider.remove_owned_container(proof.resource_id.as_str(), proof);
+        assert!(result.unwrap_err().may_have_mutated);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "rm"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn cleanup_is_scope_bounded_ownership_verified_and_dependency_ordered() {
         let (
             resources,
@@ -19771,6 +19960,7 @@ mod tests {
             .iter()
             .position(|call| call.windows(2).any(|pair| pair == ["container", "rm"]))
             .unwrap();
+        assert_eq!(calls[container_remove].last().unwrap(), &"a".repeat(64));
         let volume_remove = calls
             .iter()
             .position(|call| call.windows(2).any(|pair| pair == ["volume", "rm"]))
@@ -20756,6 +20946,68 @@ mod tests {
         assert!(gpu_calls.lock().unwrap().is_empty());
     }
 
+    // TC-ACC-BACKEND-DOCKER-001: managed SSH must select the direct client's engine.
+    #[test]
+    fn ssh_session_uses_the_granted_default_engine() {
+        let target = target();
+        let raw = DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(
+            &target,
+        ));
+        let private = DockerPrivateEngineRequest::allow(DockerEngineDurability::Ephemeral).unwrap();
+        let home = "/home/developer/.codex";
+        let codex = "CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME=/home/developer/.codex";
+        for (host, private, expected) in [
+            (
+                DockerHostEngineRequest::deny(),
+                DockerPrivateEngineRequest::deny(),
+                codex.to_owned(),
+            ),
+            (
+                raw.clone(),
+                DockerPrivateEngineRequest::deny(),
+                format!("{codex} {}", super::HOST_ENGINE_ENVIRONMENT),
+            ),
+            (
+                DockerHostEngineRequest::deny(),
+                private.clone(),
+                format!("{codex} {}", super::PRIVATE_ENGINE_ENVIRONMENT),
+            ),
+            (
+                raw,
+                private,
+                format!("{codex} {}", super::PRIVATE_ENGINE_ENVIRONMENT),
+            ),
+        ] {
+            let authority = DockerEngineAuthorityRequest::new(host, private, &target).unwrap();
+            assert_eq!(super::desktop_ssh_environment(home, &authority), expected);
+        }
+    }
+
+    #[test]
+    fn ssh_listener_observation_identifies_only_the_managed_listener() {
+        let config = "/home/developer/.codex/spacesuit-ssh/sshd_config";
+        let invocation = format!("/usr/sbin/sshd -D -e -f {config}");
+        let other = format!(
+            " 12 sshd sshd: {invocation}.other [listener]\n 14 sshd-session sshd-session: developer@pts/0"
+        );
+        assert_eq!(
+            super::desktop_ssh_listener_pid(other.as_bytes(), config).unwrap(),
+            None
+        );
+        for title in [
+            invocation.clone(),
+            format!("sshd: {invocation} [listener] 0 of 10-100 startups"),
+        ] {
+            let one = format!("{other}\n 15 sshd {title}");
+            assert_eq!(
+                super::desktop_ssh_listener_pid(one.as_bytes(), config).unwrap(),
+                Some(15)
+            );
+            let two = format!("{one}\n 16 sshd {invocation}");
+            assert!(super::desktop_ssh_listener_pid(two.as_bytes(), config).is_err());
+        }
+    }
+
     #[test]
     fn selected_backend_raw_engine_is_explicit_in_the_container_contract() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
@@ -21521,11 +21773,13 @@ mod tests {
         let observed = VolumeObservation {
             name: original.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: original.volume_labels,
         };
         let observed_codex_session = VolumeObservation {
             name: original.codex_session_volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels: original.codex_session_volume_labels,
         };
         let retry = RequestMetadata {
@@ -21792,6 +22046,7 @@ mod tests {
         let observed = VolumeObservation {
             name: expected.volume_name.clone(),
             driver: "local".to_owned(),
+            options: BTreeMap::new(),
             labels,
         };
         assert!(!expected.volume_matches(&observed, true));
@@ -22112,7 +22367,7 @@ mod tests {
             self.calls.lock().unwrap().push(arguments.to_vec());
             assert_eq!(arguments[0], "--context");
             let stdout = if arguments[2..6] == ["container", "inspect", "--format", "{{json .}}"] {
-                assert_eq!(arguments[6], "container-id");
+                assert_eq!(arguments[6], "a".repeat(64));
                 self.inspections += 1;
                 if self.case == "primary-unavailable"
                     || (self.case == "final-unavailable" && self.inspections == 2)
@@ -22136,7 +22391,7 @@ mod tests {
             } else if arguments[2..4] == ["container", "cp"] {
                 assert_eq!(
                     arguments[4],
-                    format!("container-id:{}", super::ADMISSION_SUPERVISOR_STATUS)
+                    format!("{}:{}", "a".repeat(64), super::ADMISSION_SUPERVISOR_STATUS)
                 );
                 assert_eq!(arguments[5], "-");
                 if self.case == "epoch-unavailable" {
@@ -22170,7 +22425,7 @@ mod tests {
                         "developer",
                         "--workdir",
                         "/workspace",
-                        "container-id"
+                        &"a".repeat(64)
                     ]
                 );
                 let argv = &arguments[9..];

@@ -67,6 +67,13 @@ A process controlling that host engine may create containers, mount host paths
 visible to the engine, join networks, or otherwise bypass narrower controls.
 Spacesuit therefore reports raw access as expanded authority.
 
+In a managed SSH session, `docker ps` and `docker compose ls` use the same
+engine as direct container commands. With the configuration above they use
+the host engine. When a private engine is enabled, it is the default in both
+places. Spacesuit supplies `DOCKER_HOST` when the SSH session starts.
+After upgrading an older installation, the next managed environment start
+updates its SSH listener. Open a fresh SSH session to pick up the setting.
+
 With host deny, no host-engine mount, environment variable, or endpoint is
 placed in the environment. Denial and private-engine availability remain
 independent facts.

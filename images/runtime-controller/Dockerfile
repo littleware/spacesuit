@@ -1,28 +1,31 @@
 # syntax=docker/dockerfile:1.7
 
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:94ec8c23c45c7aad22b6ab400dc7e1b46dd36f4c71d6c7a3976c8ad4e36ca266 AS runtime-base-input
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763 AS runtime-base-input
 
-FROM rust:1.94-bookworm AS build
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS build
 
-RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+ADD --checksum=sha256:f2309e4e7cd6fbb25c4c8d68e69c728936dec58a0cb7940dcb382d5be32aa52b https://static.crates.io/crates/cargo-about/cargo-about-0.9.3.crate /tmp/cargo-about.crate
+COPY release/cargo-about/Cargo.lock /tmp/cargo-about/Cargo.lock
+RUN tar xzf /tmp/cargo-about.crate --strip-components=1 -C /tmp/cargo-about --exclude=cargo-about-0.9.3/Cargo.lock \
+    && CARGO_BUILD_JOBS=4 cargo install --path /tmp/cargo-about --locked --features cli
 
 COPY --from=runtime-base-input /lib/apk/db/installed /notices/os/installed.apk.txt
 COPY release/os-package-sources.json /notices/os/SOURCE.json
 RUN chmod 0444 /notices/os/*
 
 # Preserve the original Docker CLI vendor attributions and matching Go license.
-ADD --checksum=sha256:d08ef380e79f2531f53193127a7731d546fde461cf84ca797065cf13e82c8594 https://codeload.github.com/docker/cli/tar.gz/f415da838bed6a0e12ca6cb86ba198fdac6beb9c /tmp/docker-cli-source.tar.gz
-ADD --checksum=sha256:911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad https://raw.githubusercontent.com/golang/go/go1.26.9/LICENSE /notices/docker-cli/go/LICENSE
+ADD --checksum=sha256:2e474a9b07810b0505655b87c5bf405525a1a3ecbc95b56301a83504fdca578d https://codeload.github.com/docker/cli/tar.gz/57d3ebd50e85d419aea23dcbab0d012e0863e930 /tmp/docker-cli-source.tar.gz
+ADD --checksum=sha256:911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad https://raw.githubusercontent.com/golang/go/go1.27.5/LICENSE /notices/docker-cli/go/LICENSE
 RUN install -d -m 0755 /tmp/docker-cli-source \
     && tar -xzf /tmp/docker-cli-source.tar.gz -C /tmp/docker-cli-source --strip-components=1 \
     && cd /tmp/docker-cli-source \
     && find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' \) \
-        -exec cp --parents '{}' /notices/docker-cli/ \; \
+        -exec sh -ec 'for file do install -D -m 0444 "$file" "/notices/docker-cli/$file"; done' sh '{}' + \
     && cp vendor.mod vendor.sum vendor/modules.txt /notices/docker-cli/ \
     && printf '%s\n' \
-        'Docker CLI 29.9.0; commit f415da838bed6a0e12ca6cb86ba198fdac6beb9c; Go 1.26.9.' \
-        'Source: https://github.com/docker/cli/tree/f415da838bed6a0e12ca6cb86ba198fdac6beb9c' \
-        'Go source: https://github.com/golang/go/tree/go1.26.9' \
+        'Docker CLI 29.10.2; commit 57d3ebd50e85d419aea23dcbab0d012e0863e930; Go 1.27.5.' \
+        'Source: https://github.com/docker/cli/tree/57d3ebd50e85d419aea23dcbab0d012e0863e930' \
+        'Go source: https://github.com/golang/go/tree/go1.27.5' \
         'Original source/vendor notices are preserved. vendor.mod, vendor.sum and modules.txt describe a vendor superset; not every module is linked into the CLI.' \
         > /notices/docker-cli/SOURCE.txt \
     && find /notices/docker-cli -type d -exec chmod 0755 '{}' + \
@@ -52,14 +55,14 @@ RUN --mount=type=cache,id=spacesuit-runtime-controller-target,target=/src/target
     && install -D target/release/spacesuit-codex-image-builder /build-output/spacesuit-codex-image-builder
 RUN install -d -m 0700 /state
 
-FROM docker.io/library/docker:29.9.0-cli@sha256:1a4c7cb63513f349bdad01fcc6e0f3f2f67d37b9da86f14dc0d4a0942eecda00 AS docker-cli
+FROM docker.io/library/docker:29.10.2-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker-cli
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS network-tools
+FROM cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS network-tools
 RUN apk upgrade --no-cache \
     && apk add --no-cache nftables=1.1.7-r0 iproute2=7.2.0-r0 libcap-utils=2.78-r4 \
     && test "$(nft --version)" = 'nftables v1.1.7 (Commodore Bullmoose #8)'
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
-RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
+RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 FROM network-tools AS network-engine
 COPY --from=build /build-output/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
@@ -89,6 +92,8 @@ LABEL org.opencontainers.image.title="Spacesuit Codex Image Builder"
 ENTRYPOINT ["/usr/local/bin/spacesuit-codex-image-builder"]
 
 FROM runtime-base AS runtime
+COPY --chmod=0400 <<EOF /run/spacesuit-auth-source
+EOF
 COPY --from=build --chmod=0700 /state /var/lib/spacesuit/runtime-controller
 COPY --from=build /build-output/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
 LABEL org.opencontainers.image.title="Spacesuit Runtime Controller"

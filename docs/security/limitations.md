@@ -107,7 +107,7 @@ honest denial claim.
 ## Unsupported environments
 
 A platform, runtime version, architecture, target, CNI, path mechanism, or
-capability outside the published compatibility manifest is not covered.
+capability outside the qualified combinations in the [platform matrix](../reference/platform-matrix.md) is not covered.
 Spacesuit rejects an exact request it cannot enforce and verify rather than
 silently approximating it.
 

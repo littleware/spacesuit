@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-18'
-version: 12.0.0
+updated: '2026-12-14'
+version: 14.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '11.x'
+breaking_change_from: '13.x'
 deprecation_date: null
 ---
 
@@ -30,6 +30,11 @@ deprecation_date: null
   accepted projection plan.
 
 ## Contract definition
+
+The optional public `authentication.codex.follow_symlink` grants live
+read-only access to the file addressed by the configured auth filename.
+It expands to `followSymlink: true` on that authentication declaration.
+Omission retains the existing source-link policy and plan representation.
 
 This is an in-process typed-data boundary, not an RPC protocol. The compact
 public schema contains project settings only. Private expansion publishes
@@ -133,7 +138,8 @@ authority; preparation equality never substitutes for current runtime observatio
 `authentication.codex` accepts `host` or an object with optional `file` and
 `mode: live|copy`. Omitted file selects the official host auth file; omitted mode
 is `live`. Existing authentication enable/disable selection is unchanged.
-Live grants read/write access to that exact file only; copy uses the one-way
+For live mode, optional `access: read-only|read-write` defaults to read-only.
+Only an explicit read-write setting grants writes to the exact file. Copy uses the one-way
 owned snapshot. Internal normalization records mode and the corresponding
 direction explicitly. Secret bytes stay outside redacted plans/fingerprints.
 Remote registration retains prepared configuration rather than a path to reread
@@ -226,6 +232,12 @@ on an absent native host. Running environments keep their applied inputs.
   `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`.
   Compilation fills each missing key independently, including when enclosing
   optional objects are omitted; explicit values override these defaults.
+  The optional boolean `agents.codex.github_connector` selects the GitHub
+  app in the environment. It overrides the upstream per-app `enabled`
+  boolean when supplied. If neither is set, emit true at
+  `apps.connector_76869538009648d5b282a4bb21c3d157.enabled` in the Codex
+  configuration. Preserve all other app and tool settings. This controls
+  availability only. It neither selects a login nor provisions credentials.
   The outer environment remains the authority boundary. Model and effort values
   must be present in the pinned app-server's live supported model/config data.
   `agents.codex.auto_update` is an optional boolean defaulting true; explicit
@@ -478,6 +490,15 @@ fields remain errors.
 - `SPEC-RADIO-004-AGENT-COLLABORATION`
 
 ## Migration guidance
+
+Version 14 makes the enabled GitHub connector default explicit for schema 1
+projects and includes the effective choice in saved input comparisons.
+CLI, registration and runtime readers must support the new field before use.
+Reapply the project to refresh saved inputs. Connect a GitHub login in Codex
+and grant the app access on each repository owner. For CLI-only projects,
+set `agents.codex.github_connector: false` or keep a native GitHub app
+opt-out and authenticate `gh` independently. Git transport is unchanged.
+The existing projection consumers need no new wire fields or credentials.
 
 Version 10 adds public `agents.codex.personal_instructions` (private
 `codex.personalInstructions`), default true. Update strict configuration consumers

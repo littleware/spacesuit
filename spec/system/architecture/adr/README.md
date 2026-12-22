@@ -13,7 +13,7 @@ before G0 authorizes implementation.
 | [ADR-006](ADR-006.md) | Active | Keep workspace acquisition, copied inputs, generated inputs, environment data, and read-only/read-write live host views distinct. |
 | [ADR-007](ADR-007.md) | Active | Defer recursive Spacesuit-managed environments and reusable pools while retaining subagents, subordinate workloads, and independent concurrency. |
 | [ADR-008](ADR-008.md) | Active | Acquire workspaces as independent remote clones or empty local-only Git repositories, never host-checkout imports. |
-| [ADR-009](ADR-009.md) | Active | Share only the selected Codex authentication file, live read/write by default or as an explicit one-way copy. |
+| [ADR-009](ADR-009.md) | Active | Share only the selected Codex authentication file, live read-only by default, with explicit read-write access or as an explicit one-way copy. |
 | [ADR-010](ADR-010.md) | Active | Make verified image metadata authoritative for Codex and use the behavior-compatible installed native client. |
 | [ADR-011](ADR-011.md) | Active | Keep Docker Sandboxes outside v1 as an owner-activated, post-G1 VM-backed backend candidate. |
 | [ADR-012](ADR-012.md) | Active | Make environments persistent by default with independently named durability scopes and bounded zero-loss guarantees. |

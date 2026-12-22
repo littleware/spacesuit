@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-12-05'
+updated: '2026-12-21'
 implements:
 - FR-PLATFORM-001-SCOPE
 - FR-PLATFORM-002-PLATFORM
@@ -86,27 +86,25 @@ The README uses this order and purpose:
    and supported-platform badges, one short benefit-led paragraph that says
    "coding agents", names the official Codex clients, Slack, and VS Code, says
    that agents can share one environment's state or each get a fresh one and
-   can ask each other questions in Slack, and links to the documentation index
-   and the project site, `spacesuit.dev`, and one launch transcript captured
-   from a real `spacesuit launch` run.
+   can ask each other questions in Slack on supported Codex versions, and
+   links to the documentation index and the project site, `spacesuit.dev`,
+   and one launch transcript captured from a real `spacesuit launch` run.
 2. **What Spacesuit does:** concise user benefits, led by picking up the same
    work anywhere: the official Codex clients, the owner's phone through Codex
    Remote, and Slack, which notifies the owner when an agent needs an answer or
    an approval, without a public endpoint, VPN, port forwarding, or Spacesuit
-   cloud service. The other benefits are the choice between another task in
-   the same environment, which sees its uncommitted changes and running
-   services, and a fresh environment that starts from the project's selected
-   source without another agent's uncommitted work, together with one
-   workspace shared by the agent and the developer through VS Code; an
-   environment-private Docker engine on Docker Desktop for building and running
-   containers, shared by the tasks in its environment; optional
-   agent collaboration over Slack, including between separate environments,
-   in which agents agree on an interface and implement it in their own
-   workspaces; a
-   workstation built for the project, carrying the owner's personal Codex
-   instructions from local launch or reconnect and selected skills; owner-set
-   outside access; and cleanup by
-   removing the environment.
+   cloud service. The other benefits cover the following choices.
+   - Tasks in one environment share writable files and running services.
+     A fresh environment starts from the project's selected source. The
+     developer can open either workspace in VS Code.
+   - On Docker Desktop, tasks in one environment can share an optional
+     private Docker engine. Native Fresh launches from Slack require it off.
+   - On a compatible Codex runtime, agents can agree on an interface in a
+     Slack discussion and implement it in separate workspaces. The README
+     names the version supported by the collaboration guide.
+   - The project defines its tools and selected skills. Local launch and
+     reconnect copy personal Codex instructions by default.
+   - The owner controls outside access and removes the environment to clean up.
 3. **What carries across interfaces:** the same workspace; the same Codex
    thread, never rebuilt from Slack history or replayed prompts and without a
    promise of simultaneous connections; and the requirement that the computer

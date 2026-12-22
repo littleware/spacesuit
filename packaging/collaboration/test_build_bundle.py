@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -35,6 +36,56 @@ def bundle_fixture():
 
 
 class BundleVerification(unittest.TestCase):
+    def test_dual_build_uses_distinct_pinned_linux_manifests(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(build_bundle.subprocess, "run") as run:
+            root = Path(directory)
+            (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.100.1"\n')
+            for platform in ("amd64", "arm64"):
+                build_bundle.build_target(root, platform)
+            with self.assertRaises(ValueError):
+                build_bundle.build_target(root, "unknown")
+            self.assertEqual(run.call_count, 2)
+            images = set()
+            for platform, call in zip(("amd64", "arm64"), run.call_args_list):
+                command = call.args[0]
+                self.assertEqual(command[command.index("--platform") + 1], f"linux/{platform}")
+                image = command[command.index("cargo") - 1]
+                self.assertRegex(image, r"^rust:1\.100\.1-alpine@sha256:[0-9a-f]{64}$")
+                self.assertEqual(image.split("@")[1], build_bundle.RUST_BUILDER_DIGESTS[platform])
+                images.add(image)
+            self.assertEqual(len(images), 2)
+
+    def test_size_limit_covers_the_complete_encoded_bundle(self):
+        bundle = bundle_fixture()
+        verify_bundle(bundle, "0.1.0")
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            build_bundle.write_bundle(bundle, root / "reference")
+            size = (root / "reference").stat().st_size
+            with patch.object(build_bundle, "BUNDLE_LIMIT", size):
+                build_bundle.write_bundle(bundle, root / "at-limit")
+            with patch.object(build_bundle, "BUNDLE_LIMIT", size - 1):
+                with self.assertRaises(ValueError):
+                    build_bundle.write_bundle(bundle, root / "oversized")
+                self.assertFalse((root / "oversized").exists())
+
+    def test_trusted_binding_covers_revision_and_exact_bundle_bytes(self):
+        payload = json.dumps(bundle_fixture()).encode()
+        with patch.object(build_bundle.subprocess, "check_output") as revision, patch.dict(os.environ, clear=True):
+            revision.return_value = b"a" * 40
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+            os.environ["SPACESUIT_COLLABORATION_BINDING"] = build_bundle.source_binding(Path("."), payload)
+            build_bundle.require_binding(Path("."), payload)
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload + b" ")
+            revision.return_value = b"b" * 40
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+            revision.return_value = b"a" * 64
+            with self.assertRaises(ValueError):
+                build_bundle.require_binding(Path("."), payload)
+
     def test_both_exact_static_targets_are_accepted(self):
         verify_bundle(bundle_fixture(), "0.1.0")
 
@@ -81,7 +132,7 @@ class BundleVerification(unittest.TestCase):
                 script.parent.mkdir(parents=True)
                 (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
                 (root / "Cargo.lock").write_text("")
-                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.94.1"\n')
+                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.100.1"\n')
                 expected = bundle_fixture()
                 for architecture, platform, _ in TARGETS:
                     release = root / "target/collaboration" / platform / "release"
@@ -98,6 +149,8 @@ class BundleVerification(unittest.TestCase):
                     (arm / "spacesuit-collaborate").unlink()
                 output = root / "bundle.json"
                 with (
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "job-output")}),
+                    patch.object(build_bundle.subprocess, "check_output", return_value=b"a"*64),
                     patch.object(build_bundle, "__file__", str(script)),
                     patch.object(sys, "argv", ["build_bundle", "--output", str(output), "--assemble-only"]),
                     patch.object(build_bundle, "build_target", side_effect=AssertionError("assembly must not build")),
@@ -106,6 +159,8 @@ class BundleVerification(unittest.TestCase):
                     if case == "valid":
                         build_bundle.main()
                         self.assertEqual(json.loads(output.read_bytes()), expected)
+                        binding = build_bundle.source_binding(root, output.read_bytes())
+                        self.assertEqual((root / "job-output").read_text().strip(), f"binding={binding}")
                     else:
                         with self.assertRaises((ValueError, FileNotFoundError)):
                             build_bundle.main()

@@ -8,6 +8,7 @@ const DEFAULT_CPU_MILLI: u64 = 2_000;
 const DEFAULT_MEMORY_BYTES: u64 = 4_294_967_296;
 const DEFAULT_PROCESS_LIMIT: u64 = 1_024;
 const DEFAULT_STORAGE_BYTES: u64 = 21_474_836_480;
+pub(super) const GITHUB_APP_ID: &str = "connector_76869538009648d5b282a4bb21c3d157";
 
 pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, ConfigurationError> {
     let project_id = text(value, "/project/name")?;
@@ -118,6 +119,21 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
         .entry("default_mode_request_user_input")
         .or_insert_with(|| json!(true));
 
+    // Keep Codex's connector available unless the project opts out.
+    let apps = object_member(root, "apps", "/agents/codex/configuration/apps")?;
+    let github_path = format!("/agents/codex/configuration/apps/{GITHUB_APP_ID}");
+    let github = object_member(apps, GITHUB_APP_ID, &github_path)?;
+    let enabled = github.entry("enabled").or_insert(Value::Bool(true));
+    if !enabled.is_boolean() {
+        return Err(ConfigurationError::schema(
+            format!("{github_path}/enabled"),
+            "GitHub connector enabled must be a boolean",
+        ));
+    }
+    if let Some(selected) = optional_bool(value, "/agents/codex/github_connector") {
+        *enabled = Value::Bool(selected);
+    }
+
     for (source, target) in [
         ("/agents/codex/model", "model"),
         ("/agents/codex/reasoning_effort", "model_reasoning_effort"),
@@ -168,7 +184,7 @@ fn object_member<'a>(
         .ok_or_else(|| {
             ConfigurationError::schema(
                 pointer,
-                format!("typed Codex settings require configuration.{name} to be an object"),
+                format!("typed Codex settings require {name} to be an object"),
             )
         })
 }
@@ -536,6 +552,7 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
 
     if let Some(codex) = value.pointer("/authentication/codex") {
         let mode = codex.get("mode").and_then(Value::as_str).unwrap_or("live");
+        let writable = codex.get("access").and_then(Value::as_str) == Some("read-write");
         let source = if let Some(file) = codex.get("file").and_then(Value::as_str) {
             json!({
                 "kind": "official-codex-auth-file",
@@ -544,7 +561,7 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
         } else {
             json!({"kind": "official-codex-home"})
         };
-        authentication.push(json!({
+        let mut entry = json!({
             "id": "codex-owner",
             "mode": mode,
             "source": source,
@@ -552,9 +569,13 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
                 "kind": "codex-authentication-file",
                 "consumer": "official-codex",
                 "permissions": "0600",
-                "direction": if mode == "live" { "bidirectional" } else { "host-to-environment" }
+                "direction": if writable { "bidirectional" } else { "host-to-environment" }
             }
-        }));
+        });
+        if codex.get("follow_symlink") == Some(&Value::Bool(true)) {
+            entry["followSymlink"] = Value::Bool(true);
+        }
+        authentication.push(entry);
     }
 
     if let Some(hosts) = value
@@ -1263,7 +1284,7 @@ radio:
     fn personal_instructions() {
         // TC-ACC-PROJECTIONS-001: public default and opt-out reach exact copy claims.
         for setting in [None, Some(true), Some(false)] {
-            let mut value: serde_json::Value = serde_yaml_ng::from_str(MINIMAL_PROJECT).unwrap();
+            let mut value: serde_json::Value = yaml_serde::from_str(MINIMAL_PROJECT).unwrap();
             if let Some(setting) = setting {
                 value["agents"]["codex"]["personal_instructions"] = setting.into();
             }
@@ -1277,11 +1298,31 @@ radio:
     }
 
     #[test]
-    fn checked_project_example_stays_schema_valid() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.devcontainer/spacesuit.example.yaml");
-        let bytes = fs::read(path).unwrap();
-        ConfigurationDocument::from_yaml_bytes(&bytes).unwrap();
+    fn project_examples_enable_github_connector_without_a_cli_token() {
+        for example in [
+            ".devcontainer/spacesuit.example.yaml",
+            "docs/examples/spacesuit.minimal.yaml",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(example);
+            let document =
+                ConfigurationDocument::from_yaml_bytes(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(document.github_connector_enabled(), Some(true), "{example}");
+            let secrets = document
+                .resolved_value()
+                .pointer("/capabilities/credentials/secrets/items")
+                .and_then(serde_json::Value::as_array);
+            assert!(
+                secrets.is_none_or(|items| items.iter().all(|secret| {
+                    secret
+                        .pointer("/target/name")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("GH_TOKEN")
+                })),
+                "{example}"
+            );
+        }
     }
 
     #[test]
@@ -1453,7 +1494,7 @@ workspace:
             enabled.configuration_digest(),
             default.configuration_digest()
         );
-        let value: serde_json::Value = serde_yaml_ng::from_str(&source).unwrap();
+        let value: serde_json::Value = yaml_serde::from_str(&source).unwrap();
         let mut disabled = value.clone();
         disabled["radio"]["enabled"] = serde_json::json!(false);
         disabled["radio"].as_object_mut().unwrap().remove("slack");
@@ -1534,9 +1575,9 @@ container:
         assert_eq!(document.project_id(), "compose-build");
     }
 
-    /// TC-CON-CONFIGURATION-POLICY-001: omitted project settings use YOLO defaults.
+    /// TC-CON-CONFIGURATION-POLICY-001: omitted project settings use Codex defaults.
     #[test]
-    fn codex_permission_defaults_apply_through_optional_project_objects() {
+    fn codex_defaults_apply_through_optional_project_objects() {
         for agents in [
             "",
             "agents: {}",
@@ -1552,6 +1593,11 @@ container:
 
             assert_eq!(configuration["approval_policy"], "never", "{agents}");
             assert_eq!(
+                configuration["apps"][super::GITHUB_APP_ID]["enabled"],
+                true,
+                "{agents}"
+            );
+            assert_eq!(
                 configuration["sandbox_mode"], "danger-full-access",
                 "{agents}"
             );
@@ -1559,6 +1605,95 @@ container:
                 configuration["features"]["default_mode_request_user_input"],
                 true
             );
+        }
+    }
+
+    /// TC-CON-CONFIGURATION-POLICY-001: the typed choice overrides only GitHub's enabled flag.
+    #[test]
+    fn github_connector_preserves_explicit_app_and_tool_settings() {
+        use serde_json::json;
+
+        for (typed, raw, expected) in [
+            (None, None, true),
+            (None, Some(true), true),
+            (None, Some(false), false),
+            (Some(false), Some(true), false),
+            (Some(true), Some(false), true),
+        ] {
+            let mut apps = json!({
+                "_default": {"enabled": true},
+                "other": {"enabled": false},
+                (super::GITHUB_APP_ID): {"tools": {"example": {"enabled": false}}}
+            });
+            if let Some(enabled) = raw {
+                apps[super::GITHUB_APP_ID]["enabled"] = json!(enabled);
+            }
+            let mut source = json!({"agents": {"codex": {"configuration": {"apps": apps}}}});
+            if let Some(enabled) = typed {
+                source["agents"]["codex"]["github_connector"] = json!(enabled);
+            }
+            let expanded = super::expand_codex_configuration(&source).unwrap();
+            apps[super::GITHUB_APP_ID]["enabled"] = json!(expected);
+            assert_eq!(expanded["apps"], apps);
+        }
+    }
+
+    /// TC-CON-CONFIGURATION-POLICY-001: verify the actual Codex setting in the managed file.
+    #[test]
+    fn github_connector_choice_reaches_codex_toml() {
+        use crate::projections::{
+            compile_projection_manifest, prepare_projection_set, projection_target_claims,
+        };
+
+        for (setting, expected) in [
+            ("", true),
+            ("github_connector: false", false),
+            ("github_connector: true", true),
+        ] {
+            let source = format!(
+                "schema_version: '1'\nproject: {{name: github}}\nworkspace: {{mode: local-only}}\n\
+                 agents:\n  codex:\n    personal_instructions: false\n    {setting}\n"
+            );
+            let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+            let claims = projection_target_claims(&document).unwrap();
+            let plan = super::super::compile_test_plan_with_claims(&document, &claims);
+            let manifest = compile_projection_manifest(&document, &plan).unwrap();
+            let prepared =
+                prepare_projection_set(manifest, &std::env::current_dir().unwrap()).unwrap();
+            let file = prepared
+                .files
+                .iter()
+                .find(|file| file.target_path().ends_with("/.codex/config.toml"))
+                .unwrap();
+            file.content.expose(|bytes| {
+                let toml = std::str::from_utf8(bytes).unwrap();
+                assert!(toml.contains(&format!(
+                    "[apps.connector_76869538009648d5b282a4bb21c3d157]\nenabled = {expected}\n"
+                )));
+            });
+        }
+    }
+
+    /// TC-CON-CONFIGURATION-POLICY-001: reject malformed controls before provider access.
+    #[test]
+    fn github_connector_rejects_invalid_selections() {
+        use serde_json::json;
+
+        for codex in [
+            json!({"github_connector": "true"}),
+            json!({"configuration": {"apps": false}}),
+            json!({"configuration": {"apps": {(super::GITHUB_APP_ID): false}}}),
+            json!({"configuration": {"apps": {(super::GITHUB_APP_ID): {"enabled": 1}}}}),
+        ] {
+            let source = json!({
+                "schema_version": "1",
+                "project": {"name": "github"},
+                "workspace": {"mode": "local-only"},
+                "agents": {"codex": codex}
+            });
+            let err = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&source).unwrap())
+                .unwrap_err();
+            assert_eq!(err.code.as_str(), "CFG_SCHEMA_INVALID", "{codex}");
         }
     }
 
@@ -1888,7 +2023,10 @@ container:
             &configuration_path,
             &ProjectConfigurationOverrides {
                 overlay_path: Some(overlay_path),
-                assignments: vec!["container.resources.cpu_milli=3000".to_owned()],
+                assignments: vec![
+                    "container.resources.cpu_milli=3000".to_owned(),
+                    "agents.codex.github_connector=false".to_owned(),
+                ],
                 repository: Some("https://github.com/direct/project.git".to_owned()),
                 repository_ref: Some("tag:v2.0.0".to_owned()),
             },
@@ -1915,6 +2053,10 @@ container:
                 .pointer("/environment/runtime/resources/cpuMilli")
                 .and_then(serde_json::Value::as_u64),
             Some(3000)
+        );
+        assert_eq!(
+            document.codex_configuration().unwrap()["apps"][super::GITHUB_APP_ID]["enabled"],
+            false
         );
         fs::remove_dir_all(root).unwrap();
     }

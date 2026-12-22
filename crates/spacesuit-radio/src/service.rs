@@ -36,11 +36,16 @@ pub trait RadioProviderPort {
         &mut self,
         provider: &crate::ProviderIdentity,
     ) -> Result<crate::AcceptedProviderCapabilities, RadioError>;
+    fn history_cutover(&self, observed_at: &RadioTimestamp) -> Result<RadioTimestamp, RadioError> {
+        Ok(observed_at.clone())
+    }
+
     fn reconcile(
         &mut self,
         _binding: &crate::ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         _observed_at: RadioTimestamp,
+        _until: &RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
         Ok(ProviderReconciliation::Complete {
             items: Vec::new(),
@@ -90,6 +95,7 @@ pub struct RadioService<D, P> {
     controller: RadioController<D>,
     provider: P,
     catching_up: bool,
+    requested_until: Option<RadioTimestamp>,
     history_retry: Option<(std::time::Instant, RadioErrorCode)>,
 }
 
@@ -101,6 +107,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             controller,
             provider,
             catching_up: false,
+            requested_until: None,
             history_retry: None,
         })
     }
@@ -140,6 +147,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             &[ProviderOutboundEnvelope],
         ) -> Result<(), RadioError>,
     {
+        self.begin_catch_up(&observed_at)?;
         self.controller.reconcile_ingress(&observed_at)?;
         self.controller.recover_uncertain_forks(&observed_at)?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
@@ -153,14 +161,32 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         }
         self.controller.compact_conversation()?;
         self.controller.compact_input_receipts()?;
-        self.begin_catch_up();
         Ok(presentations)
     }
 
-    pub(crate) fn begin_catch_up(&mut self) {
+    pub(crate) fn begin_catch_up(
+        &mut self,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let until = self.provider.history_cutover(observed_at)?;
+        self.require_history_through(until)?;
+
         self.provider.reset_history_walk();
-        self.catching_up = true;
         self.history_retry = None;
+        Ok(())
+    }
+
+    fn require_history_through(&mut self, until: RadioTimestamp) -> Result<(), RadioError> {
+        self.controller.start_history_interval(until.clone())?;
+        if self
+            .requested_until
+            .as_ref()
+            .is_none_or(|old| old.instant() < until.instant())
+        {
+            self.requested_until = Some(until);
+        }
+        self.catching_up = true;
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -203,28 +229,41 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         }
         let binding = self.controller.core().binding().provider_route();
         let watermark = self.controller.core().history_watermark().cloned();
-        let page = match self
-            .provider
-            .reconcile(&binding, watermark.as_ref(), observed_at.clone())
-        {
-            Ok(page) => page,
-            Err(error) if error.retryable || error.code == RadioErrorCode::ProviderUnauthorized => {
-                let default_delay = if error.code == RadioErrorCode::ProviderUnauthorized {
-                    60
-                } else {
-                    1
-                };
-                self.history_retry = Some((
-                    std::time::Instant::now()
-                        + std::time::Duration::from_secs(
-                            error.retry_after_seconds().unwrap_or(default_delay).max(1),
-                        ),
-                    error.code,
-                ));
-                return Ok(0);
-            }
-            Err(error) => return Err(error),
-        };
+        let until = self
+            .controller
+            .core()
+            .history_until
+            .as_ref()
+            .expect("active history interval has a cutoff")
+            .clone();
+        let page =
+            match self
+                .provider
+                .reconcile(&binding, watermark.as_ref(), observed_at.clone(), &until)
+            {
+                Ok(page) => page,
+                Err(error)
+                    if error.retryable || error.code == RadioErrorCode::ProviderUnauthorized =>
+                {
+                    let default_delay = if error.code == RadioErrorCode::ProviderUnauthorized {
+                        60
+                    } else {
+                        1
+                    };
+                    self.history_retry = Some((
+                        std::time::Instant::now()
+                            + std::time::Duration::from_secs(
+                                error
+                                    .retry_after_seconds()
+                                    .unwrap_or(default_delay)
+                                    .clamp(1, 3600),
+                            ),
+                        error.code,
+                    ));
+                    return Ok(0);
+                }
+                Err(error) => return Err(error),
+            };
         self.history_retry = None;
         let more = matches!(page, ProviderReconciliation::More { .. });
         let mut presentations = 0;
@@ -311,9 +350,19 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                         self.controller.advance_history_watermark(boundary)?;
                     }
                 } else {
-                    self.controller
-                        .complete_history_reconciliation(watermark, observed_at)?;
-                    self.catching_up = false;
+                    let next = self
+                        .requested_until
+                        .as_ref()
+                        .filter(|end| end.instant() > until.instant())
+                        .cloned();
+                    self.controller.finish_history_interval(
+                        watermark,
+                        observed_at,
+                        next.clone(),
+                    )?;
+                    self.catching_up = next.is_some();
+                    self.requested_until = next;
+                    self.provider.reset_history_walk();
                 }
             }
         }
@@ -414,13 +463,19 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         // ordinary live reply until we recover it and redelivers unacknowledged events.
         let history_needs_slot =
             self.controller.core().waiting_work_count() >= crate::MAX_QUEUED_JOBS - 1;
-        let recoverable = match &poll {
-            ProviderPoll::Delivery(input) => input.action_source == ActionSource::OrdinaryMessage,
-            ProviderPoll::AttachmentIntent(_) => true,
-            _ => false,
-        };
-        if history_needs_slot && recoverable && !self.catching_up {
-            self.begin_catch_up();
+        if history_needs_slot {
+            let deferred = match &poll {
+                ProviderPoll::Delivery(input)
+                    if input.action_source == ActionSource::OrdinaryMessage =>
+                {
+                    Some(&input.provider_timestamp)
+                }
+                ProviderPoll::AttachmentIntent(input) => Some(&input.provider_timestamp),
+                _ => None,
+            };
+            if let Some(stamp) = deferred {
+                self.require_history_through(stamp.clone())?;
+            }
         }
         match poll {
             ProviderPoll::Delivery(ref envelope)
@@ -739,10 +794,18 @@ mod tests {
             _binding: &crate::ProviderRoute,
             watermark: Option<&ProviderWatermark>,
             _observed_at: RadioTimestamp,
+            _until: &RadioTimestamp,
         ) -> Result<ProviderReconciliation, RadioError> {
             #[cfg(unix)]
             if let Some((slack, walk)) = &mut self.slack_history {
-                return slack.reconcile_history_page(_binding, watermark, _observed_at, None, walk);
+                return slack.reconcile_history_page(
+                    _binding,
+                    watermark,
+                    _observed_at,
+                    _until,
+                    None,
+                    walk,
+                );
             }
             Ok(self.reconciliations.pop_front().unwrap_or_else(|| {
                 ProviderReconciliation::Complete {
@@ -1739,6 +1802,23 @@ mod tests {
                         .unwrap(),
                     ]);
                 }
+                if let DriverCommand::SteerTurn { target, .. } = &envelope.command {
+                    return Ok(vec![
+                        DriverEventEnvelope::new_thread(
+                            command,
+                            0,
+                            driver_route(),
+                            envelope.binding.thread_ref().unwrap().clone(),
+                            target.turn_generation,
+                            DriverEvent::ControlResult {
+                                target: target.clone(),
+                                state: crate::DriverControlState::Applied,
+                            },
+                            timestamp(),
+                        )
+                        .unwrap(),
+                    ]);
+                }
                 let mut events = AttachmentDriver.dispatch(envelope)?;
                 for n in 1..=9 {
                     let target =
@@ -1788,6 +1868,7 @@ mod tests {
         let state = || RadioStateStore::open(root.join("state")).unwrap();
         let spool = |create| EncryptedSpool::open(root.join("spool"), &key, create).unwrap();
         let stamp = |i: usize| format!("1700000000.{i:06}");
+        let cutoff = |n| crate::slack_transport::slack_timestamp(&id(&stamp(n))).unwrap();
         let mut binding = binding();
         binding.owner_user_id = id("U123");
         binding.conversation_id = id("C123");
@@ -1809,9 +1890,15 @@ mod tests {
             )
         };
         if child_root.is_some() {
-            let (connection, first_reads) =
-                crate::slack_transport::project_setup_test_connection((0..3).map(page).collect());
-            let controller = RadioController::create(
+            let (mut connection, first_reads) =
+                crate::slack_transport::project_setup_test_connection(
+                    (0..3)
+                        .map(page)
+                        .chain([("conversations.replies", json!({"test_http_429": 3}))])
+                        .collect(),
+                );
+            connection.use_reply_quota(root).unwrap();
+            let mut controller = RadioController::create(
                 RadioCore::new(binding.clone()),
                 state(),
                 spool(true),
@@ -1819,6 +1906,9 @@ mod tests {
                 QuestionDriver,
             )
             .unwrap();
+            controller
+                .advance_history_watermark(ProviderWatermark::new(id(&stamp(2)), cutoff(2)))
+                .unwrap();
             let mut provider = FakeProvider {
                 slack_history: Some((connection, Default::default())),
                 ..Default::default()
@@ -1833,9 +1923,17 @@ mod tests {
                 .push_back(ProviderPoll::Delivery(Box::new(live)));
             let mut service = RadioService::new(controller, provider).unwrap();
             service
-                .begin_recovery_with_pre_delivery(timestamp(), |_, _, _| Ok(()))
+                .begin_recovery_with_pre_delivery(cutoff(1395), |_, _, _| Ok(()))
                 .unwrap();
-            assert!(service.controller.core().history_watermark().is_none());
+            assert_eq!(
+                service
+                    .controller
+                    .core()
+                    .history_watermark()
+                    .unwrap()
+                    .message_id,
+                id(&stamp(2))
+            );
             service.step(timestamp()).unwrap();
             service.step(timestamp()).unwrap();
             service.step(timestamp()).unwrap();
@@ -1856,7 +1954,7 @@ mod tests {
                     .job(&id("job-live"))
                     .unwrap()
                     .state,
-                JobState::Queued
+                JobState::Authorized
             );
             assert_eq!(
                 service
@@ -1866,9 +1964,18 @@ mod tests {
                     .count(),
                 9
             );
+            let before_429 = jiff::Timestamp::now().as_millisecond();
+            service.step(timestamp()).unwrap();
+            assert!(matches!(
+                service.history_retry,
+                Some((_, RadioErrorCode::ProviderRateLimit))
+            ));
+            std::fs::write(root.join("before-429"), before_429.to_string()).unwrap();
             drop(service);
             let first = first_reads.join().unwrap();
-            assert_eq!(first.len(), 3);
+            assert_eq!(first.len(), 4);
+            assert!(first.iter().all(|r| r["latest"] == stamp(1395)));
+            assert_eq!(first.last().unwrap()["oldest"], stamp(599));
             return;
         }
         let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1888,15 +1995,56 @@ mod tests {
         let controller =
             RadioController::restore(state(), spool(false), root.join("staging"), QuestionDriver)
                 .unwrap();
-        let (connection, rest_reads) =
-            crate::slack_transport::project_setup_test_connection((3..7).map(page).collect());
+        // The second outage has a later cutoff. Do not widen the unfinished interval.
+        let tail = (
+            "conversations.replies",
+            json!({"ok":true,"messages":[
+                {"ts":stamp(1395), "thread_ts":stamp(1), "user":"U123", "text":"reply 1395","type":"message"},
+                {"ts":stamp(1396), "thread_ts":stamp(1), "user":"U999", "text":"later","type":"message"}
+            ]}),
+        );
+        let (mut connection, rest_reads) = crate::slack_transport::project_setup_test_connection(
+            (3..7).map(page).chain([tail]).collect(),
+        );
+        connection.use_reply_quota(root).unwrap();
+        let mut sibling = binding.provider_route();
+        sibling.provider_thread_id = id(&stamp(2));
+        let blocked = connection.reconcile_history_page(
+            &sibling,
+            None,
+            timestamp(),
+            &cutoff(1396),
+            None,
+            &mut Default::default(),
+        );
+        assert!(matches!(blocked, Err(e) if e.code == RadioErrorCode::ProviderRateLimit));
+        let (mut independent, independent_reads) =
+            crate::slack_transport::project_setup_test_connection(vec![(
+                "conversations.replies",
+                json!({
+                    "ok":true,"messages":[{"ts":stamp(2),"type":"message","user":"UBOT","bot_id":"B123","text":"root"}]
+                }),
+            )]);
+        // A different workspace retains its own reply budget.
+        independent.transport_for_test_quota(root, "T456", "A123");
+        independent
+            .reconcile_history_page(
+                &sibling,
+                None,
+                timestamp(),
+                &cutoff(1396),
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        assert_eq!(independent_reads.join().unwrap().len(), 1);
         let provider = FakeProvider {
             slack_history: Some((connection, Default::default())),
             ..Default::default()
         };
         let mut service = RadioService::new(controller, provider).unwrap();
         service
-            .begin_recovery_with_pre_delivery(timestamp(), |_, _, _| Ok(()))
+            .begin_recovery_with_pre_delivery(cutoff(1396), |_, _, _| Ok(()))
             .unwrap();
         let open: Vec<_> = service
             .controller
@@ -1951,11 +2099,33 @@ mod tests {
                 .state,
             JobState::Succeeded
         );
+        assert!(matches!(
+            service.history_retry,
+            Some((_, RadioErrorCode::ProviderRateLimit))
+        ));
+        let before: i64 = std::fs::read_to_string(root.join("before-429"))
+            .unwrap()
+            .parse()
+            .unwrap();
         while service.catching_up {
             service.step(timestamp()).unwrap();
+            if service
+                .controller
+                .core()
+                .history_watermark()
+                .unwrap()
+                .message_id
+                != id(&stamp(599))
+            {
+                assert!(jiff::Timestamp::now().as_millisecond() >= before + 3000);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let rest = rest_reads.join().unwrap();
-        assert_eq!(rest.len(), 4);
+        assert_eq!(rest.len(), 5);
+        assert!(rest[..4].iter().all(|r| r["latest"] == stamp(1395)));
+        assert_eq!(rest[4]["oldest"], stamp(1395));
+        assert_eq!(rest[4]["latest"], stamp(1396));
         assert_eq!(rest[0]["oldest"], stamp(599));
         assert!(rest[0].get("cursor").is_none());
         let ninth = OpaqueRef::new("open-question-number-9").unwrap();
@@ -1979,16 +2149,32 @@ mod tests {
         let core = service.controller.core();
         assert_eq!(
             core.history_watermark().unwrap().message_id,
-            id(&stamp(1395))
+            id(&stamp(1396))
         );
         assert!(!core.reconciliation_gap());
-        let queued = core
-            .queued_job_ids()
-            .map(|id| core.job(id).unwrap().message_id.as_str())
-            .collect::<Vec<_>>();
-        let mut expected = (2..=7).map(|i| stamp(2 + i * 199)).collect::<Vec<_>>();
+        let mut expected = (1..=7).map(|i| stamp(2 + i * 199)).collect::<Vec<_>>();
         expected.push("message-live".into());
-        assert_eq!(queued, expected);
+        let mut submissions: Vec<_> = core
+            .jobs_for_test()
+            .filter(|job| {
+                expected
+                    .iter()
+                    .any(|message| message == job.message_id.as_str())
+            })
+            .collect();
+        submissions.sort_by_key(|job| job.driver_sequence.unwrap());
+        assert_eq!(
+            submissions
+                .iter()
+                .map(|job| job.message_id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            submissions[1..]
+                .iter()
+                .all(|job| job.state == JobState::Succeeded)
+        );
     }
 
     #[test]

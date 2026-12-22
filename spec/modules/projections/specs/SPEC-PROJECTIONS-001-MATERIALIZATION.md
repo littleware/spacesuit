@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-12'
+updated: '2026-11-19'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -102,7 +102,7 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
 3. Materialize live views with exactly the selected read-only or read-write
    access. Prove write denial for read-only views; permit writes only through
    the selected read-write binding. No host-write denial is claimed for RW.
-   Selected Codex auth uses a dedicated live RW file binding by default or
+   Selected Codex auth uses a dedicated live read-only file binding by default, explicit read-write, or
    explicit one-way copy, as defined in IFC-PROJECTIONS-MATERIALIZATION-001.
 4. Generate explicit non-secret files and environment values from literal,
    explicitly named host, default-or-required, dotenv, structured-JSON, and
@@ -158,7 +158,11 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
    expected identity crosses the hook boundary only as lowercase UTF-8 hex.
    Do not emit `allow_managed_hooks_only`, a managed hook directory, lifecycle
    hooks, upstream `commit_attribution`, or `codex_git_commit`.
-6. Selected Codex authentication uses the exact live RW file binding by default.
+6. Selected Codex authentication uses the exact live read-only file binding by default.
+   With the explicit source-link option, preserve the configured filename,
+   reopen a single bounded regular file and publish a complete read-only
+   credential by name. Source and project authority both exclude siblings.
+   Explicitly selected read-write access permits environment writes to that file.
    Explicit copy mode captures only that selected file opaquely into restrictive
    owned secret storage. Missing/empty/unstable copy sources warn and retain a
    prior complete snapshot or none. An unsafe/unavailable live binding fails

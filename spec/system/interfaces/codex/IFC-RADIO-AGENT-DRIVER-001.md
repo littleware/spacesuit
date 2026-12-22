@@ -8,15 +8,19 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 11.0.0
+version: 12.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 10.x
+breaking_change_from: 11.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-AGENT-DRIVER-001: Radio normalized Codex app-server control and event stream
+
+## Version 12 Slack follow-up delivery
+
+Deploy the provider, Hub and driver together. Previously admitted Hub work retains its recorded disposition. New queue submissions use the native shared pending list.
 
 ## Version 11 asynchronous question events
 
@@ -90,7 +94,7 @@ are not members of this normalized contract.
 - INV-3: The current closed normalized command set is `start-turn`,
   `resume-turn`, `fork-thread`, `list-threads`, `read-thread`,
   `reconcile-thread`, `archive-thread`, `delete-thread`, `status`,
-  `list-models`, `set-model`, `set-effort`, `steer-turn`, `interrupt-turn`, inner
+  `list-models`, `set-model`, `set-effort`, `queue-message`, `steer-turn`, `interrupt-turn`, inner
   approval, and qualified request-user-input. A missing required upstream
   behavior fails visibly; it is never approximated through TUI scraping, prose
   parsing, inferred process control, private methods, or an SDK wrapper.
@@ -99,6 +103,9 @@ are not members of this normalized contract.
   ask for input, but the next ordinary message is a normal resume. A documented pending server request or a native active-turn assistant item
   with structured async questions may enter its respective signed answer path.
   Only a pending server request admits a JSON-RPC server-request response.
+A queue-message submits text with its stable client identity to the bound
+  thread through `thread/queue/add`. A queue-accepted event confirms custody
+  by the native shared list. Codex drives its subsequent disposition.
 - INV-5: Steer and interrupt name the exact active opaque turn and generation.
   Stale, absent, terminal, or unsupported targets return a closed result and
   cannot affect a later turn. Radio job cancellation either removes local

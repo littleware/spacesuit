@@ -1,0 +1,27 @@
+name: Pull request checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check documentation and release tooling
+        run: |
+          python3 -m venv "$RUNNER_TEMP/handbook"
+          "$RUNNER_TEMP/handbook/bin/python" -m pip install PyYAML==6.0.3 jsonschema==4.26.0
+          "$RUNNER_TEMP/handbook/bin/python" -B tests/test_public_content.py
+          python3 -B -m unittest discover -s release -p 'test_*.py'
+          python3 -B packaging/collaboration/test_build_bundle.py
+      - name: Check the Rust workspace
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features

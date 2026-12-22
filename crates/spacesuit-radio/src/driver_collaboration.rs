@@ -7,7 +7,6 @@ use spacesuit_collaboration_protocol::communication;
 pub(crate) use observation::*;
 
 #[cfg(any(unix, test))]
-#[path = "."]
 mod observation {
     use super::*;
     use serde::{Deserialize, Serialize};
@@ -26,6 +25,10 @@ mod observation {
     #[derive(Debug)]
     pub(crate) struct NativeContextLease(Arc<NativeContextBudget>);
     impl NativeContextBudget {
+        #[allow(
+            deprecated,
+            reason = "Atomic try_update is unstable on the Rust 1.94 minimum"
+        )]
         pub(crate) fn acquire(self: &Arc<Self>) -> Option<Arc<NativeContextLease>> {
             self.used
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {

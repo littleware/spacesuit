@@ -5,7 +5,7 @@ title: Configuration and resolved plan
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-12-14'
 spec_ref: spec/work-packages/002-configuration-and-resolved-plan/spec.md
 requirements_impacted:
 - FR-CONFIGURATION-POLICY-001-CONFIG
@@ -33,6 +33,19 @@ rollout_strategy: big-bang
 # Implementation plan: Configuration and resolved plan
 
 ## Summary of approach
+
+For the 2026-12-14 amendment, resolve the GitHub connector once alongside
+other typed Codex settings. Use the existing configuration projection across
+providers. No new process, store, dependency, credential lookup or network
+grant is needed. Version 14 of IFC-CONFIGURATION-POLICY-PLAN-001 makes the
+enabled default explicit and changes the input fingerprint. Keep explicit
+opt-outs and test that the compiler cannot accidentally
+enable other apps or overwrite their policies. Verify both settings through
+the projected TOML and check tool availability with Codex. Document the
+login and repository grants in the Git guide, configuration reference and
+examples. Keep Git authentication separate and CLI token delivery optional.
+Owners can opt out with the boolean. Remove that key before using an older
+strict reader.
 
 For the owner-directed 2026-09-10 correction, add the two existing Codex
 permission defaults during public-project expansion only when each key is
@@ -98,6 +111,12 @@ any accepted descriptor is a compile failure.
 - `.devcontainer/spacesuit.example.yaml`
 - `tests/fixtures/configuration/**`
 - `docs/reference/configuration.md`
+- For T007 only, the GitHub guidance in `docs/guides/auth-and-git.md`,
+  `docs/getting-started/first-project.md` and `docs/examples/spacesuit.minimal.yaml`,
+  plus the effective selection comparison and its test in
+  `crates/spacesuit-core/src/projections/current_inputs{,_tests}.rs`.
+  The existing private comparison includes effective settings. Bind only the
+  selected boolean, keeping mutable runtime content and credentials out.
 - `.github/workflows/quick-macos.yml`
 - `spec/reports/work-packages/WP-002/**`
 

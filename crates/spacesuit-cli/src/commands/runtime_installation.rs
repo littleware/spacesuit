@@ -62,7 +62,10 @@ impl AddCommand {
                 "SPACESUIT_RADIO_HUB_IMAGE",
                 "ghcr.io/littleware/spacesuit-radio-hub:latest",
             )?,
-            qualification_image: image("SPACESUIT_BASE_IMAGE", "ghcr.io/littleware/spacesuit:latest")?,
+            qualification_image: image(
+                "SPACESUIT_BASE_IMAGE",
+                "ghcr.io/littleware/spacesuit:latest",
+            )?,
         };
         let store = OperationsStore::for_current_user()?;
         let installation = installation::add(&store, request, |step| {

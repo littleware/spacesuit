@@ -107,7 +107,7 @@ impl FromStr for Digest {
             return Err(frame("digest is outside the protocol grammar"));
         }
         let mut bytes = [0_u8; 32];
-        for (index, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let text = std::str::from_utf8(pair).map_err(|_| frame("digest is not ASCII"))?;
             bytes[index] = u8::from_str_radix(text, 16)
                 .map_err(|_| frame("digest is outside the protocol grammar"))?;

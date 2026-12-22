@@ -25,7 +25,7 @@ The system SHALL pass the complete release outcome and negative-test corpus on e
 
 ### AC-1: Required matrix
 ```gherkin
-Given the release candidate compatibility manifest is frozen
+Given the release candidate test matrix and version windows are frozen
 When each platform-matrix required cell runs on real hardware or a real external target
 Then every required outcome passes with exact versions and no required skip
 ```
@@ -64,7 +64,7 @@ And neither native executable is launched through a WSL user-invocation chain
 ## Data requirements
 
 - Inputs: Frozen release candidate, exact platform matrix, host/runtime/target
-  compatibility manifest, required outcome and negative-test corpus, reference
+  supported version windows, required outcome and negative-test corpus, reference
   hardware declaration, real-cell runner identity, generated
   Bash/Zsh/PowerShell completion artifacts, native Windows PowerShell,
   `cmd.exe`, and Windows Terminal invocation fixtures, Finder-originated path

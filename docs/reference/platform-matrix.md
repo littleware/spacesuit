@@ -1,10 +1,9 @@
 # Platform matrix
 
-Each Spacesuit release publishes a signed compatibility manifest that binds
-the native Rust controller, observed official Codex client, image-owned runtime, environment
-image, runtime, schemas, and external targets to exact tested version windows.
-Shared code does not make two host/runtime combinations equivalent; every
-required row is qualified independently on real hardware.
+This matrix defines the combinations that require testing. Check the
+qualification results for the release you plan to use. A passing result
+covers the recorded host, runtime, image, Codex pair and external target.
+Each required row needs independent testing on real hardware.
 
 ## Native hosts and local runtimes
 
@@ -130,7 +129,7 @@ resources.
 
 ## Capability outcomes
 
-The compatibility manifest records exact requested, realized, and verified
+Qualification reports describe the requested, realized, and verified
 behavior per capability, the runtime mechanism, and residual authority. A host
 engine, privileged runtime, device, host namespace, public publication, or
 external administrator identity may be available while still being reported

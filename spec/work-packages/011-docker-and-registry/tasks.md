@@ -5,7 +5,7 @@ title: Docker authority private engine and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-12-14'
 plan_ref: spec/work-packages/011-docker-and-registry/plan.md
 ---
 
@@ -100,3 +100,19 @@ plan_ref: spec/work-packages/011-docker-and-registry/plan.md
   5. Run formatting, strict Clippy, the workspace suite and trusted validation; record concise results, merge the focused PR and consolidate the native Windows build. Physical Mac replay remains separate.
 - Definition of done:
   - Codex Workspace mode works with the approved bounded policy, preserves outer security controls, and does not break ordinary retained-container reconnects.
+
+### T006 - Preserve the selected Docker engine over SSH
+
+- Depends on: ["T001"]
+- Impacts:
+  - Requirements: ["FR-BACKEND-DOCKER-002-ENGINE"]
+  - Specs: ["SPEC-BACKEND-DOCKER-001-PROVIDER"]
+  - Interfaces: ["IFC-BACKEND-DOCKER-PROVIDER-001"]
+  - Tests: ["TC-ACC-BACKEND-DOCKER-001"]
+- Steps:
+  1. Validate the bounded amendment and apply the existing engine selection to SSH.
+  2. Cover the four host/private combinations and verify plain Docker commands
+     through authenticated SSH on a retained host-raw environment.
+  3. Run formatting, strict Clippy, workspace tests and trusted validation.
+- Definition of done:
+  - The selected Docker daemon answers plain CLI commands through SSH.

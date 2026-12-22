@@ -50,7 +50,7 @@ G9 names the automated release-pipeline audit, not a separate owner acceptance.
 
 ## Detailed behavior
 
-1. Freeze exact artifact revisions, compatibility manifest, required matrix
+1. Freeze exact artifact revisions, supported version windows, required matrix
    cells, reference fixtures, test IDs, and redaction rules before a gate run.
 2. Execute each gate's prerequisites and required real cells. A skip,
    unverifiable denial, missing platform, or reduced configuration fails.

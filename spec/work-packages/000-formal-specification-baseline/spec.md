@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-12-21'
 modules_touched:
 - platform
 - configuration-policy
@@ -195,25 +195,25 @@ And the public-content revision is reproducible from all declared files
 
 ## README sharing and collaboration amendment (2026-12-05)
 
-The owner asked the README to show why a developer would start Spacesuit, not
-only that it starts. The quick introduction says that agents can share one
-environment's state or each get a fresh one and can ask each other questions
-in Slack. The benefits follow picking up work anywhere with the choice between
-another task in the same environment and a fresh environment that starts from
-the project's selected source, and with collaboration in which agents agree on
-an interface and implement it in their own workspaces. A benefit next to that
-choice presents the environment-private Docker engine on Docker Desktop for
-building and running containers, shared by the tasks in its environment, and
-the architecture section names it as the alternative to broad host-engine
-access. The workstation benefit names the owner's personal Codex instructions,
-copied at local launch or reconnect, and selected skills. The amendment changes no runtime behavior,
-requirement, interface version, platform support, or gate verdict. A hosted
-offering stays out of the README until its acceptance evidence exists.
+The README explains when to share a writable workspace and running services
+and when to start fresh from the project's selected source. It gives an
+example of agents agreeing on an interface in Slack and implementing it
+in separate workspaces. It names the supported Codex version for that
+optional collaboration.
+
+On Docker Desktop, tasks can share an environment's private Docker engine
+with host access denied. The README distinguishes this choice from native
+Fresh launches in Slack, which require the private engine to be off. It
+also explains selected skills and the default handling of personal Codex
+instructions at local launch or reconnect. This amendment changes only
+documentation. A hosted offering stays out of the README until its
+acceptance evidence exists.
 
 ```gherkin
 Given the README and the existing workspace, collaboration, skills, and Docker engine pages
-When a reader reads the quick introduction and the benefits
+When a developer compares the examples in the introduction and benefits
 Then they can choose between sharing one environment and a fresh environment
+And they can identify the limits on private engines and Slack collaboration
 And each statement maps to a claim the README publishes
 And the public-content revision is reproducible from all declared files
 ```
@@ -440,8 +440,8 @@ implementation before the applicable gates pass.
   local-only workspace declaration; otherwise one validated credential-free
   origin plus an explicit ref, symbolic branch, or detached commit supplies
   the remote declaration. Project identity is derived by the frozen SHA-256
-  rule, and the image reference/digest comes only from the installed build's
-  verified signed compatibility manifest. Init performs no network, backend,
+  rule, and the default image reference comes from the installed
+  build's embedded template. Init performs no network, backend,
   environment, credential, or Codex-session access and returns a dedicated
   initialization result without an environment identity.
 - Codex authentication originates from the host Codex authentication file and

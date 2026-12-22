@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-12-20'
 modules_touched:
 - platform
 - configuration-policy
@@ -606,3 +606,18 @@ records automatic artifact/pipeline checks only. Use the owner's existing
 Apple membership and US individual Azure Artifact Signing identity. Account
 setup, credentials and visibility changes remain owner actions. The plan and
 TC-SEC-PLATFORM-009 define signed publication and failure/retry verification.
+
+## Codex workspace review for Spacesuit 0.1.0
+
+An explicit selection of `tags/rust-v0.179.0` permits the two reviewed HIGH
+matches in the official Codex workspace lock to remain visible as upstream
+risk during candidate assembly. This applies only to GHSA-3v94-mw7p-v465
+for hickory-proto 0.25.2 and GHSA-5j98-2g5x-46v6 for hickory-resolver 0.25.2,
+with the exact reviewed upstream commit, lock and both Linux package hashes.
+The workspace covers more than the distributed binaries. This decision does
+not establish which code they contain or whether either finding is reachable.
+
+All other selections and findings retain the existing blocking policy.
+Scanner failures and missing or invalid reports fail. Product, notice-tool,
+image and native artifact checks remain mandatory. An unresolved high or
+critical finding in any shipped artifact still blocks release.

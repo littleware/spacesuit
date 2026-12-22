@@ -8,15 +8,19 @@ module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-10-27'
-version: 12.0.0
+version: 13.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 11.x
+breaking_change_from: 12.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-PROVIDER-001: Radio messaging-provider adapter
+
+## Version 13 Slack follow-up delivery
+
+Deploy the provider, Hub and driver together. Previously admitted Hub work retains its recorded disposition. New queue submissions use the native shared pending list.
 
 ## Version 12 asynchronous question closure
 
@@ -125,7 +129,8 @@ foreign collision fails visibly. Provider message envelope versions are unchange
 - INV-4: Conversation work selects exactly one closed action: `message`,
   `status`, `new-thread`, `fork-thread`, `archive-thread`, `delete-thread`,
   `list-models`, `set-model`, `set-effort`, `steer`, `interrupt`, `cancel`,
-  `inner-approval-response`, or `request-user-input-response`. New-thread
+  `inner-approval-response`, or `request-user-input-response`. A text-command `message` with text alone selects explicit native queue
+  admission. An ordinary-message `message` selects default delivery. New-thread
   carries text, set-model carries modelId and set-effort carries effort.
   Resume and environment lifecycle use the separate Hub interaction family,
   because they must be resolved before an attached execution route exists.

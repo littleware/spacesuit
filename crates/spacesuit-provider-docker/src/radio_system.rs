@@ -1392,7 +1392,7 @@ mod tests {
 
     #[test]
     fn embedded_hub_compose_matches_the_shared_runtime_contract() {
-        let stack: serde_json::Value = serde_yaml_ng::from_slice(COMPOSE_BYTES).unwrap();
+        let stack: serde_json::Value = yaml_serde::from_slice(COMPOSE_BYTES).unwrap();
         let hub = stack
             .pointer("/services/radio-hub")
             .expect("embedded compose has the Radio Hub service");

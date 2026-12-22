@@ -5,7 +5,7 @@ title: Configuration and resolved plan
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-12-14'
 plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
 ---
 
@@ -114,3 +114,22 @@ plan_ref: spec/work-packages/002-configuration-and-resolved-plan/plan.md
 - Definition of done:
   - New project configurations resolve to YOLO defaults unless explicitly
     overridden, and the resolved values reach existing Codex materialization.
+
+### T007 - Enable the GitHub connector by default
+- Depends on: ["T006"]
+- Impacts:
+  - Requirements: ["FR-CONFIGURATION-POLICY-001-CONFIG"]
+  - Specs: ["SPEC-CONFIGURATION-POLICY-001-PLAN"]
+  - Interfaces: ["IFC-CONFIGURATION-POLICY-PLAN-001"]
+  - Tests: ["TC-CON-CONFIGURATION-POLICY-001"]
+- Steps:
+  1. Validate the owner-approved amendment and versioned contract.
+  2. Implement the optional boolean and its expansion. Test omission, both
+     choices, overrides, malformed inputs, preservation of adjacent settings
+     and refresh when only the compiled default changed.
+  3. Document account selection, repository grants, opt-out and migration.
+     Validate both examples without a CLI token. Run the package commands
+     and check the exported schema. Record the result.
+- Definition of done:
+  - The connector defaults on and explicit opt-outs reach Codex without
+    changing credentials or other app settings.

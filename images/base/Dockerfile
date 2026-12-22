@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS helper-builder
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS helper-builder
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -20,9 +20,12 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
         /src/commit-attribution-hook.rs \
         -o /spacesuit-codex-commit-attribution-hook
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS attribution-tools
+FROM rust:1.100.1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS attribution-tools
 
-RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+ADD --checksum=sha256:f2309e4e7cd6fbb25c4c8d68e69c728936dec58a0cb7940dcb382d5be32aa52b https://static.crates.io/crates/cargo-about/cargo-about-0.9.3.crate /tmp/cargo-about.crate
+COPY release/cargo-about/Cargo.lock /tmp/cargo-about/Cargo.lock
+RUN tar xzf /tmp/cargo-about.crate --strip-components=1 -C /tmp/cargo-about --exclude=cargo-about-0.9.3/Cargo.lock \
+    && CARGO_BUILD_JOBS=4 cargo install --path /tmp/cargo-about --locked --features cli
 
 FROM attribution-tools AS agent-session-builder
 
@@ -46,7 +49,7 @@ RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --locked --release --package spacesuit-agent-session
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS runtime
+FROM cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS runtime
 
 ARG TARGETARCH
 
@@ -65,7 +68,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         diffutils \
         file \
         findutils \
-        gh=2.102.0-r2 \
+        gh=2.107.0-r1 \
         git \
         glibc-locale-en \
         gnutar \
@@ -109,11 +112,13 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         /run/spacesuit/radio/outbox
 
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
-RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
+RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 
 ARG CODEX_RELEASE=latest
+ARG EXPECTED_CODEX_COMMIT=""
+ARG EXPECTED_CODEX_DIGEST=""
 
 ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /tmp/spacesuit-codex-release.json
 
@@ -136,6 +141,10 @@ RUN set -eux; \
     codex_source="$(curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         "https://api.github.com/repos/openai/codex/commits/${codex_tag}" \
         | jq -er '.sha | strings | select(test("^[0-9a-f]{40}$"))')"; \
+    if [ -n "$EXPECTED_CODEX_COMMIT$EXPECTED_CODEX_DIGEST" ]; then \
+        test "$codex_source" = "$EXPECTED_CODEX_COMMIT"; \
+        test "$package_digest" = "$EXPECTED_CODEX_DIGEST"; \
+    fi; \
     for notice in LICENSE NOTICE codex-rs/vendor/bubblewrap/COPYING third_party/wezterm/LICENSE; do \
         destination="/usr/share/licenses/codex/${notice}"; \
         install -d -m 0755 "$(dirname "$destination")"; \

@@ -11,6 +11,28 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 
 # Tasks: Radio control plane and multi-project Mission Control
 
+## T019 bounded Slack gap recovery
+
+1. Validate the amended contract at the existing entry gate.
+2. Capture the actual wire bounds across pages and a process restart. Include
+   a later outage, empty windows, duplicate delivery and live input after
+   cutover. Simulate an HTTP 429 and measure requests from sibling routes
+   and the replacement process on both sides of the deadline.
+3. Qualify with a real Slack outage on a disposable Project A chat, compare
+   ordered native and Slack inputs and measure prompt and catch-up latency.
+   Run package acceptance, merge, build from main and verify the deployed Hub.
+
+## T019 Slack follow-up ordering
+
+1. Validate the amended package, provider and driver contracts in this checkout.
+2. Exercise busy, idle, explicit queue, stale target, retry and restart paths.
+   Verify a later-turn queue entry never blocks immediate input to the active turn.
+3. On an installed Project A qualification chat, post a status question through
+   Slack during active work and compare its position with the final report in
+   Slack and Desktop. Check one native user item in the original turn. Inspect
+   an explicitly queued Slack item in the native pending list, exercise Desktop
+   edits/removal, and verify later-turn execution of the retained item.
+
 ## T019 long-thread qualification
 
 1. Validate the amended current checkout against the trusted main revision.

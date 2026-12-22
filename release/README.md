@@ -1,5 +1,122 @@
 # Release preparation
 
+## Replacing a local source build
+
+Use a clean checkout of the exact commit on `origin/main`. Before changing
+the active CLI, Controller or Radio Hub, run this read-only installation
+check with Python 3.11+, Git 2.38+ and the Docker engine that runs Spacesuit.
+
+```sh
+git fetch origin main
+python3 -B release/check_local_upgrade.py
+```
+
+The check reports the installed CLI revision and reads the revision label
+of each installed service image, including stopped containers. Legacy
+`local-<commit>` tags also work when the abbreviation resolves uniquely.
+Check that the reported services match the installation. Include separately
+managed components with `--component name=commit` for each. Check other
+engines and remote installations separately. A source label is a claim
+about the build. Verify the image identity against the build record.
+
+The check compares Git trees using an in-memory merge of each installed
+revision into the candidate. Squash merges can therefore pass even when
+their commit IDs differ. It never changes the checkout or installation.
+Git can write temporary merge objects to its object database.
+
+- Exit 0 means Git found no outstanding changes. Still test the installed
+  behavior, especially after a revert or a migration.
+- Exit 1 lists differences or conflicts. Stop the upgrade. For each path,
+  compare the common base, installed revision and candidate. Locate the
+  merged PR and run its regression checks. Bring any missing fix through
+  a focused PR. Proceed only after recording how each difference was
+  resolved, including intentionally superseded changes.
+- Exit 2 means the comparison was incomplete. Restore the missing source
+  history or correct the installation identity and repeat the check.
+
+For each source-built component record its commit, PRs, image or executable
+digest and test outcome. Build from the verified checkout. Set
+`org.opencontainers.image.revision` to the full source commit on each locally
+built image. Keep previous binaries and image digests available for rollback.
+After replacement, verify the reported revisions, reconnect to retained
+projects and exercise the affected operations. Keep credentials and private
+project details out of the record. This local check grants no release approval.
+
+## Verify inputs before a candidate build
+
+For **Spacesuit 0.1.0**, set `codex_release=tags/rust-v0.179.0` when
+dispatching **Candidate build and prequalification**. This explicit selection
+uses the [reviewed inputs](review_codex.py). The default `latest`, version
+tag pushes and other selections use the strict check on all three locks,
+even if they happen to resolve to the same Codex version. Windows-only
+and helper-only checks omit Codex.
+
+The official Codex workspace covers more than the Linux binaries. For this
+selection only, the candidate checks the exact upstream commit, lock SHA-256
+and both official Linux package digests. It reports these two HIGH matches in
+the run summary and allows assembly to continue with the recorded risk.
+
+| Upstream package | Version | Advisory |
+| --- | --- | --- |
+| hickory-proto | 0.25.2 | GHSA-3v94-mw7p-v465 |
+| hickory-resolver | 0.25.2 | GHSA-5j98-2g5x-46v6 |
+
+Binary reachability is unknown. A changed input, scanner error, missing or
+invalid report, other HIGH match or any CRITICAL match blocks assembly.
+The product and notice-tool locks, image checks and native archive checks
+keep their full blocking rules, including unfixed findings. The base build
+checks the selected commit and package digest again.
+
+To repeat the input review locally, use a clean checkout with Python 3.11
+or later, GitHub CLI, Trivy 0.77.0 and Cargo Audit. Keep the output outside
+the checkout. The final Cargo Audit command is a separate diagnostic and
+can still report upstream advisories and return a nonzero status.
+
+```sh
+set -eu
+checks=$(mktemp -d)
+mkdir -p "$checks/locks/product" "$checks/locks/notices" "$checks/codex"
+cp Cargo.lock "$checks/locks/product/"
+cp release/cargo-about/Cargo.lock "$checks/locks/notices/"
+python3 -B release/test_codex_inputs.py
+python3 -B release/test_review_codex.py
+python3 -B release/codex_inputs.py tags/rust-v0.179.0 "$checks/codex/Cargo.lock" > "$checks/codex-inputs"
+cargo audit --file Cargo.lock
+cargo audit --file release/cargo-about/Cargo.lock
+trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --exit-code 1 "$checks/locks"
+trivy fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --format json --list-all-pkgs --output "$checks/codex-report.json" "$checks/codex"
+python3 -B release/review_codex.py "$checks/codex-inputs" "$checks/codex/Cargo.lock" "$checks/codex-report.json"
+cargo audit --file "$checks/codex/Cargo.lock"
+```
+
+When updating the Rust Alpine builder, inspect the pinned index used by the
+image Dockerfiles with `docker buildx imagetools inspect --raw <image>@<digest>`.
+Copy the Linux AMD64 and ARM64 manifest digests into `RUST_BUILDER_DIGESTS`
+in `packaging/collaboration/build_bundle.py`. A single Docker daemon must be
+able to load both architectures without reassigning the same digest. Run
+`python3 -B packaging/collaboration/test_build_bundle.py` and build both
+targets together with `python3 -B packaging/collaboration/build_bundle.py
+--output "$checks/collaboration.bundle.json"` to verify the bundle.
+
+For each Linux architecture, run the following with Govulncheck 1.11.0 and
+four immutable local image references. The check reads OS inventories as
+the image users, compares them against the actual APK databases and scans
+the exact GitHub and Docker CLI binaries. The shell-free Controller is
+inspected as a stopped container. Its root identity is needed by the current
+owner-only state mount and Docker socket configuration. Treat the Controller
+as host-privileged even with a read-only filesystem and dropped capabilities.
+The separate network engine runs as UID 1000.
+
+```sh
+bash release/check_image_inventory.sh "$BASE" "$HUB" "$CONTROLLER" "$ENGINE"
+```
+
+Also scan every image, helper, native package, bottle and source archive at
+its final digest. Verify the signatures and source attestations before release.
+Local diagnostic builds carry no distribution approval.
+
+## Staging release assets
+
 `stage.py` implements the asset-transfer and retry part of WP-017 T009.
 With GitHub CLI authentication already configured, verify an existing release
 against a flat directory containing its complete intended asset set:
@@ -25,8 +142,8 @@ uploads after an interruption.
 This helper checks asset transfer. The signed public publisher below adds
 candidate, provenance, image and Homebrew verification. The private publisher
 preserves the separate unsigned rehearsal. The dedicated
-[Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit) builds its
-source formula and native Mac bottles independently.
+[Homebrew precheck](homebrew/README.md) uses the reviewed tap to build the
+source formula and exercise local bottles independently of DMG installation.
 
 Focused checks: `python3 -B release/test_stage.py`.
 
@@ -43,7 +160,9 @@ visibility, or clear repository history for publication.
    [attestation availability](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
    Run **Candidate build and prequalification** from `main`
    with `signed_packages=true`, `publish_image=true`, and the exact main source
-   revision. Unsigned Windows-only/resource checks remain separate options.
+   revision. For Spacesuit 0.1.0, select `codex_release=tags/rust-v0.179.0`
+   as described in [input verification](#verify-inputs-before-a-candidate-build).
+   Unsigned Windows-only/resource checks remain separate options.
    Both Windows executables are signed before hashing. Both Mac DMGs are
    Developer ID signed, notarized, stapled and tested natively. All four image
    components are built and scanned on Linux AMD64 and ARM64.
@@ -216,7 +335,13 @@ The complete hosted build option remains available. Dispatch **Candidate build
 and prequalification** at the selected revision with `windows_only=true` for
 Windows checks and packaging; its normal mode also builds the candidate images.
 Dispatch **Quick macOS** at that same revision for native Mac checks and package
-prechecks. The dedicated tap's manually dispatched workflows qualify and publish
+prechecks. The workflow builds ARM64 and AMD64 helpers on native Linux
+runners at one frozen commit. It verifies both targets and binds the bundle
+to that revision before either Mac runner uses it.
+For a local bottle, select `homebrew_precheck` with the full `tap_revision`.
+The [tap check](homebrew/README.md) uses disposable formula trust. Select
+`package_precheck` to exercise the standalone installer.
+The dedicated tap's manually dispatched workflows qualify and publish
 Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
 a replacement for the hosted Windows jobs. Keep qualification and publication
 claims bound to the actual tested source and artifact bytes.

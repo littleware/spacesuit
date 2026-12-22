@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       homebrew_precheck:
-        description: Also exercise Homebrew using the same unsigned native DMG
+        description: Build and test local bottles with the reviewed source tap
         required: false
         type: boolean
         default: false
@@ -23,9 +23,14 @@ on:
         type: boolean
         default: false
       tap_revision:
-        description: Instead of building, test the real private tap at this full commit
+        description: Full tap commit required for the Homebrew precheck
         required: false
         default: ""
+      homebrew_intel_only:
+        description: Check only the Intel bottle when Apple Silicon was tested locally
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,16 +40,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  collaboration-payload:
-    if: ${{ inputs.tap_revision == '' && (inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages) }}
-    name: Build the fixed Linux collaboration payload
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  collaboration-arm64:
+    if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages || inputs.tap_revision != '' || inputs.homebrew_intel_only }}
+    name: Build native ARM64 collaboration helpers
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     outputs:
       revision: ${{ steps.identity.outputs.revision }}
     steps:
+      - name: Validate Homebrew inputs before building
+        if: ${{ inputs.homebrew_precheck || inputs.tap_revision != '' || inputs.homebrew_intel_only }}
+        env:
+          ENABLED: ${{ inputs.homebrew_precheck }}
+          TAP_REVISION: ${{ inputs.tap_revision }}
+        run: |
+          [[ "$ENABLED" == true && "$TAP_REVISION" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
+            echo 'Select the Homebrew precheck and specify the full tap commit.' >&2
+            exit 1
+          }
+
       - name: Check out the requested revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -53,18 +69,63 @@ jobs:
         id: identity
         run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Enable the second Linux build architecture
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-        with:
-          platforms: arm64
+      - name: Build the fixed Linux ARM64 target
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "packaging/collaboration")
+          from build_bundle import build_target
+          build_target(Path.cwd(), "arm64")
+          PY
 
-      - name: Build and verify both Linux targets
+      - name: Transfer the ARM64 helpers for bundle verification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: collaboration-native-arm64-${{ github.run_attempt }}
+          path: |
+            target/collaboration/arm64/release/spacesuit-collaboration-worker
+            target/collaboration/arm64/release/spacesuit-collaborate
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  collaboration-payload:
+    needs: collaboration-arm64
+    name: Build native AMD64 helpers and verify the Linux bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      binding: ${{ steps.payload.outputs.binding }}
+      revision: ${{ needs.collaboration-arm64.outputs.revision }}
+    steps:
+      - name: Check out the frozen revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.collaboration-arm64.outputs.revision }}
+          persist-credentials: false
+
+      - name: Retrieve the ARM64 helpers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collaboration-native-arm64-${{ github.run_attempt }}
+          path: target/collaboration/arm64/release
+
+      - name: Build the fixed Linux AMD64 target and verify both targets
+        id: payload
         run: |
           python3 -B packaging/collaboration/test_build_bundle.py
-          python3 -B packaging/collaboration/build_bundle.py --output "$RUNNER_TEMP/collaboration.bundle.json"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "packaging/collaboration")
+          from build_bundle import build_target
+          build_target(Path.cwd(), "amd64")
+          PY
+          python3 -B packaging/collaboration/build_bundle.py --assemble-only --output "$RUNNER_TEMP/collaboration.bundle.json"
 
       - name: Transfer the verified payload to native packaging
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: collaboration-payload-${{ github.run_attempt }}
           path: ${{ runner.temp }}/collaboration.bundle.json
@@ -74,10 +135,18 @@ jobs:
 
   cargo:
     needs: collaboration-payload
-    if: ${{ !cancelled() && inputs.tap_revision == '' && (needs.collaboration-payload.result == 'success' || needs.collaboration-payload.result == 'skipped') }}
+    if: >-
+      ${{ !cancelled() && ((needs.collaboration-payload.result == 'success'
+          && (inputs.package_precheck || inputs.retain_packages))
+          || !(inputs.package_precheck || inputs.retain_packages || inputs.homebrew_precheck
+               || inputs.tap_revision != '' || inputs.homebrew_intel_only)) }}
     name: Cargo (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ inputs.homebrew_precheck && 40 || (inputs.package_precheck || inputs.retain_packages) && 30 || 15 }}
+    # Cold Intel builds compile the workspace, notice tool and release CLI.
+    timeout-minutes: >-
+      ${{ (inputs.package_precheck || inputs.retain_packages)
+          && (matrix.runner == 'macos-15-intel' && 60 || 30)
+          || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +155,7 @@ jobs:
           - macos-15-intel
     steps:
       - name: Check out the requested revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.collaboration-payload.outputs.revision || inputs.ref || github.sha }}
           persist-credentials: false
@@ -98,34 +167,32 @@ jobs:
 
       - name: Run the bounded Rust checks
         run: |
-          python3 -B release/homebrew/test_render.py
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-          cargo test --workspace --all-features
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features
 
       - name: Retrieve the payload built from this revision
-        if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: ${{ inputs.package_precheck || inputs.retain_packages }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: collaboration-payload-${{ github.run_attempt }}
           path: ${{ runner.temp }}/collaboration-payload
 
       - name: Exercise the unsigned packaging precheck
-        if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
+        if: ${{ inputs.package_precheck || inputs.retain_packages }}
         env:
-          HOMEBREW_PRECHECK: ${{ inputs.homebrew_precheck }}
           RETAIN_PACKAGES: ${{ inputs.retain_packages }}
+          SPACESUIT_COLLABORATION_BINDING: ${{ needs.collaboration-payload.outputs.binding }}
           SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
         run: |
-          cargo install cargo-about --version 0.9.2 --locked --features cli
+          python3 -B release/cargo-about/build.py
           arguments=()
-          if [[ "$HOMEBREW_PRECHECK" == true ]]; then arguments+=(--homebrew); fi
           if [[ "$RETAIN_PACKAGES" == true ]]; then arguments+=(--artifact-directory "$RUNNER_TEMP/spacesuit-macos-artifacts"); fi
           bash tests/platform/macos/package-smoke.sh "${arguments[@]}"
 
       - name: Retain the verified unsigned package
         if: ${{ inputs.retain_packages }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spacesuit-macos-unsigned-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/spacesuit-macos-artifacts/*
@@ -133,42 +200,67 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  tap:
-    if: ${{ inputs.tap_revision != '' }}
-    name: Published tap (${{ matrix.runner }})
+  homebrew:
+    if: ${{ inputs.homebrew_precheck }}
+    needs: collaboration-payload
+    name: Homebrew (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 45 || 25 }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: ${{ fromJSON(inputs.homebrew_intel_only && '["macos-15-intel"]' || '["macos-15","macos-15-intel"]') }}
     steps:
-      - name: Validate tap verification inputs
-        env:
-          TAP_REVISION: ${{ inputs.tap_revision }}
-          SOURCE_REVISION: ${{ inputs.ref }}
-          BUILD_REQUESTED: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          [[ "$TAP_REVISION" =~ ^[0-9a-f]{40}$ && "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$BUILD_REQUESTED" == false ]]
-          if [[ -z "$TAP_TOKEN" ]]; then
-            echo 'HOMEBREW_TAP_TOKEN needs read-only Contents access to the private tap.' >&2
-            exit 1
-          fi
-
-      - name: Check out the verification code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Check out the reviewed tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          repository: littleware/homebrew-spacesuit
+          ref: ${{ inputs.tap_revision }}
+          path: tap
+          ssh-key: ${{ github.event.repository.private && secrets.HOMEBREW_PRECHECK_KEY || '' }}
           persist-credentials: false
 
-      - name: Download and exercise the actual tap
+      - name: Check out the frozen source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.collaboration-payload.outputs.revision }}
+          path: source
+          persist-credentials: false
+
+      - name: Retrieve the verified two-platform payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-payload
+
+      - name: Build, install, reinstall, test and remove the local bottle
         env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
           TAP_REVISION: ${{ inputs.tap_revision }}
-          SOURCE_REVISION: ${{ inputs.ref }}
+          SPACESUIT_SOURCE_REPOSITORY: ${{ github.repository }}
+          SPACESUIT_COLLABORATION_BINDING: ${{ needs.collaboration-payload.outputs.binding }}
+          SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_CACHE: ${{ runner.temp }}/homebrew-cache
         run: |
-          gh auth setup-git --hostname github.com
-          bash release/homebrew/smoke.sh --tap "$TAP_REVISION" "$SOURCE_REVISION"
+          set -euo pipefail
+          # Match the tap's build dependencies on both native architectures.
+          export HOMEBREW_NO_INSTALL_FROM_API=1
+          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          if [[ ! -d "$core/.git" ]]; then
+            git init "$core"
+            git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
+          fi
+          git -C "$core" fetch --depth=1 origin f12daddaa72b27c7c2e239093de71304d9805666
+          git -C "$core" checkout --detach FETCH_HEAD
+          brew install --force-bottle rust cargo-about python@3.13
+          export PATH="$(brew --prefix python@3.13)/libexec/bin:$PATH"
+
+          # Seed only the disposable runner cache. No GitHub credentials enter the build.
+          cache="$HOMEBREW_CACHE/spacesuit--git"
+          url="https://github.com/$GITHUB_REPOSITORY.git"
+          git -C source switch -c precheck-source
+          git clone --no-hardlinks "$GITHUB_WORKSPACE/source" "$cache"
+          git -C "$cache" remote set-url origin "$url"
+          git -C "$cache" config --local "url.file://$GITHUB_WORKSPACE/source.insteadOf" "$url"
+          bash source/release/homebrew/smoke.sh "$GITHUB_WORKSPACE/tap" "$TAP_REVISION"
+          shasum -a 256 "${TMPDIR:-/tmp}"/spacesuit-bottle-precheck.*/spacesuit--*.bottle.tar.gz

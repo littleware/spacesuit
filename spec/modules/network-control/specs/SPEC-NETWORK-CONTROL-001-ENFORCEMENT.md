@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-12-15'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
@@ -168,6 +168,10 @@ origin inventory and eligibility checks remain exact for each declared mode.
     Non-TLS, server-first and UDP proceed without greeting waits. Managed Codex
     routes require TLS/exact name. This barrier does not extend the kernel guarantee.
     Encryption remains end to end; no resolved address becomes a direct grant.
+
+    One running gateway shares a limit of 128 active TCP relays across routes.
+    Refuse excess connections before starting a worker or resolving a target.
+    Reuse finished slots without blocking another listener on the relay.
 
 13. Allocate user-declared service publications race-safely. Reject
     unacknowledged non-loopback binds, fail fixed-port conflicts without

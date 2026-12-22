@@ -749,6 +749,9 @@ pub struct DriverQuestionAnswer {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DriverCommand {
+    QueueMessage {
+        text: BoundedText,
+    },
     StartTurn {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<BoundedText>,
@@ -1147,6 +1150,7 @@ pub struct DriverConversationMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DriverEvent {
+    QueueAccepted,
     Accepted {
         turn: TurnTarget,
     },

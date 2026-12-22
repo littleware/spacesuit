@@ -65,8 +65,9 @@ print(os.path.abspath(sys.argv[1]))
 PY
 )
 [[ ! -e $output ]] || fail 'the package output directory must not already exist'
-[[ $(cargo about --version 2>/dev/null) == 'cargo-about 0.9.2' ]] ||
-  fail 'packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked --features cli'
+notice_tool="$repository/target/notice-tools/bin/cargo-about"
+[[ $("$notice_tool" --version 2>/dev/null) == 'cargo-about 0.9.3' ]] ||
+  fail 'packaging requires cargo-about 0.9.3; run python3 -B release/cargo-about/build.py'
 rust_notices="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
 [[ -s $rust_notices ]] || fail 'the selected Rust toolchain is missing its library attributions'
 
@@ -105,7 +106,7 @@ fi
 python3 "$repository/packaging/collaboration/build_bundle.py" "${bundle_arguments[@]}" >&2
 chmod 0644 "$payload/collaboration.bundle.json"
 
-cargo about generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \
+"$notice_tool" generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \
   --config "$repository/release/about.toml" --output-file "$root/THIRD_PARTY_NOTICES.txt" \
   "$repository/release/third-party-notices.hbs" || fail 'dependency notice generation failed'
 [[ -s $root/THIRD_PARTY_NOTICES.txt ]] || fail 'dependency notices are empty'

@@ -12,6 +12,88 @@ recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
+## Bounded Slack recovery and durable Retry-After (2026-12-05)
+
+The Hub used to read forward without a fixed latest timestamp and kept a reply
+read throttle only in the running service. Recovery now persists the original
+upper bound with the last confirmed message, and a second disconnect schedules
+the following interval. The Slack transport checks the persisted deadline for
+the same app, workspace and reply method before sending a request.
+
+The long recovery test exercised 1,394 replies, nine open questions, an HTTP
+429 and a recreated controller and transport. The HTTP fixture asserted the
+actual query bounds and counted requests from a sibling sharing the quota and
+another workspace. A separate regression covers Slack returning the newest
+slice first. A controller regression reproduced a newer active-turn steer
+overtaking older ordinary text admitted while idle, then verified provider
+order across both admission states.
+
+The installed ARM64 qualification used two disposable Project A chats, Slack Web
+and Codex Desktop. The test stopped the Hub with three Slack prompts offline,
+injected one HTTP 429 with a 40-second Retry-After on the paginated route,
+sent a live prompt and restarted the actual Hub again during the pause. A
+fifth prompt was posted while it was stopped the second time. Successful
+history responses came from Slack. The test capped pages at three replies
+on the disposable route to force pagination. The release build omits the
+test hook and page-size override.
+
+The Hub restarted with 33.95 seconds left on the deadline. Its first resumed
+request used the saved lower checkpoint and original ceiling, 1.50 seconds
+after expiry. Wire timestamps stayed within the appropriate interval. The
+following interval covered the second outage. All five user items appeared
+once in identical order in Slack, the native transcript and the installed
+Desktop window. The sibling chat delivered a live prompt to Codex in 0.61
+seconds while reply reads were paused.
+
+| Measurement on the recovering chat | Elapsed |
+| --- | ---: |
+| New Slack prompt to native Codex user item | 43.28 s |
+| New Slack prompt to first observation in Desktop | 72.44 s |
+| First recovery history request to full delivery and reconciliation | 45.71 s |
+| Initial Hub start to full delivery and reconciliation | 61.17 s |
+
+Desktop timing includes bringing the test chat back into view and is an upper
+bound on rendering latency. An earlier run with a short-lived active turn
+also confirmed the existing visible stale-target rejection when that turn
+ended before deferred steering. The successful ordering run kept the target
+active through recovery.
+
+Trusted full validation passed before implementation on the tree published at
+`9b91150` against `c98619d`. Local acceptance on the tree published at
+`294059b` used `cargo fmt --all -- --check`,
+`cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1`
+and `cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings`.
+The workspace suite passed 1,723 tests with 32 ignored. The external gateway
+restart and quota qualification remains tracked in issue 241.
+
+## Slack follow-up ordering and the native pending list (2026-12-05)
+
+The prior WP-021 contract required ordinary messages to wait in the Hub FIFO.
+An owner could post to Slack while a native turn was active, yet Codex received
+the text only after that turn’s final report. The old tests asserted that wait.
+
+Trusted full canonical validation passed at `3b1a140` against `8fc83c1`
+before implementation. The ARM64 candidate built from `b571be0` was exercised
+on an isolated Project A task with Codex 0.172.0. In two active turns, an original
+Slack Web question appeared once in the same Desktop turn above the final
+report and once in Slack above the matching report. The connected-route run
+observed the native user item within 1.84 seconds of starting the Slack send.
+Its Slack report followed its question by 77.8 seconds.
+
+Two explicit Slack queue requests appeared in Desktop’s pending list. The
+owner-side Desktop controls edited one and deleted the other. Only the edited
+text ran in the next turn and its result reached Slack. A separate run edited
+and removed submissions through the native API with the same outcome.
+A duplicate Slack delivery and a frozen stale target are covered locally.
+The seven-page recovery test with nine open questions and a process restart
+checks native dispatch sequence across recovered and live text.
+
+Local acceptance used `cargo fmt --all -- --check`,
+`cargo test --locked --offline --workspace --all-targets --all-features -j 2 -- --test-threads=1`
+and `cargo clippy --locked --offline --workspace --all-targets --all-features -j 2 -- -D warnings`.
+The suite passed 1,722 tests with 32 ignored. The live tests used Slack Web
+and macOS Desktop.
+
 ## Desktop question closure under native notification traffic (2026-12-04)
 
 On the locally built ARM64 Hub from merged revision `e64d625`, a Slack

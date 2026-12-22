@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-11-19'
 level: acceptance
 verifies: [FR-BACKEND-DOCKER-001-REALIZE, FR-BACKEND-DOCKER-002-ENGINE, FR-BACKEND-DOCKER-004-PLATFORM, NFR-PLATFORM-REL-002]
 spec_refs: [SPEC-BACKEND-DOCKER-001-PROVIDER]
@@ -38,6 +38,11 @@ Desktop NVIDIA GPU path. Mediated host access remains deferred.
 3. Exercise all four host deny/raw by private deny/allow combinations.
    In raw mode prove only the exact selected endpoint works and the verdict is
    expanded authority. In deny mode prove all host engine paths unreachable.
+   Compare engine selection in a fresh managed SSH session with direct
+   execution for each combination. With raw host access only, run plain
+   `docker info` over authenticated SSH and compare its daemon ID with the
+   selected backend. Repeat after upgrading a retained environment. Use a
+   client and project image with no Docker endpoint override.
    Compare the exact
    typed host endpoint identity in resolved plan, request, and every authority
    observation, and inject drop plus kind/digest mismatch failures.

@@ -17,6 +17,16 @@ automated_by: []
 
 # TC-INT-RADIO-001: Recover one ordered Radio thread across failures
 
+### Bounded reply recovery and durable throttling
+
+Capture the inclusive oldest and latest on every provider page. Supply older
+and newer sentinels, lose the connection during a walk and send a live prompt.
+Verify once-only native order, the resumed checkpoint and the original ceiling.
+Inject HTTP 429 with Retry-After, restart, and attempt another reply read in a
+sibling chat sharing the quota. Require zero wire requests before expiry and
+successful recovery afterwards. Verify an unaffected method can progress.
+Compare with real Slack and Desktop on a disposable installed task.
+
 ## Preconditions
 
 - A fake provider and fake driver implement the published contracts with

@@ -104,3 +104,44 @@ Status: the bounded correction is implemented and validated on
 - No new dependency, runtime process, persistent store, or schema shape was
   introduced. Build caches are disposable; canonical changes remain local
   under the specification storage policy.
+
+## 2026-12-14 GitHub connector default and CLI opt-out
+
+T007 implementation `34f8e859c866c2daf8f1b794d214d420afa212b6`
+uses base `515b1748d1f8cb34643ca0a9b64f889a789e5d7f`. The two-account
+private repository check passed after the app was installed for both owners.
+
+- On Apple Silicon macOS with Rust 1.94.1, `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  passed. `cargo test --workspace --all-features` passed 1,727 tests with
+  32 ignored and no failures.
+- Regression tests verified the managed Codex TOML, precedence, malformed
+  inputs, sibling settings and refresh of a saved expansion when the YAML
+  is unchanged. `spacesuit config validate` accepted both examples, a new
+  local-only project and the local development configuration without
+  `GH_TOKEN`. Neither example projects a CLI token.
+  `spacesuit config schema --format json` matched the project schema.
+- Codex `app/installed` reported GitHub callable when enabled and unavailable
+  when disabled. In one temporary container session, the connector returned
+  two distinct logins. A private PR read succeeded for an authorized owner.
+  A second owner's PR initially returned 404, while authenticated
+  `gh pr view` read it with the connector off. After the owner installed
+  the app, one fresh session read private PRs through both logins. The
+  second PR's head matched the CLI result. A fresh process repeated the
+  second read without an override.
+- The original base lacked the installed build's read-only
+  `authentication.codex.follow_symlink` grant. After integrating WP-016
+  at `04dee46`, the combined CLI at `4f57501` validated both unchanged
+  live configurations, both examples and filename following with the
+  connector enabled and disabled. The CLI and exported schema agreed
+  across 36 authentication combinations. No credentials were changed.
+  Repeating the three Cargo checks above passed with 1,733 tests passed,
+  32 ignored and no failures.
+- After integrating the merged authentication, Docker and paging changes,
+  the CLI at `08379be` passed the same configuration matrix. Formatting,
+  strict Clippy and `RUST_TEST_THREADS=1 cargo test --locked --workspace
+  --all-features` passed with 1,738 tests and 32 ignored. The connector
+  changes still cover the same 21 paths.
+- No new credentials, dependencies, processes or stores are required.
+  Native Windows and full provider qualification were not rerun. These
+  checks do not establish a deployment or change existing gate verdicts.

@@ -19,11 +19,20 @@ materializes its worker, command and communication skill into existing
 containers; default installation creates no collaboration host command or
 runtime process.
 
-Install the packaging-only notice tool before assembly:
+For a prebuilt bundle, also set `SPACESUIT_COLLABORATION_BINDING` from the
+trusted producer job for the same clean commit. It hashes the full Git revision,
+a zero byte and the exact bundle bytes. Obtain this value through the job output
+independently of the downloaded payload. A checksum supplied with an untrusted
+file cannot establish its origin. Local builds can omit both variables.
+
+Build the packaging-only notice tool from the repository root before assembly.
 
 ```bash
-cargo install cargo-about --version 0.9.2 --locked --features cli
+python3 -B release/cargo-about/build.py
 ```
+
+The build checks the upstream archive digest and uses the reviewed lockfile in
+`release/cargo-about`. Packaging reads the resulting tool from `target/notice-tools`.
 
 The DMG includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's
 dependency inventory, actual license texts and source links, plus

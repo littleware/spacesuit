@@ -21,6 +21,81 @@ fn integrity_error(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
 }
 
+/// The Hub and its Slack provider workers use the same method quota. Only a
+/// provider throttle creates a row. SQLite serializes overlapping responses.
+#[derive(Clone)]
+pub(crate) struct SlackReplyCooldown {
+    root: PathBuf,
+    scope: String,
+}
+
+impl SlackReplyCooldown {
+    pub(crate) fn new(root: &Path, team: &str, app: &str) -> Self {
+        Self {
+            root: root.to_owned(),
+            scope: format!("{team}/{app}"),
+        }
+    }
+
+    pub(crate) fn remaining(&self, delay: Option<u64>) -> Result<u64, RadioError> {
+        const FILE: &str = "slack-replies.sqlite";
+        inspect_optional_directory(&self.root)?;
+        let path = self.root.join(FILE);
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            reject_link_or_non_file(&self.root.join(format!("{FILE}{suffix}")))?;
+        }
+        if delay.is_none()
+            && !path
+                .try_exists()
+                .map_err(|_| storage_error("Slack quota state is unavailable"))?
+        {
+            return Ok(0);
+        }
+        let failed = |_| storage_error("Slack reply quota state is unavailable");
+        let db = Connection::open_with_flags(
+            path,
+            if delay.is_some() {
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+            } else {
+                OpenFlags::SQLITE_OPEN_READ_ONLY
+            },
+        )
+        .map_err(failed)?;
+        let now = jiff::Timestamp::now().as_millisecond();
+        if let Some(seconds) = delay {
+            let until = now
+                .saturating_add(i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX))
+                .saturating_add(1);
+            db.execute_batch(
+                "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS cooldown (
+                scope TEXT PRIMARY KEY NOT NULL, until_ms INTEGER NOT NULL
+            ) STRICT;",
+            )
+            .map_err(failed)?;
+            db.execute(
+                "INSERT INTO cooldown VALUES (?1, ?2) ON CONFLICT(scope)
+                DO UPDATE SET until_ms = max(until_ms, excluded.until_ms)",
+                params![self.scope, until],
+            )
+            .map_err(failed)?;
+        }
+        let until: Option<i64> = db
+            .query_row(
+                "SELECT until_ms FROM cooldown WHERE scope=?1",
+                [&self.scope],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        Ok(until
+            .unwrap_or(0)
+            .saturating_sub(now)
+            .max(0)
+            .unsigned_abs()
+            .div_ceil(1000))
+    }
+}
+
 /// One ordered digest replaces the individually confirmed parts of a sealed native turn.
 pub(crate) struct NativeTurnCheckpoint {
     pub thread: crate::OpaqueRef,
@@ -479,7 +554,35 @@ fn ensure_directory(path: &Path) -> Result<(), RadioError> {
     Ok(())
 }
 
-fn locked_file(path: &Path) -> Result<File, RadioError> {
+// An inherited descriptor can outlive this operation while a child starts.
+// Release the lock at the owning scope boundary, including early returns.
+#[derive(Debug)]
+pub(crate) struct StateLock {
+    file: File,
+    held: bool,
+}
+
+impl StateLock {
+    pub(crate) fn new(file: File) -> Self {
+        Self { file, held: true }
+    }
+
+    pub(crate) fn unlock(mut self) -> std::io::Result<()> {
+        self.file.unlock()?;
+        self.held = false;
+        Ok(())
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        if self.held {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+fn locked_file(path: &Path) -> Result<StateLock, RadioError> {
     reject_link_or_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -496,7 +599,7 @@ fn locked_file(path: &Path) -> Result<File, RadioError> {
         ),
         std::fs::TryLockError::Error(_) => storage_error("Radio state lock could not be acquired"),
     })?;
-    Ok(file)
+    Ok(StateLock::new(file))
 }
 
 fn recover_interrupted_replace(path: &Path) -> Result<(), RadioError> {
@@ -587,6 +690,26 @@ mod tests {
             {
                 let _ = fs::remove_dir_all(&self.0);
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_lock_ends_with_the_owner_even_with_a_duplicate_descriptor() {
+        let root = TestRoot::new();
+        fs::create_dir_all(&root.0).unwrap();
+        let path = root.0.join("radio-state.lock");
+        for explicit in [false, true] {
+            let lock = super::locked_file(&path).unwrap();
+            let duplicate = lock.file.try_clone().unwrap();
+            assert!(super::locked_file(&path).is_err());
+            if explicit {
+                lock.unlock().unwrap();
+            } else {
+                drop(lock);
+            }
+            super::locked_file(&path).unwrap().unlock().unwrap();
+            drop(duplicate);
         }
     }
 
@@ -725,7 +848,7 @@ mod tests {
                 if n % 2 == 0 {
                     crate::ActionKind::SetModel
                 } else {
-                    crate::ActionKind::Message
+                    crate::ActionKind::FollowUp
                 }
             );
             for (key, content) in [

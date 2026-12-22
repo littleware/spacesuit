@@ -5,9 +5,9 @@ use super::*;
 pub(super) fn supports_paging(initialize: &Value) -> bool {
     let Some(version) = initialize["userAgent"]
         .as_str()
-        .and_then(|ua| ua.split_whitespace().next())
-        .and_then(|name| name.rsplit_once('/'))
-        .map(|(_, version)| version)
+        // The first client can give the server a multi-word product name.
+        .and_then(|ua| ua.split_once('/'))
+        .and_then(|(_, suffix)| suffix.split_whitespace().next())
     else {
         return false;
     };

@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-27'
+updated: '2026-12-14'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -69,7 +69,11 @@ Race distinct Slack and Desktop answers to one open asynchronous question.
 When both are accepted, compare both native item identities, order and text
 with the Slack transcript. Reobserve those items after restart. Verify one
 card closure, unchanged siblings and zero additional messages on exact retry.
-Verify ordinary replies still queue and a question-shaped assistant text alone
+Send an ordinary status question while a turn runs. Verify its user item
+precedes that turn’s final report in Slack and Desktop. Submit explicit queue
+input during the same turn. Verify Desktop sees the pending entry and its
+edited text runs once in a later turn. Delete another pending entry and verify
+it stays deleted across reconnection. Question-shaped assistant prose alone
 creates no actionable question.
 
 ## Recovery of a large native chat
@@ -90,6 +94,9 @@ assistant messages in order, including those inside long turns. Verify the
 original Slack thread receives each outstanding message and retains its
 attachment while the live native turn continues. Exercise older nonpaged
 servers, incomplete pages, cursor repeats and reconnection after delivery.
+Repeat with Desktop as the first client. A multi-word product name in the
+initialize reply must select the same history path as a single-word name
+for that server version, even when another client version follows it.
 
 ## Full conversation regression (2026-11-16)
 

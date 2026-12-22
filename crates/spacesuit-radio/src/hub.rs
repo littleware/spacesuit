@@ -1392,6 +1392,10 @@ impl Drop for HubSlackRoutePort {
 
 #[cfg(unix)]
 impl RadioProviderPort for HubSlackRoutePort {
+    fn history_cutover(&self, observed_at: &RadioTimestamp) -> Result<RadioTimestamp, RadioError> {
+        self.shared.borrow().connection.history_cutover(observed_at)
+    }
+
     fn capabilities(
         &mut self,
         provider: &crate::ProviderIdentity,
@@ -1407,12 +1411,14 @@ impl RadioProviderPort for HubSlackRoutePort {
         binding: &crate::ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         observed_at: RadioTimestamp,
+        until: &RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
         self.validate_binding(binding)?;
         self.shared.borrow_mut().connection.reconcile_history_page(
             binding,
             watermark,
             observed_at,
+            until,
             self.input_after.as_ref(),
             &mut self.history_walk,
         )
@@ -1534,6 +1540,21 @@ pub fn connect_hub_slack_router(
     secrets_root: &Path,
     provider_registration_id: &RadioId,
 ) -> Result<HubSlackRouter, RadioError> {
+    open_slack_router(
+        state,
+        secrets_root,
+        provider_registration_id,
+        Arc::default(),
+    )
+}
+
+#[cfg(unix)]
+fn open_slack_router(
+    state: &HubState,
+    secrets_root: &Path,
+    provider_registration_id: &RadioId,
+    stopping: Arc<AtomicBool>,
+) -> Result<HubSlackRouter, RadioError> {
     let registration = state
         .provider(provider_registration_id)
         .filter(|registration| registration.provider_kind.as_str() == "slack")
@@ -1553,7 +1574,9 @@ pub fn connect_hub_slack_router(
                 "Slack provider credential is unavailable",
             )
         })?;
-    let connection = SlackTransport::new(credentials).connect()?;
+    let connection = SlackTransport::new(credentials)
+        .with_shutdown(stopping)
+        .connect()?;
     if connection.identity().team_id != registration.tenant_id {
         return Err(radio_error(
             RadioErrorCode::Identity,
@@ -3751,7 +3774,11 @@ struct HubLiveSlack {
 
 #[cfg(unix)]
 impl HubLiveSlack {
-    fn open(runtime: &mut HubRuntime, config: &HubConfig) -> Result<Option<Self>, RadioError> {
+    fn open(
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        stopping: Arc<AtomicBool>,
+    ) -> Result<Option<Self>, RadioError> {
         if !slack_connection_required(&runtime.state) {
             return Ok(None);
         }
@@ -3767,7 +3794,9 @@ impl HubLiveSlack {
                         "configured Slack credentials are unavailable",
                     )
                 })?;
-            let mut connection = SlackTransport::new(credentials).connect()?;
+            let mut connection = SlackTransport::new(credentials)
+                .with_shutdown(stopping)
+                .connect()?;
             let provider = runtime.register_setup_connection(&setup, &mut connection)?;
             (
                 provider.provider_registration_id,
@@ -3784,9 +3813,14 @@ impl HubLiveSlack {
                 return Ok(None);
             };
             let id = provider.provider_registration_id.clone();
-            let router = connect_hub_slack_router(&runtime.state, &config.secrets_root, &id)?;
+            let router = open_slack_router(&runtime.state, &config.secrets_root, &id, stopping)?;
             (id, router)
         };
+        router
+            .shared
+            .borrow_mut()
+            .connection
+            .use_reply_quota(&config.state_root)?;
         let runtime_controller = RuntimeControllerWorker::start(config.runtime_controller.clone())?;
         Ok(Some(Self {
             provider_registration_id,
@@ -3931,10 +3965,10 @@ impl HubLiveSlack {
         )?;
         match routed {
             HubSlackPumpStep::Disconnected => {
-                for route in self.services.values_mut() {
-                    route.service.begin_catch_up();
-                }
                 self.router.reconnect()?;
+                for route in self.services.values_mut() {
+                    route.service.begin_catch_up(&observed_at)?;
+                }
             }
             HubSlackPumpStep::AppHomeOpened { request } => {
                 match authorize_slack_app_home(
@@ -12219,7 +12253,7 @@ fn run_live_worker(
         }
         if slack_connection_required(&runtime.state) {
             if live.is_none() && Instant::now() >= next_live_retry {
-                match HubLiveSlack::open(&mut runtime, &config) {
+                match HubLiveSlack::open(&mut runtime, &config, Arc::clone(&stopping)) {
                     Ok(Some(value)) => live = Some(value),
                     Ok(None) => next_live_retry = Instant::now() + Duration::from_secs(5),
                     Err(error) => {
@@ -12856,7 +12890,7 @@ mod tests {
     }
 
     fn credentials() -> Vec<u8> {
-        br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
+        br#"{"credentialRef":"slack-credential","appToken":"xapp-<test-app-initial>","botToken":"xoxb-<test-bot-initial>"}"#.to_vec()
     }
 
     #[test]
@@ -13153,7 +13187,7 @@ mod tests {
         .unwrap();
         assert!(!provider_connection_dirty.load(Ordering::SeqCst));
 
-        let changed = br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456-changed","botToken":"xoxb-1234567890123456-changed"}"#;
+        let changed = br#"{"credentialRef":"slack-credential","appToken":"xapp-<test-app-replacement>","botToken":"xoxb-<test-bot-replacement>"}"#;
         let mut replacement =
             MemoryAdminStream::request(AdminAction::InstallSlackCredentials, changed);
         serve_admin(
@@ -13905,7 +13939,7 @@ mod tests {
         .unwrap();
         controller
             .ingest(
-                restart_probe_ingress(&active_binding, "restart-queued", "2026-08-30T18:00:01Z"),
+                waiting_file_ingress(&active_binding, "restart-queued", "2026-08-30T18:00:01Z"),
                 RadioTimestamp::new("2026-08-30T18:00:04Z").unwrap(),
             )
             .unwrap();
@@ -14227,6 +14261,20 @@ mod tests {
             binding.target.driver_compatibility_key.clone(),
         )
         .unwrap()
+    }
+
+    fn waiting_file_ingress(
+        binding: &RadioBinding,
+        suffix: &str,
+        at: &str,
+    ) -> ProviderInboundEnvelope {
+        let mut input = restart_probe_ingress(binding, suffix, at);
+        input.action = InboundAction::message(
+            input.action.text().cloned(),
+            vec![crate::InboundAttachment::text_fixture()],
+        )
+        .unwrap();
+        input
     }
 
     fn restart_probe_ingress(
@@ -17563,7 +17611,7 @@ mod tests {
         state
             .set_default_environment(&binding.target.project_id, &binding.target.environment_id)
             .unwrap();
-        core.ingest(restart_probe_ingress(
+        core.ingest(waiting_file_ingress(
             &binding,
             "recovery-queued",
             "2026-08-30T01:00:01Z",
@@ -20186,7 +20234,7 @@ mod tests {
             .unwrap();
         controller
             .ingest(
-                restart_probe_ingress(&binding, "policy-queued", "2026-08-30T01:00:01Z"),
+                waiting_file_ingress(&binding, "policy-queued", "2026-08-30T01:00:01Z"),
                 observed_at.clone(),
             )
             .unwrap();
@@ -22727,7 +22775,7 @@ mod tests {
         let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
         let (_, queued_output) = controller
             .ingest(
-                restart_probe_ingress(&binding, "native-progress-queued", "2026-08-30T01:00:01Z"),
+                waiting_file_ingress(&binding, "native-progress-queued", "2026-08-30T01:00:01Z"),
                 observed_at.clone(),
             )
             .unwrap();
@@ -22936,7 +22984,7 @@ mod tests {
             RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap(),
         )
         .unwrap();
-        core.ingest(restart_probe_ingress(
+        core.ingest(waiting_file_ingress(
             &binding,
             "held-for-relaunch",
             "2026-08-30T01:01:00Z",

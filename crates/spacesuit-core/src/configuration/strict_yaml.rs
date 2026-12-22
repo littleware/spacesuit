@@ -3,8 +3,8 @@ use std::fmt;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
-pub(crate) fn parse(source: &str) -> Result<Value, serde_yaml_ng::Error> {
-    serde_yaml_ng::from_str::<StrictValue>(source).map(|value| value.0)
+pub(crate) fn parse(source: &str) -> Result<Value, yaml_serde::Error> {
+    yaml_serde::from_str::<StrictValue>(source).map(|value| value.0)
 }
 
 struct StrictValue(Value);
@@ -95,5 +95,29 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
             values.insert(key, value.0);
         }
         Ok(StrictValue(Value::Object(values)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use serde_json::json;
+
+    #[test]
+    fn nested_mappings_keep_scalar_types_and_reject_ambiguous_input() {
+        assert_eq!(
+            parse("items:\n  - [true, false, null, 42, '001', 'off', '2026-02-03']\n").unwrap(),
+            json!({"items": [[true, false, null, 42, "001", "off", "2026-02-03"]]})
+        );
+        for invalid in [
+            "items:\n  - key: first\n    key: second",
+            "items: [{key: true, 'key': false}]",
+            "a: 1\n---\na: 2",
+            "value: .inf",
+            "value: .nan",
+            "value: [*unknown]",
+        ] {
+            assert!(parse(invalid).is_err(), "accepted {invalid}");
+        }
     }
 }

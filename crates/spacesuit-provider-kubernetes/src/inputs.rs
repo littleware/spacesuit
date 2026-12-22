@@ -6,6 +6,8 @@ use std::{collections::BTreeSet, fmt};
 
 mod materializer;
 
+pub(crate) const AUTH_SOURCE_CLAIM_UID: &str = "spacesuit.dev/live-auth-claim-uid";
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ClusterInputKind {
     #[serde(rename = "cluster-pvc")]
@@ -40,8 +42,24 @@ pub struct ClusterInputBinding {
 }
 
 impl ClusterInputBinding {
+    pub(crate) fn auth_directory(&self) -> Option<&str> {
+        let directory = self.relative_path.strip_suffix("/auth.json")?;
+        let digest = directory.strip_suffix("/published")?;
+        (digest.len() == 64
+            && digest.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.entry_type == InputEntryType::File
+            && self.access == InputAccess::ReadOnly
+            && self
+                .target_path
+                .strip_prefix("/home/")
+                .and_then(|path| path.strip_suffix("/.codex/auth.json"))
+                .is_some_and(|user| !user.is_empty() && !user.contains('/')))
+        .then_some(directory)
+    }
+
     pub fn validate(&self) -> Result<(), KubernetesError> {
-        if self.relative_path.is_empty()
+        if (self.relative_path.ends_with("/published/auth.json") && self.auth_directory().is_none())
+            || self.relative_path.is_empty()
             || self.relative_path.chars().count() > 4096
             || self.relative_path.contains('\\')
             || self.relative_path.chars().any(char::is_control)
@@ -203,7 +221,15 @@ impl crate::KubernetesClient {
                     namespace_uid: deployment.workload_namespace.uid.clone(),
                     claim_name: ObjectName::new(crate::installation::SOURCES)?,
                     claim_uid: uid.clone(),
-                    relative_path: format!("{}/data", &mount.source_path_digest().as_str()[7..]),
+                    relative_path: format!(
+                        "{}/{}",
+                        &mount.source_path_digest().as_str()[7..],
+                        if mount.follows_auth_symlink() {
+                            "published/auth.json"
+                        } else {
+                            "data"
+                        }
+                    ),
                     target_path: mount.target_path().to_owned(),
                     entry_type,
                     access: if mount.writable() {

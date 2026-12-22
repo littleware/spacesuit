@@ -189,6 +189,11 @@
         "service_tier": { "$ref": "#/$defs/non_empty" },
         "commit_attribution": { "$ref": "#/$defs/commit_attribution" },
         "multi_agent": { "type": "boolean", "default": false },
+        "github_connector": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Codex's GitHub connector for supported GitHub operations. Set false for CLI-only access. An explicit value overrides the native GitHub app setting. Git and gh authentication are independent."
+        },
         "statusline": { "$ref": "#/$defs/codex_statusline" },
         "configuration": {
           "type": "object",
@@ -302,8 +307,23 @@
                     "copy"
                   ],
                   "default": "live"
+                },
+                "follow_symlink": { "type": "boolean", "default": false },
+                "access": {
+                  "enum": ["read-only", "read-write"],
+                  "default": "read-only"
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": { "required": ["follow_symlink"], "properties": { "follow_symlink": { "const": true } } },
+                  "then": { "properties": { "mode": { "const": "live" }, "access": { "const": "read-only" } } }
+                },
+                {
+                  "if": { "required": ["mode"], "properties": { "mode": { "const": "copy" } } },
+                  "then": { "not": { "required": ["access"] } }
+                }
+              ]
             }
           ]
         },

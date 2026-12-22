@@ -291,6 +291,8 @@ pub fn capture_current_projection_inputs(
                     Digest::of_text(&intent.target_claim_id),
                     &source,
                     intent.target_path.clone(),
+                    intent.writable,
+                    intent.follow_symlink,
                 )?)
             }
         }
@@ -422,6 +424,7 @@ fn classify(
     }
     let nonsecret_input_fingerprint = Digest::of_json(&json!({
         "configuration": configuration.configuration_digest(),
+        "githubConnector": configuration.github_connector_enabled(),
         "sources": selection.sources,
         "inputs": capture.metadata.into_iter().collect::<Vec<_>>(),
     }))

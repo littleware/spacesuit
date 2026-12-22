@@ -7,6 +7,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -15,6 +16,11 @@ import tomllib
 
 BUNDLE_LIMIT = 16 * 1024 * 1024
 TARGETS = [("x86-64", "amd64", 62), ("aarch64", "arm64", 183)]
+# Pin each Linux manifest so a single Docker daemon can pull both builders.
+RUST_BUILDER_DIGESTS = {
+    "amd64": "sha256:f591aca0861d3f65e216266d3fbc12a79985c6dce9f07c36ce18fe6f32eb8bfa",
+    "arm64": "sha256:a0112df77ceac6c8b3d3d9717aa1cd7da88ff8c6ca26a2eec979fe208bf10cfa",
+}
 ARTIFACTS = {
     "spacesuit-collaboration-worker": (0o500, BUNDLE_LIMIT),
     "spacesuit-collaborate": (0o555, 2 * 1024 * 1024),
@@ -114,11 +120,27 @@ def build_target(repository, platform):
         "--workdir", "/source", "--env", "CARGO_TARGET_DIR=/build",
         "--env", f"RUSTUP_TOOLCHAIN={toolchain}",
         "--env", "CARGO_PROFILE_RELEASE_STRIP=symbols",
+        "--env", "CARGO_PROFILE_RELEASE_OPT_LEVEL=s",
         "--env", "CARGO_PROFILE_RELEASE_LTO=thin",
         "--env", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
-        f"rust:{toolchain}-alpine", "cargo", "build", "--locked", "--release",
+        f"rust:{toolchain}-alpine@{RUST_BUILDER_DIGESTS[platform]}",
+        "cargo", "build", "--locked", "--release",
         "--package", "spacesuit-collaboration", "--bins",
     ], check=True)
+
+
+def source_binding(repository, encoded):
+    """The producer passes this value separately from the untrusted payload."""
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository).strip()
+    if len(revision) not in (40, 64) or any(c not in b"0123456789abcdef" for c in revision):
+        raise ValueError("invalid collaboration source revision")
+    return hashlib.sha256(revision + b"\0" + encoded).hexdigest()
+
+
+def require_binding(repository, encoded):
+    expected = os.environ.get("SPACESUIT_COLLABORATION_BINDING")
+    if not expected or expected != source_binding(repository, encoded):
+        raise ValueError("expected the trusted bundle binding for this revision")
 
 
 def main():
@@ -147,6 +169,7 @@ def main():
             encoded = stream.read(BUNDLE_LIMIT + 1)
         if len(encoded) > BUNDLE_LIMIT:
             raise ValueError("payload bundle exceeds 16 MiB")
+        require_binding(repository, encoded)
         bundle = json.loads(encoded, object_pairs_hook=unique_object)
         verify_bundle(bundle, version)
         write_bundle(bundle, output)
@@ -174,6 +197,11 @@ def main():
         raise ValueError("collaboration source changed during release assembly")
     verify_bundle(bundle, version)
     write_bundle(bundle, output)
+    binding = source_binding(repository, output.read_bytes())
+    print(f"SPACESUIT_COLLABORATION_BINDING={binding}")
+    if job_output := os.environ.get("GITHUB_OUTPUT"):
+        with open(job_output, "a", encoding="utf-8") as stream:
+            print(f"binding={binding}", file=stream)
 
 
 def write_bundle(bundle, output):

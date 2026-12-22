@@ -229,7 +229,7 @@ And transport loss or malformed responses retain the existing environment-sessio
 
 ## Edge cases to test
 
-1. Two messages arrive while one turn runs; ordinary messages queue, control targets current generation.
+1. While a turn runs, ordinary owner text steers that exact generation. Explicitly queued text enters the shared Codex pending list. At idle, ordinary text starts the next turn.
 2. Generated app-server schema and runtime versions or digests disagree.
 3. Hub client or environment session crashes after turn acceptance but before first progress event.
 4. A second client connects while the first remains attached; the app-server

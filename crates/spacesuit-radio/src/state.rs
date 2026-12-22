@@ -178,6 +178,7 @@ impl From<&ActiveTurn> for TargetedControl {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthorizedAction {
     Message,
+    QueueMessage,
     ForkThread,
     Status,
     ArchiveThread,
@@ -276,6 +277,17 @@ pub struct RadioJob {
 }
 
 impl RadioJob {
+    pub(crate) fn provider_order(&self) -> (jiff::Timestamp, &RadioId) {
+        (self.provider_timestamp.instant(), &self.message_id)
+    }
+
+    pub(crate) fn starts_turn(&self) -> bool {
+        matches!(
+            self.action_kind,
+            ActionKind::Message | ActionKind::FollowUp | ActionKind::NewThread
+        ) && self.control_target.is_none()
+    }
+
     pub fn transition(&mut self, next: JobState) -> Result<(), RadioError> {
         if !self.state.permits(next) {
             return Err(RadioError::new(
@@ -454,6 +466,8 @@ struct RadioCoreSnapshot {
     enabled: bool,
     enforcement_healthy: bool,
     history_watermark: Option<ProviderWatermark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_until: Option<RadioTimestamp>,
     reconciliation_gap: bool,
     last_reconciled_at: Option<RadioTimestamp>,
     logical_messages: Vec<LogicalMessageRecord>,
@@ -501,6 +515,7 @@ pub struct RadioCore {
     enabled: bool,
     enforcement_healthy: bool,
     history_watermark: Option<ProviderWatermark>,
+    pub(crate) history_until: Option<RadioTimestamp>,
     reconciliation_gap: bool,
     last_reconciled_at: Option<RadioTimestamp>,
     logical_messages: BTreeMap<LogicalMessageKey, LogicalMessage>,
@@ -535,6 +550,7 @@ impl RadioCore {
             enabled: true,
             enforcement_healthy: true,
             history_watermark: None,
+            history_until: None,
             reconciliation_gap: false,
             last_reconciled_at: None,
             logical_messages: BTreeMap::new(),
@@ -618,7 +634,7 @@ impl RadioCore {
             job_id: envelope.job_id.clone(),
             message_id: envelope.message_id.clone(),
             correlation_id: Some(envelope.correlation_id.clone()),
-            provider_timestamp: envelope.provider_timestamp,
+            provider_timestamp: envelope.provider_timestamp.clone(),
             action_kind: envelope.action.kind(),
             state: JobState::Normalized,
             command_id: None,
@@ -632,7 +648,7 @@ impl RadioCore {
                 .map(|attachment| attachment.owned_ref.clone())
                 .collect(),
         };
-        let action = match self.authorize(&envelope.action, &envelope.received_at) {
+        let action = match self.authorize(&envelope) {
             Ok(action) => action,
             Err(error) => {
                 job.transition(JobState::Failed)?;
@@ -670,6 +686,13 @@ impl RadioCore {
             return Ok(IngestDisposition::Rejected { job_id, error });
         }
 
+        if action == AuthorizedAction::QueueMessage {
+            job.action_kind = ActionKind::QueueMessage;
+        } else if envelope.action_source == crate::ActionSource::OrdinaryMessage
+            && envelope.action.attachments().is_empty()
+        {
+            job.action_kind = ActionKind::FollowUp;
+        }
         let control_target = match &action {
             AuthorizedAction::Steer(target)
             | AuthorizedAction::Interrupt(target)
@@ -677,6 +700,7 @@ impl RadioCore {
             | AuthorizedAction::InnerApprovalResponse { target, .. }
             | AuthorizedAction::RequestUserInputResponse { target, .. } => Some(target.clone()),
             AuthorizedAction::Message
+            | AuthorizedAction::QueueMessage
             | AuthorizedAction::ForkThread
             | AuthorizedAction::Status
             | AuthorizedAction::ArchiveThread
@@ -938,7 +962,7 @@ impl RadioCore {
             .map(|attachment| attachment.owned_ref.clone())
             .collect();
         job.transition(JobState::Normalized)?;
-        let action = match self.authorize(&envelope.action, &envelope.received_at) {
+        let action = match self.authorize(envelope) {
             Ok(action) => action,
             Err(error) => {
                 self.jobs
@@ -1030,9 +1054,10 @@ impl RadioCore {
 
     fn authorize(
         &mut self,
-        action: &InboundAction,
-        observed_at: &RadioTimestamp,
+        envelope: &ProviderInboundEnvelope,
     ) -> Result<AuthorizedAction, RadioError> {
+        let action = &envelope.action;
+        let observed_at = &envelope.received_at;
         if matches!(
             action,
             InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
@@ -1055,6 +1080,10 @@ impl RadioCore {
                         false,
                         "ordinary continuation is closed for an archived or deleted Codex thread",
                     ))
+                } else if envelope.action_source == crate::ActionSource::TextCommand {
+                    self.authorize_bound_thread_action(AuthorizedAction::QueueMessage)
+                } else if action.attachments().is_empty() && self.active_turn.is_some() {
+                    self.exact_active_turn().map(AuthorizedAction::Steer)
                 } else {
                     Ok(AuthorizedAction::Message)
                 }
@@ -1514,11 +1543,23 @@ impl RadioCore {
                 .jobs
                 .get(queued_id)
                 .expect("queued Radio job remains in the job map");
-            (job.provider_timestamp.instant(), &job.message_id)
-                < (queued.provider_timestamp.instant(), &queued.message_id)
+            job.provider_order() < queued.provider_order()
         });
         self.queue
             .insert(position.unwrap_or(self.queue.len()), job.job_id.clone());
+    }
+
+    /// A native turn can start between admission and the first dispatch. Freeze
+    /// that target before the command crosses the driver boundary.
+    pub(crate) fn prepare_dispatch(&mut self, job_id: &RadioId) -> Result<RadioJob, RadioError> {
+        let job = self
+            .jobs
+            .get_mut(job_id)
+            .ok_or_else(|| state_integrity("dispatch job disappeared"))?;
+        if job.state == JobState::Queued && job.action_kind == ActionKind::FollowUp {
+            job.control_target = self.active_turn.as_ref().map(TargetedControl::from);
+        }
+        Ok(job.clone())
     }
 
     pub fn take_next_queued(&mut self) -> Option<RadioId> {
@@ -1591,7 +1632,9 @@ impl RadioCore {
                 "tombstoned continuation has no Radio job",
             )
         })?;
-        if job.action_kind != ActionKind::Message || job.state != JobState::Queued {
+        if !matches!(job.action_kind, ActionKind::Message | ActionKind::FollowUp)
+            || job.state != JobState::Queued
+        {
             return Err(RadioError::new(
                 RadioErrorCode::InvalidState,
                 false,
@@ -2471,7 +2514,7 @@ impl RadioCore {
                 .filter(|job| {
                     self.active_turn.is_none()
                         && job.state == JobState::Dispatched
-                        && matches!(job.action_kind, ActionKind::Message | ActionKind::NewThread)
+                        && job.starts_turn()
                         && confirmed_turn.is_some_and(|turn| {
                             Some(turn.turn_generation) == self.thread_generation.checked_add(1)
                         })
@@ -2608,6 +2651,7 @@ impl RadioCore {
             enabled: self.enabled,
             enforcement_healthy: self.enforcement_healthy,
             history_watermark: self.history_watermark.clone(),
+            history_until: self.history_until.clone(),
             reconciliation_gap: self.reconciliation_gap,
             last_reconciled_at: self.last_reconciled_at.clone(),
             logical_messages: self
@@ -2847,6 +2891,7 @@ impl RadioCore {
             enabled: snapshot.enabled,
             enforcement_healthy: snapshot.enforcement_healthy,
             history_watermark: snapshot.history_watermark,
+            history_until: snapshot.history_until,
             reconciliation_gap: snapshot.reconciliation_gap,
             last_reconciled_at: snapshot.last_reconciled_at,
             logical_messages,
@@ -2995,6 +3040,11 @@ impl RadioCore {
         receipts
     }
 
+    #[cfg(all(unix, test))]
+    pub(crate) fn jobs_for_test(&self) -> impl Iterator<Item = &RadioJob> {
+        self.jobs.values()
+    }
+
     pub fn job(&self, job_id: &RadioId) -> Option<&RadioJob> {
         self.jobs.get(job_id)
     }
@@ -3033,10 +3083,7 @@ impl RadioCore {
         self.jobs
             .values()
             .filter(|job| job.state == JobState::Authorized && eligible(job))
-            .min_by(|left, right| {
-                (left.provider_timestamp.instant(), &left.message_id)
-                    .cmp(&(right.provider_timestamp.instant(), &right.message_id))
-            })
+            .min_by(|left, right| left.provider_order().cmp(&right.provider_order()))
             .map(|job| &job.job_id)
     }
 
@@ -4493,7 +4540,8 @@ mod tests {
                 "job-waiting",
                 "message-waiting",
                 "2026-08-23T18:00:00Z",
-                message("queued work"),
+                InboundAction::message(None, vec![crate::InboundAttachment::text_fixture()])
+                    .unwrap(),
             ))
             .unwrap();
         assert!(

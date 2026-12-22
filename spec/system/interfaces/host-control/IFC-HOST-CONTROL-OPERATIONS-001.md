@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-19'
+updated: '2026-11-19'
 version: 8.0.0
 provided_by:
   module: host-control
@@ -69,7 +69,10 @@ native; an unavailable Controller does not invalidate healthy running sessions.
 Setup/explicit project registration uses the prepared definition and existing Hub
 enrollment without creating an environment. Registration survives removal.
 Codex update and auth refresh are direct maintenance requests; live auth keeps its
-selected read/write binding, while copy refresh supplies selected new bytes.
+selected access mode, while copy refresh supplies selected new bytes.
+An observed mismatch between the selected live login and the idle serving
+account uses this same environment-scoped maintenance operation. The comparison
+adds no identifier or credential to the request, receipt or persistent state.
 
 ## Owner selection and shared provider records
 

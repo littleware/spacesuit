@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-27'
+updated: '2026-12-15'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -25,6 +25,14 @@ ephemeral. A continuation yields to live routing and other attachments.
 Independent live input is durably received before acknowledgement and ordered
 behind any outstanding earlier range. A missing anchor or conflicting
 immutable content is distinct from a rate limit or a full page.
+
+Persist the inclusive upper boundary of an unfinished interval before its
+first page. Resume from the confirmed message watermark using the original
+upper bound. Close each bounded walk before covering any subsequent outage.
+Use provider time or an exact provider head for the handoff to live input.
+Slack reply reads for the same app and workspace share a durable absolute
+retry deadline. Persist a 429 deadline before yielding and consult it before
+the next request across reconnects and restarts.
 
 ## Overview
 
@@ -101,6 +109,11 @@ provider adapters require separate rate/capability qualification.
    Spacesuit-hosted OAuth redirect lifecycle are not claimed. Any Slack-owned
    workspace authorization UI remains a Slack interaction and does not create
    a Spacesuit callback endpoint.
+   Bound Socket Mode opening, including name lookup and TLS negotiation, to
+   ten seconds of caller wait and at most four outstanding attempts per process.
+   Use a two-second socket write timeout. Return control on heartbeat frames
+   and check shutdown during opening and the initial application handshake.
+
 2. After Radio is enabled, the local operation resolves each exact literal,
    `env://NAME`, or `op://vault/item/field` whole-value token source without a
    shell or interactive token prompt and writes the value only to an
@@ -123,9 +136,10 @@ provider adapters require separate rate/capability qualification.
    membership, unfurl, and unrecognized subtypes. Reconciliation never executes
    a revised history body when the original accepted bytes cannot be proven.
 4. Interpret ordinary original owner content as one `message` action with
-   optional bounded attachments. A root message starts a Codex thread; a reply
-   queues a later turn for its exact attachment and is never silently converted
-   to steering. After optional leading whitespace, an exact `/command` or exact
+   optional bounded attachments. A root message starts a Codex thread; an ordinary text reply steers the active turn or resumes an idle chat.
+   An exact leading app mention followed by `queue <text>` submits text to
+   the attached Codex thread’s native pending list. Messages carrying files
+   continue through the complete staged attachment path. After optional leading whitespace, an exact `/command` or exact
    leading app mention is parsed against the reviewed command-disposition table
    generated from the pinned Codex source. A supported form normalizes to the
    corresponding closed thread, status, catalog, steer, interrupt, or cancel

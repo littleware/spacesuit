@@ -21,6 +21,26 @@ use spacesuit_core::runtime_control::{
 
 use super::*;
 
+const LIVE_AUTH_POLL_INTERVAL: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ServiceSurvey {
+    Retained,
+    LiveAuthentication,
+}
+
+impl ServiceSurvey {
+    fn due(now: Instant, retained: &QuietInterval, live_auth: &QuietInterval) -> Option<Self> {
+        if now >= retained.due {
+            Some(Self::Retained)
+        } else if now >= live_auth.due {
+            Some(Self::LiveAuthentication)
+        } else {
+            None
+        }
+    }
+}
+
 const CONNECTION_LIMIT: usize = 32;
 const QUEUE_LIMIT: usize = 2 * CONNECTION_LIMIT;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -507,6 +527,9 @@ pub(super) fn serve<R: RuntimeResources>(
     let mut reported_control_failure = false;
     let mut control_renewal_at = Instant::now();
     let mut service_schedule = QuietInterval::new(Instant::now(), SERVICE_RECOVERY_IDLE_INTERVAL);
+    let mut auth_schedule = QuietInterval::new(Instant::now(), LIVE_AUTH_POLL_INTERVAL);
+    let mut auth_cursor = None;
+    let mut active_survey = ServiceSurvey::Retained;
     let mut protection_schedule = QuietInterval::new(Instant::now(), PROTECTION_IDLE_INTERVAL);
     let mut cleanup_retry_at = Instant::now();
     loop {
@@ -568,6 +591,7 @@ pub(super) fn serve<R: RuntimeResources>(
         let monotonic_now = Instant::now();
         let mut recovery_wait = service_schedule
             .wait(monotonic_now, owner.service.service_recovery_pending())
+            .min(auth_schedule.wait(monotonic_now, owner.service.service_recovery_pending()))
             .min(protection_schedule.wait(
                 monotonic_now,
                 owner.service.protection_observation_pending(),
@@ -622,13 +646,23 @@ pub(super) fn serve<R: RuntimeResources>(
                     }
                 }
                 let pending = owner.service.service_recovery_pending();
-                if !pending && Instant::now() < service_schedule.due {
-                    continue;
-                }
                 let result = if pending {
                     owner.service.poll_service_recovery()
                 } else {
-                    owner.service.start_service_recovery(&mut recovery_cursor)
+                    let Some(next) =
+                        ServiceSurvey::due(Instant::now(), &service_schedule, &auth_schedule)
+                    else {
+                        continue;
+                    };
+                    active_survey = next;
+                    match next {
+                        ServiceSurvey::Retained => {
+                            owner.service.start_service_recovery(&mut recovery_cursor)
+                        }
+                        ServiceSurvey::LiveAuthentication => {
+                            owner.service.start_live_auth_observation(&mut auth_cursor)
+                        }
+                    }
                 };
                 if owner.service.service_recovery_pending() && matches!(&result, Ok(None)) {
                     continue;
@@ -647,7 +681,10 @@ pub(super) fn serve<R: RuntimeResources>(
                     Err(_) => true,
                 };
                 if !owner.service.service_recovery_pending() {
-                    service_schedule.reset(Instant::now());
+                    match active_survey {
+                        ServiceSurvey::Retained => service_schedule.reset(Instant::now()),
+                        ServiceSurvey::LiveAuthentication => auth_schedule.reset(Instant::now()),
+                    }
                 }
                 owner.complete_wait()?;
                 if failed && !reported_recovery_failure {
@@ -664,6 +701,10 @@ pub(super) fn serve<R: RuntimeResources>(
 struct ConnectionPermit(Arc<AtomicUsize>);
 
 impl ConnectionPermit {
+    #[allow(
+        deprecated,
+        reason = "Atomic try_update is unstable on the Rust 1.94 minimum"
+    )]
     fn acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
         active
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {

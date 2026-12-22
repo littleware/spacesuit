@@ -160,6 +160,8 @@ fn restore_snapshot(
             snapshot.observation,
             AdmissionObservation::Healthy | AdmissionObservation::Degraded(_)
         )
+        || current.network.binding.engine.namespace_uid
+            != previous.network.binding.engine.namespace_uid
         || current.network.binding.target != previous.network.binding.target
         || current.network.binding.bindings != previous.network.binding.bindings
         || current.security != previous.security
@@ -2410,6 +2412,17 @@ pub(super) mod admission_tests {
             current.network.binding.engine.incarnation_digest =
                 Digest::of_text("replacement-observer");
             current.network.binding.engine.pod_uid = "00000000-0000-0000-0000-000000000099".into();
+            current.network.binding.engine.container_id =
+                format!("containerd://{}", "a".repeat(64));
+            let mut stale = current.clone();
+            stale.network.binding.engine.namespace_uid =
+                "00000000-0000-0000-0000-000000000098".into();
+            assert!(restore_snapshot(&persisted, &previous, &stale, RESTORED.into()).is_err());
+            let mut changed_program = current.clone();
+            changed_program.network.program_digest = Some(Digest::of_text("different-program"));
+            assert!(
+                restore_snapshot(&persisted, &previous, &changed_program, RESTORED.into()).is_err()
+            );
             let restored =
                 restore_snapshot(&persisted, &previous, &current, RESTORED.into()).unwrap();
             assert_eq!(restored.binding, original.binding);

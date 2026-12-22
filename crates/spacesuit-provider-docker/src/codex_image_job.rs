@@ -342,10 +342,10 @@ chmod 0444 /layer/opt/spacesuit/image-contract.json
     );
     let mut dockerfile = format!(
         "FROM {} AS preparation\nUSER 0:0\nCOPY update.sh prepare.sh package.tar.gz /tmp/spacesuit-image-job/\nRUN {}\nFROM {}\nCOPY --from=preparation /layer/ /\nRUN {}\nLABEL {}=\"{}\"\n",
-        &parent_tag,
+        parent_tag,
         serde_json::to_string(&["/bin/sh", "/tmp/spacesuit-image-job/prepare.sh"])
             .map_err(|_| invalid())?,
-        &parent_tag,
+        parent_tag,
         serde_json::to_string(&["/bin/sh", "-c", &verify]).map_err(|_| invalid())?,
         LABEL,
         identity.as_str()

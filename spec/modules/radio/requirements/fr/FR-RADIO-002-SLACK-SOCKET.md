@@ -17,6 +17,13 @@ applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 
 # FR-RADIO-002-SLACK-SOCKET: Use Slack through outbound Socket Mode and Web API connections
 
+### Recovery across Slack outages
+
+Radio SHALL restrict thread reply reconciliation to the verified lower
+checkpoint and the fixed end of the missing interval. A process restart SHALL
+retain unfinished bounds and confirmed progress. A reply-method rate limit
+SHALL survive restart and govern all affected routes until Slack's deadline.
+
 ## Requirement statement
 
 The v1 Slack adapter SHALL run in the installation-scoped Radio Hub and use

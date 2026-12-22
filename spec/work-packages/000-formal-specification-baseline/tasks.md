@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-21'
+updated: '2026-12-21'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -309,7 +309,7 @@ base-image build failure; neither full specification tooling nor release accepta
   - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
   - Tests: ["TC-ACC-PLATFORM-002"]
 - Steps:
-  1. Add the choice between another task in the same environment and a fresh environment to the introduction and benefits, state that collaborating agents agree on an interface and implement it in their own workspaces, name personal instructions and selected skills, and present the environment-private Docker engine on Docker Desktop as a benefit.
+  1. Show when to share a workspace or start fresh. Cover personal instructions, selected skills, and optional private Docker engines. Include a Slack collaboration example and check the native Fresh and Codex version limits against the Radio guide.
   2. Amend the README rules, publish the private-engine part of `CLAIM-DOCKER-ENGINES`, and recompute `contentRevision`.
   3. Run the manifest schema, digest, revision, punctuation, and link checks.
 - Definition of done:

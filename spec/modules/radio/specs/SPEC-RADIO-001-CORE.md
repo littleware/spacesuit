@@ -34,7 +34,9 @@ turn, item and lossless text-part identities for stable provider delivery IDs.
 The existing journal retains only those IDs/content digests; the existing
 outbox retains pending bodies. Commit delivery checkpoints with staged output,
 recover orphan metadata, and order retries by the saved message sequence.
-Native client IDs matching Radio jobs suppress only those input echoes.
+Native client IDs matching Radio jobs suppress input echoes. An explicit
+queue request is separate from the eventual native user message. Project
+that message in its turn with the text retained by Codex, including edits.
 An entire assistant commentary item first observed with Slack progress off
 receives its ordinary durable part checkpoints without enqueuing a provider
 post. All parts of a final answer are delivered. The existing digest and
@@ -170,9 +172,8 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
    shell, or accept lifecycle requests. No direct Docker exec, engine socket,
    sidecar provider relay, or second app-server participates.
 9. Serialize Radio-local commands, events, and interactions for each writable
-    Codex thread under one fenced Radio lease. While a turn runs, ordinary
-    messages queue as later turns; only typed steer or interrupt targets the
-    exact active turn. Admit an official-client or Radio read/resume against the
+    Codex thread under one fenced Radio lease. During an active turn, ordinary owner text steers its exact generation.
+    Explicitly queued text goes directly to the native shared pending list. Admit an official-client or Radio read/resume against the
     exact thread without requiring another client to disconnect, without a
     client-ownership lock, and without waiting for an active turn or pending
     request to finish. The authoritative app-server may keep several clients
