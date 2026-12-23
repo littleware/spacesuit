@@ -139,11 +139,11 @@ is deferred until public release. Both repositories were re-read as private;
 no hosted workflow, GHCR upload, public visibility change or Apple credential
 upload occurred.
 
-- The [Mac/payload test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-0b74dbc78e78)
+- The Mac/payload test prerelease (`homebrew-test-0b74dbc78e78`)
   contains seven frozen assets from source
   `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`. Checksum-list SHA-256:
   `aee108e260a8c8c887aee0a5d59a41f1c82b787ce943091fcf968285cffb78e7`.
-- The separate [Homebrew bottle prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-bottles-0b74dbc78e78)
+- The separate Homebrew bottle prerelease (`homebrew-bottles-0b74dbc78e78`)
   contains the standard ARM64 macOS 27 bottle, its metadata, notes and checksum
   list. Its four assets are immutable inputs to the delivery check. Checksum-list
   SHA-256: `d208e6ae766d5e82a5820b67b73cf0060ad29857feca0de5888443b000006504`.

@@ -48,119 +48,20 @@ sections do not supersede this continuation or establish native gate acceptance.
 
 ### Read these documents first
 
-- [Specification storage and lifecycle](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/README.md)
-- [Work-package registry and accepted entry conditions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/README.md)
-- [WP-021 specification](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/spec.md), [plan](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/plan.md), and [tasks](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/tasks.md)
-- [Provider v5 interface](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/IFC-RADIO-PROVIDER-001.md) and [machine-readable schema](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/schema.json)
-- [Control-plane architecture decision](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/architecture/adr/ADR-022.md)
-- [Current package evidence and limitations](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/work-packages/WP-021/result.md)
-- [G8R contribution](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/gates/G8R/WP-021-contribution.md), [G10 contribution](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/gates/G10/WP-021-contribution.md), [gate definitions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/gates.yaml), and [scope dispositions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/scope.yaml)
+- [Specification storage and lifecycle](../../README.md)
+- [Work-package registry and accepted entry conditions](../README.md)
+- [WP-021 specification](spec.md), [plan](plan.md), and [tasks](tasks.md)
+- [Provider v5 interface](../../system/interfaces/radio/IFC-RADIO-PROVIDER-001.md) and [machine-readable schema](../../system/interfaces/radio/schema.json)
+- [Control-plane architecture decision](../../system/architecture/adr/ADR-022.md)
+- [Current package evidence and limitations](../../reports/work-packages/WP-021/result.md)
+- [G8R contribution](../../reports/gates/G8R/WP-021-contribution.md), [G10 contribution](../../reports/gates/G10/WP-021-contribution.md), [gate definitions](../../system/gates.yaml), and [scope dispositions](../../system/scope.yaml)
 
-The [supporting-context archive](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz)
-contains the remaining canonical requirements, designs, testcases, schemas,
-dependency and gate reports, plus the complete unchanged pinned specification tooling
-skills, authoring framework, validator, policy, and CODEOWNERS. The complete
-supporting graph is included because the validator checks references and entry
-conditions across the canonical tree. It is existing text source, not build
-output or a generated evidence corpus. specification tooling's existing import provenance
-and license classification are retained in `spec-tools/provenance.yaml`.
+### Historical handoff
 
-Archive SHA-256: `059673035f5b752382ebc3f2757049ccef061b8e6d92bffd220614df8bdb1df3`.
-Archive inventory: 678 text files; 4,289,569 uncompressed bytes; 1,067,683 archive bytes.
-Primary files tracked by the initial draft were omitted from the archive.
-The continuation tracks directly amended canonical files; restoration skips
-those tracked paths and adds only missing supporting inputs.
-
-### Restore once in a clean checkout of this PR
-
-Run from the repository root in the Spacesuit container. Inspect any existing
-local specification/tooling files first; restoration skips tracked files and
-refuses to overwrite any other existing file. Do not restore an older snapshot over subsequent
-work. Git, the repository Rust toolchain, and Python must be available in the
-development environment.
-
-```bash
-printf '%s\n' \
-  '/spec/' '/spec-tools/' '/.skills/' '/bin/spec-tools' \
-  '/.github/spec-tools-policy.yml' '/.github/CODEOWNERS' '/.venv/' \
-  >> "$(git rev-parse --git-path info/exclude)"
-
-printf '%s  %s\n' \
-  '059673035f5b752382ebc3f2757049ccef061b8e6d92bffd220614df8bdb1df3' \
-  'spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz' \
-  | sha256sum --check
-
-python3 - <<'RESTORE'
-from pathlib import Path, PurePosixPath
-import shutil
-import subprocess
-import tarfile
-
-root = Path.cwd()
-tracked = set(subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"))
-archive = root / "spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz"
-with tarfile.open(archive, "r:gz") as source:
-    pending = []
-    for member in source.getmembers():
-        relative = PurePosixPath(member.name)
-        if relative.is_absolute() or ".." in relative.parts or not member.isfile():
-            raise SystemExit("Unsafe archive member")
-        if relative.as_posix() in tracked:
-            continue
-        target = root.joinpath(*relative.parts)
-        if target.exists() or target.is_symlink():
-            raise SystemExit(f"Existing untracked path: {relative}")
-        if any(parent.is_symlink() for parent in target.parents if parent != root):
-            raise SystemExit("Symlink in restoration path")
-        pending.append((member, target))
-    for member, target in pending:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with source.extractfile(member) as incoming, target.open("xb") as outgoing:
-            shutil.copyfileobj(incoming, outgoing)
-        target.chmod(member.mode & 0o777)
-RESTORE
-
-python3 -m venv .venv
-.venv/bin/python -m pip install \
-  PyYAML==6.0.3 jsonschema==4.26.0 referencing==0.37.0
-```
-
-These exclusions keep restored context and the Python environment out of
-ordinary staging; the draft's already tracked canonical files remain tracked.
-When implementation changes a restored canonical file, explicitly stage that
-exact file with `git add -f`, as authorized by this portable handoff. Do not
-stage the complete restored tree, generated views, caches, or temporary files.
-Edit canonical files at their original paths; the archive remains the initial
-handoff and is not another authored source of truth.
-
-The pinned tools are shipped byte-for-byte; the trust anchor, executable
-validation rules, and `AGENTS.md` are unchanged. Full validation must follow
-`.github/spec-tools/README.md`. For a trusted image whose physical Git executable
-is `/usr/bin/git`, the Linux invocation is:
-
-```bash
-spec-tools_base=ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd
-spec-tools_repo="$(pwd -P)"
-spec-tools_bootstrap_dir="$(mktemp -d)"
-
-/usr/bin/git --no-replace-objects show \
-  "$spec-tools_base:.github/spec-tools/bootstrap.py" \
-  > "$spec-tools_bootstrap_dir/bootstrap.py"
-
-"$spec-tools_repo/.venv/bin/python" -I -B \
-  "$spec-tools_bootstrap_dir/bootstrap.py" \
-  --repo-root "$spec-tools_repo" \
-  --git-executable /usr/bin/git \
-  --base-commit "$spec-tools_base" \
-  --head-commit "$(/usr/bin/git rev-parse HEAD)"
-```
-
-Verify the selected Git executable is trusted, physical, and outside the
-checkout before using that command. If the image uses another location, use
-its independently trusted absolute physical Git path; do not select it from
-inherited `PATH`. Remove only the newly created bootstrap temporary directory
-after the check. A failed bootstrap is a visible blocker, not authorization
-to change the trust anchor or weaken a validator.
+The temporary archive used for the initial handoff has been retired. This
+checkout now includes the [canonical specification](../../README.md).
+Follow the [repository guide](../../../AGENTS.md) for current validation.
+The dated results below describe the original runs.
 
 ### Initial implementation checkpoint (completed by this continuation)
 

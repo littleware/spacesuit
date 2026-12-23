@@ -38,18 +38,10 @@ packages produce the evidence required to advance them.
 - `work-packages/`: one execution bundle per gated work package.
 - `reports/`: validation, traceability, and gate evidence.
 
-The imported authoring framework, framework schemas, skills, and validation
-tools live separately under their pinned local toolchain paths. There is no
-second authored or authoritative generated tree.
-
-On 2026-09-18, the owner superseded the temporary private-repository decision
-and selected the Spacesuit product repository for the complete specification
-and authoring tools. Track and review all authored `spec/` artifacts here,
-including draft packages and concise evidence reports. The later owner
-correction in PR #112 keeps `spec-tools/` local and ignored. `.skills/`,
-`bin/spec-tools`, and their policy files remain tracked at their separate paths.
-The framework is authoring and validation tooling, not a duplicate product
-contract or a product runtime dependency.
+This repository tracks authored specifications, draft packages and concise
+evidence reports. Local specification tools and generated views stay outside
+the tracked tree. See the [repository guide](../AGENTS.md) for the validation
+procedure that applies to this checkout.
 
 WP-026's later owner direction keeps its qualification harness and evidence local
 and outside product commits; its canonical contract and test intent remain tracked.
