@@ -15,25 +15,27 @@ from prepare import git
 import publish
 import stage
 import version
+from test_check_local_upgrade import isolated_git
 
 
 class Preparation(unittest.TestCase):
     def setUp(self):
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
         self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(isolated_git())
         git("init", "-q", "-b", "main")
         git("config", "user.email", "test@example.test")
         git("config", "user.name", "Test")
         git("config", "commit.gpgSign", "false")
-        Path("Cargo.toml").write_text('[workspace]\nmembers = ["cli"]\n[workspace.package]\nversion = "0.1.0"\n')
+        Path("Cargo.toml").write_bytes(b'[workspace]\nmembers = ["cli"]\n[workspace.package]\nversion = "0.1.0"\n')
         Path("cli").mkdir()
-        Path("cli/Cargo.toml").write_text('[package]\nname = "spacesuit-cli"\nversion.workspace = true\n')
-        Path("Cargo.lock").write_text('version = 4\n[[package]]\nname = "spacesuit-cli"\nversion = "0.1.0"\n'
-                                      '[[package]]\nname = "example"\nversion = "0.1.0"\nsource = "registry"\n')
-        Path("README.md").write_text(
-            "<h1>Work together.</h1>\n\nSpacesuit helps you [get started](docs/setup.md).\n\n"
-            "## What Spacesuit does\n\n- **Compare ideas.** Test two changes in separate workspaces.\n"
-            "  More detail belongs in the guide.\n\n## Other content\n\n- **Details.** More information.")
+        Path("cli/Cargo.toml").write_bytes(b'[package]\nname = "spacesuit-cli"\nversion.workspace = true\n')
+        Path("Cargo.lock").write_bytes(b'version = 4\n[[package]]\nname = "spacesuit-cli"\nversion = "0.1.0"\n'
+                                       b'[[package]]\nname = "example"\nversion = "0.1.0"\nsource = "registry"\n')
+        Path("README.md").write_bytes(
+            b"<h1>Work together.</h1>\n\nSpacesuit helps you [get started](docs/setup.md).\n\n"
+            b"## What Spacesuit does\n\n- **Compare ideas.** Test two changes in separate workspaces.\n"
+            b"  More detail belongs in the guide.\n\n## Other content\n\n- **Details.** More information.")
         self.base = self.commit("First project setup")
         self.releases = []
         self.enterContext(patch.object(stage, "api", side_effect=self.metadata))
@@ -173,13 +175,13 @@ class Preparation(unittest.TestCase):
         self.previous()
         base = self.commit("Fix project selection")
         for path, data in version.version_files(prepare.plan(base)).items():
-            Path(path).write_text(data)
+            Path(path).write_bytes(data.encode("utf-8"))
         tip = self.commit("Prepare Spacesuit v0.1.1 (#15)")
         ready = prepare.plan(tip)
         self.assertEqual(ready.version, "0.1.1")
         self.assertNotIn("#15", ready.notes)
         self.assertEqual(version.version_files(ready), {})
-        Path("Cargo.lock").write_text(Path("Cargo.lock").read_text().replace("0.1.1", "0.2.0"))
+        Path("Cargo.lock").write_bytes(Path("Cargo.lock").read_bytes().replace(b"0.1.1", b"0.2.0"))
         with self.assertRaisesRegex(ValueError, "identities"):
             version.version_files(prepare.plan(self.commit("Edit lock")))
 

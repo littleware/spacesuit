@@ -41,7 +41,7 @@ class Release(unittest.TestCase):
         self.directory = root / "assets"
         self.directory.mkdir()
         metadata = bundle(self.directory) | {"codexRelease": "tags/rust-v0.179.0"}
-        (self.directory / "release-notes.md").write_text(self.notes)
+        (self.directory / "release-notes.md").write_bytes(self.notes.encode("utf-8"))
         (self.directory / "release.json").write_text(json.dumps(metadata))
         self.checksum = freeze(self.directory)
         self.stack.enter_context(patch.dict(os.environ, {
@@ -210,7 +210,7 @@ class Release(unittest.TestCase):
             self.assertEqual(drive.drive(args), 72)
         self.assertEqual(self.controller, {"version": "0.1.0", "notes": body, "expected_base": REVISION})
         os.environ.update(RELEASE_BODY=body, RELEASE_VERSION="0.1.0", EXPECTED_BASE=REVISION)
-        (self.directory / "release-notes.md").write_text(self.notes)
+        (self.directory / "release-notes.md").write_bytes(self.notes.encode("utf-8"))
         self.checksum = self.receipt["checksum"] = freeze(self.directory)
         frozen = self.draft()
         self.assertEqual(self.github.release["body"], self.notes)
@@ -234,7 +234,7 @@ class Release(unittest.TestCase):
             self.assertNotIn("### Your first project", self.notes)
             self.assertEqual(self.writes, [])
             os.environ.update(RELEASE_BODY=body, EXPECTED_BASE=REVISION)
-            (self.directory / "release-notes.md").write_text(self.notes)
+            (self.directory / "release-notes.md").write_bytes(self.notes.encode("utf-8"))
             self.checksum = freeze(self.directory)
             self.draft()
         self.assertEqual(self.github.release["body"], self.notes)
@@ -263,7 +263,7 @@ class Release(unittest.TestCase):
         for path in ("Cargo.toml", "Cargo.lock"):
             self.files[path] = self.files[path].replace("0.1.0", "0.0.9")
         self.notes = self.notes.replace(REVISION, self.main)
-        (self.directory / "release-notes.md").write_text(self.notes)
+        (self.directory / "release-notes.md").write_bytes(self.notes.encode("utf-8"))
         self.checksum = self.receipt["checksum"] = freeze(self.directory)
 
         def merge(proposal, changes, check):
@@ -346,12 +346,12 @@ class Release(unittest.TestCase):
 
     def test_replaced_candidate_notes_and_edited_draft_prevent_delivery(self):
         path = self.directory / "release-notes.md"
-        path.write_text(self.notes.replace("workspace", "environment"))
+        path.write_bytes(self.notes.replace("workspace", "environment").encode("utf-8"))
         freeze(self.directory)
         with self.assertRaisesRegex(ValueError, "Candidate inputs"):
             self.draft()
         self.assertEqual(self.writes, ["build"])
-        path.write_text(self.notes)
+        path.write_bytes(self.notes.encode("utf-8"))
         freeze(self.directory)
         frozen = self.draft("42")
         self.approve()
