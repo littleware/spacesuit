@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-14'
+updated: '2026-12-23'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -353,6 +353,13 @@ guide. It adds no service, resident proxy, listener, dependency, public interfac
 or state store. One small per-alias SSH include is the only additional runtime
 artifact. Accepted prerequisites remain the basis; trusted specification validation
 precedes implementation and final package checks precede publication.
+
+### Owner-requested 2026-12-23 installed SSH executable correction
+
+T009 also covers launches from temporary builds. Generated SSH preparation
+and Kubernetes proxy commands must use the installed Spacesuit entry point
+and remain usable after the launching worktree is removed. This changes only
+native command selection in the existing SSH registration and its tests.
 
 ### Owner-requested 2026-09-10 client continuity correction
 

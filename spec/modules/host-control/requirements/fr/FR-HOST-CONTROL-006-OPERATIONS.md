@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-12-23'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -112,6 +112,7 @@ And an unsafe or unverifiable comparison fails before lifecycle or credential mu
 Given an owned environment is activated or recovered for official clients
 When Spacesuit publishes its SSH connection
 Then readiness requires authenticated execution through its generated alias with strict host-key verification
+And every saved Spacesuit command uses the installed executable even after the launching worktree is removed
 And Spacesuit declares that alias and its workspace in Desktop's supported versioned project configuration and requests the installed app to import it
 And repeated registration preserves other projects settings labels task checkouts and history without duplicate declarations
 And unsupported or unsafe configuration and failed SSH authentication cannot produce a false successful registration

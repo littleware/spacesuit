@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-20'
+updated: '2026-12-23'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -291,6 +291,10 @@ preparation command before reading the current endpoint through an owned include
 Its bounded versioned selector contains only the native
 project root, project identity, environment ID, and session; encode it as URL-safe base64 JSON
 in the existing owned SSH file so paths and names never become shell syntax.
+Select the installed Spacesuit command before changing a pending or ready
+registration. Keep its absolute installation path, including package-manager
+links, in preparation and Kubernetes proxy commands. Test with isolated
+installation and build directories and a missing installation.
 Quote the trusted native executable for the host OpenSSH implementation and
 escape its percent expansions. Reject malformed, unsupported, mismatched,
 relative-root, or oversized selectors before activation. The owner permits this

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-12-23'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -409,6 +409,15 @@ The existing app configuration importer applies declarations when available.
 No task relocation, private Desktop-state editing, new daemon, or app-server
 protocol driver is involved; absence of the optional Desktop application does
 not make authenticated SSH unavailable.
+
+Resolve the installed Spacesuit entry point when publishing an SSH command.
+Keep a verified absolute installed invocation, including its stable link.
+For a source build, resolve the installed bin directory on the native PATH.
+Exclude relative entries and build outputs.
+Use the same selection for preparation and the Kubernetes proxy. If no
+installation is available, report the missing installation before replacing
+any saved wrapper, host pin or endpoint. Reconnect uses the recorded absolute
+command independently of the SSH client's PATH.
 
 The generated SSH alias performs finite native preparation before direct OpenSSH
 transport. The owner permits preparation during selected SSH settings inspection.

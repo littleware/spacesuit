@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-20'
+updated: '2026-12-23'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -326,6 +326,11 @@ automated_by: []
     Stop and then remove the disposable compute and prove reconnect fails
     without starting or recreating it. Reject an altered immutable compute
     identity even when its display name matches.
+    Publish pending and ready SSH settings from a temporary worktree with an
+    installed CLI on PATH. Remove the worktree and change the client PATH.
+    Verify OpenSSH invokes the installed helper with the exact selector and
+    the Kubernetes proxy uses the same installation. Cover a package-manager
+    link update and preservation of existing files when discovery fails.
     Keep a real SSH command open after preparation exits; replace the tested
     native executable and prove the command is still usable. Retire only owned
     endpoint includes and preserve unrelated files. Verify server-side recovery

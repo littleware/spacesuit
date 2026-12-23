@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-20'
+updated: '2026-12-23'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -160,7 +160,7 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   - Tests: ["TC-ACC-HOST-CONTROL-001"]
 - Steps:
   1. Validate the bounded existing-boundary implementation contract before changing the connection path.
-  2. Run finite preparation before direct OpenSSH, with safe selector encoding, current launch/controller reuse, stable host-key identity, nonrecursive authenticated readiness, and an ownership-bound endpoint include. Refresh existing aliases through native launch.
+  2. Run finite preparation before direct OpenSSH, with safe selector encoding, current launch/controller reuse, stable host-key identity, nonrecursive authenticated readiness, and an ownership-bound endpoint include. Refresh existing aliases through native launch. Exercise preparation and Kubernetes proxy publication from a temporary build, remove the build and verify the installed command still works.
   3. Prove real SSH recovery after a disposable container restart with unchanged alias, exact retained state, and one app-server; cover concurrency, invalid selectors, strict pin failure, stale port, preparation failure, settings inspection, unrelated hosts, and owned include cleanup. Keep SSH usable after preparation exits and while replacing the native executable. Reuse T012's headless recovery proof without a native client.
      For the November 19 correction, verify overlapping settings reads and
      exclusive writes and recovery, then exercise the selected-message
