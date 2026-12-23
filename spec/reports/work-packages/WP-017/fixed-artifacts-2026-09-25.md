@@ -144,7 +144,7 @@ Both Mac packages passed their native Rust, DMG and temporary Homebrew
 install/reinstall/identity/uninstall checks in
 [run 36215957394]([historical workflow run]).
 They remain in the private, non-latest
-[test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-5341907bde77).
+test prerelease (`homebrew-test-5341907bde77`).
 Their published DMG digests still match the previously downloaded bytes;
 both release manifest downloads match their asset digests and confirm the
 same source, product version, native target and `unsigned-precheck` trust.

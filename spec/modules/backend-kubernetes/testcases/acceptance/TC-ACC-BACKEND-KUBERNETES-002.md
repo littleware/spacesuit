@@ -73,19 +73,17 @@ timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior, required automation or
 owner-manual evidence is BLOCKED and contradiction is FAIL. Schema validity alone
 proves no runtime claim.
-The [installation command tests](../../../../../crates/spacesuit-runtime/src/installation/live_tests.rs)
-cover public setup, retained reinstall and removal. The
-[model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
-exercises default-mode update and actual thread continuation. The
-[strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
-exercises the deferred next-start path; its passing assertions and remaining
-qualification are recorded in the installation report. The
-[modified-package journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong_tamper.rs)
-requires an activation-specific refusal, closed supervision without a child,
-and unchanged active package and claims after an admitted agent modifies the
-staged archive. The
-[system upgrade journeys](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
-use separate Controller and Hub selectors with one shared runner. Each checks
+
+The following tests use the local WP-026 qualification harness.
+The installation command tests cover public setup, retained reinstall and
+removal. The model journey exercises default-mode update and actual thread
+continuation. The strong model journey exercises the deferred next-start path.
+The installation report records its passing assertions and remaining
+qualification. The modified-package journey requires an activation-specific
+refusal, closed supervision without a child, and unchanged active package and
+claims after an admitted agent modifies the staged archive. The system upgrade
+journeys use separate Controller and Hub selectors with one shared runner.
+Each checks
 private installed compatible upgrade/rollback through public exec and independently
 verified same-thread edits, unsupported retained-state refusal, exact preservation
 and guarded restoration. Hub transitions also retain a synthetic fixture credential
@@ -97,8 +95,7 @@ Ordinary observations follow the
 with actual counts and partial or unavailable metrics reported explicitly. Shared
 live request totals never supply expected-count assertions or wait barriers;
 collector bookkeeping alone cannot fail a product-behavior verdict or block
-implementation. The existing
-[cached measurement runner](../../../../../crates/spacesuit-runtime/src/installation/live_tests/performance.rs)
+implementation. The existing cached measurement runner
 implements complete start, actual Codex-client, SSH-shell and status series,
 independent useful-work checks and ten-minute resource windows. Actual telemetry
 coverage, elapsed time and sample counts are reported rather than used as

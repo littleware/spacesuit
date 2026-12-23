@@ -232,7 +232,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   (19 existing ignored), native package checks and temporary Homebrew
   install/reinstall/identity/uninstall checks. The exact DMGs, checksums and
   manifests are published in the private, non-latest
-  [test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-5341907bde77).
+  test prerelease (`homebrew-test-5341907bde77`).
   Both downloaded release DMGs match their recorded SHA-256 values.
   [Tap PR 5](https://github.com/littleware/homebrew-spacesuit/pull/5) merged the actual
   formula at `afd04f37f05f43b85291365f07f65a974f22fb4b`; its bytes match the
@@ -270,7 +270,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   frozen source; equivalent hosted workflows remain available. This supersedes
   the earlier private-tap credential blocker for the selected new tap. Anonymous
   public access and owner-deferred signing remain separate.
-- The September 26 [private publication rehearsal](../../reports/work-packages/WP-017/private-publication-2026-09-26.md)
+- The September 26 private publication rehearsal
   completes the private orchestration path: frozen native packages, source,
   notes and image archive; private image publication and pull verification;
   successful merged Homebrew evidence; and recovery of a partially uploaded

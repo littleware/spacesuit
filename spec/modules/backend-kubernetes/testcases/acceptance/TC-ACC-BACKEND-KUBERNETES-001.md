@@ -50,10 +50,11 @@ timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior, required automation or
 owner-manual evidence is BLOCKED and contradiction is FAIL. Schema validity alone
 proves no runtime claim.
-The [default model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs),
-[strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
-and [installed image replacement case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/image_replacement.rs)
-exercise their stated public-command, file-change, thread-continuation and original-operation replay assertions.
+
+The following tests use the local WP-026 qualification harness.
+The default model journey, strong model journey and installed image replacement
+case exercise their stated public-command, file-change, thread-continuation
+and original-operation replay assertions.
 Their bounded results and blockers are recorded in the installation report;
 none substitutes for the required real-client journeys or a complete-case verdict.
 
@@ -252,11 +253,11 @@ UIDs, unchanged separate claims and acknowledged data, and another independently
 tested edit in the original Codex thread. Retain the embedded ENOSPC assertions
 and exact final cleanup; do not apply embedded-device assertions after migration.
 
-The [selected external Kubernetes case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/external_kubernetes.rs)
-uses one separate bounded target cluster and distinct synthetic write/read-only
-credentials. Real Codex work changes and rereads the allowed ConfigMap; independent
-API checks verify exact object identity, preserved unrelated data and Forbidden
-responses outside the selected authority. Both selections must remain unable to
+The selected external Kubernetes case uses one separate bounded target cluster
+and distinct synthetic write/read-only credentials. Real Codex work changes
+and rereads the allowed ConfigMap. Independent API checks verify exact object
+identity, preserved unrelated data and Forbidden responses outside the
+selected authority. Both selections must remain unable to
 reach the independently healthy hosting API or obtain its mounted credentials.
 The fixture verifies projected credential scope and removes only recorded owned
 resources after public hosting-runtime removal. Its live result belongs in the

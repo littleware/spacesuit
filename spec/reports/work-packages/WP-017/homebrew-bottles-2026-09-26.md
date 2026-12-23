@@ -13,7 +13,7 @@ remain private; the existing tap repository is unchanged.
 - [Setup PR 1](https://github.com/littleware/homebrew-spacesuit/pull/1) merged as
   GitHub-verified commit `1f1f9dbb47ea6eb70e27b769ed3e71919c80ca4f`.
   Both native setup checks passed in
-  [run 36253911981](https://github.com/littleware/homebrew-spacesuit/actions/runs/36253911981).
+  run 36253911981.
   The subsequent signature-policy adjustment passed Apple Silicon workflow
   checks before merge; formula qualification below covers the final workflows.
 - The owner requested matching Spacesuit's repository settings. The tap's active
@@ -30,16 +30,16 @@ remain private; the existing tap repository is unchanged.
 The real manual publisher rejected both of these before its publishing step;
 its merge job was skipped and the default branch remained unchanged:
 
-- [Run 36254729345](https://github.com/littleware/homebrew-spacesuit/actions/runs/36254729345):
+- Run 36254729345:
   actual PR 2 head `90c7c6aa708e4d252493a26f011889a855bdfea9`, whose native checks
   had not completed successfully. The head/PR check passed; the completed-success
   check failed.
-- [Run 36254731041](https://github.com/littleware/homebrew-spacesuit/actions/runs/36254731041):
+- Run 36254731041:
   PR 2 with a different reviewed SHA. The exact-head check failed.
 
 ## Formula qualification
 
-[Source qualification run 36259012402](https://github.com/littleware/homebrew-spacesuit/actions/runs/36259012402)
+Source qualification run 36259012402
 passed on Apple Silicon and Intel for [formula PR 2](https://github.com/littleware/homebrew-spacesuit/pull/2)
 head `2108de52919b9d9caa15fa71995664cb3dbeb25e`. Both jobs built the locked
 Spacesuit source, passed strict Homebrew audit, checked actual CLI identity and
@@ -49,9 +49,9 @@ uses the owner-approved Homebrew/core snapshot with bottled Rust 1.98.0 and
 cargo-about 0.9.2. The Rust library notice path was verified against the actual
 upstream bottle; local Windows also passed the formula's configuration assertions.
 
-[Publication run 36259812552](https://github.com/littleware/homebrew-spacesuit/actions/runs/36259812552)
+Publication run 36259812552
 consumed those exact successful build artifacts and published both bottles.
-[Run 36259913247](https://github.com/littleware/homebrew-spacesuit/actions/runs/36259913247)
+Run 36259913247
 then passed actual private-registry download, forced bottle installation,
 `poured_from_bottle` receipt verification, functional formula tests, reinstall,
 repeat tests and uninstall on both architectures using empty bottle caches.

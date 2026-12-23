@@ -92,7 +92,7 @@ Its manifest identifies `x86_64-apple-darwin`, the corrected source and
 `unsigned-precheck`. The helper detached its mount and removed its scratch
 installation. Signing, notarization and Gatekeeper acceptance are not claimed.
 
-The [private Intel test release](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-54501a95da34)
+The private Intel test release (`homebrew-test-54501a95da34`)
 contains seven frozen assets, including that DMG and payload. The committed
 `release/stage.py` uploaded missing assets to its draft, verified every
 downloaded byte, and repeated the verification after publication with zero
@@ -141,7 +141,7 @@ The separate [Intel validation PR #27](https://github.com/littleware/homebrew-sp
 stays draft, based on the independently mergeable tap repair. It does not
 replace main's current ARM64 bottle or claim a complete native release cohort.
 
-The [private bottle release](https://github.com/littleware/spacesuit/releases/tag/homebrew-bottles-54501a95da34)
+The private bottle release (`homebrew-bottles-54501a95da34`)
 contains five frozen assets, including the standard bottle and reviewed formula.
 Release ID: `430944401`; checksum-list SHA-256:
 `252dedc914f48f9daedcdd580619a5b48caee3cf455097b24bc94e24630a6b34`.
