@@ -719,13 +719,80 @@ fn identity_names(
     }
 }
 
+// Native setup and package managers install bin/spacesuit. Check the link
+// destination too, but keep the entry point so upgrades can replace the target.
+fn installed_spacesuit() -> Result<PathBuf, CommandError> {
+    let name = if cfg!(windows) {
+        "spacesuit.exe"
+    } else {
+        "spacesuit"
+    };
+    // A pending Kubernetes registration must keep the installation that
+    // OpenSSH invoked, even if the client's PATH selects a different CLI.
+    if let Some(invoked) = env::args_os().next().map(PathBuf::from)
+        && invoked
+            .file_name()
+            .is_some_and(|file| file.eq_ignore_ascii_case(name))
+        && let Some(target) = installation_target(&invoked)
+        && env::current_exe()
+            .and_then(fs::canonicalize)
+            .is_ok_and(|current| current == target)
+    {
+        return Ok(invoked);
+    }
+    // A build outside the installation uses the native PATH at publication.
+    let path = env::var_os("PATH").unwrap_or_default();
+    if let Some(installed) = env::split_paths(&path)
+        .map(|directory| directory.join(name))
+        .find(|candidate| installation_target(candidate).is_some())
+    {
+        return Ok(installed);
+    }
+    Err(HostControlError::invalid(
+        "SSH registration requires an installed Spacesuit executable. Add its bin directory to PATH and retry launch",
+    ).into())
+}
+
+fn installation_target(path: &Path) -> Option<PathBuf> {
+    let in_bin = |file: &Path| {
+        let Some(bin) = file.parent() else {
+            return false;
+        };
+        // Git worktrees have a .git file, including when a local bin entry
+        // points out of the worktree to an otherwise durable installation.
+        bin.file_name()
+            .is_some_and(|dir| dir.eq_ignore_ascii_case("bin"))
+            && !bin.ancestors().any(|root| root.join(".git").is_file())
+    };
+    if !path.is_absolute() {
+        return None;
+    }
+    let target = path.canonicalize().ok()?;
+    let metadata = target.metadata().ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    (metadata.is_file() && in_bin(path) && (path == target || in_bin(&target))).then_some(target)
+}
+
 pub(super) fn register(
     identity: &DesktopSshIdentity,
     ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let clients = identity.client_registration()?;
-    register_transport(identity, ready, selector, None, &clients, true)
+    register_transport(
+        identity,
+        ready,
+        selector,
+        None,
+        &clients,
+        Some(&installed_spacesuit()?),
+    )
 }
 
 pub(super) fn register_kubernetes(
@@ -745,19 +812,22 @@ pub(super) fn register_kubernetes(
     let mut clients = identity.client_registration()?;
     clients.container = None;
     clients.kubernetes = Some(resources.clone());
-    let proxy = kubernetes_proxy(selector)?;
+    let installed = installed_spacesuit()?;
+    let proxy = kubernetes_proxy(&installed, selector)?;
     register_transport(
         identity,
         ready,
         Some(selector),
         Some(&proxy),
         &clients,
-        true,
+        Some(&installed),
     )
 }
 
-fn kubernetes_proxy(selector: &ConnectionSelector) -> Result<String, CommandError> {
-    let executable = env::current_exe().map_err(|_| ssh_io("native executable discovery"))?;
+fn kubernetes_proxy(
+    executable: &Path,
+    selector: &ConnectionSelector,
+) -> Result<String, CommandError> {
     let executable = executable
         .to_str()
         .filter(|value| !value.contains(['\r', '\n', '\0', '"']))
@@ -794,7 +864,7 @@ pub(super) fn declare_pending_docker(
         name: resources.container_name.clone(),
     });
     clients.kubernetes = None;
-    declare_pending(identity, selector, &clients)
+    declare_pending(identity, selector, &clients, &installed_spacesuit()?)
 }
 
 pub(super) fn declare_pending_kubernetes(
@@ -806,17 +876,19 @@ pub(super) fn declare_pending_kubernetes(
     let mut clients = identity.client_registration()?;
     clients.container = None;
     clients.kubernetes = Some(resources.clone());
-    declare_pending(identity, selector, &clients)
+    declare_pending(identity, selector, &clients, &installed_spacesuit()?)
 }
 
 fn declare_pending(
     identity: &DesktopSshIdentity,
     selector: &ConnectionSelector,
     clients: &ClientRegistration,
+    installed: &Path,
 ) -> Result<(), CommandError> {
     if selector_alias(selector) != identity.host_alias {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
+    let configuration = connection_wrapper(identity, Some(selector), clients, Some(installed))?;
     // No old endpoint may satisfy the first preparation of this launch.
     let endpoint = identity
         .directory
@@ -824,7 +896,6 @@ fn declare_pending(
     if read_regular_file(&endpoint, MAX_SSH_CONFIG_BYTES)?.is_some() {
         fs::remove_file(&endpoint).map_err(|_| ssh_io("pending SSH endpoint removal"))?;
     }
-    let configuration = connection_wrapper(identity, Some(selector), clients, true)?;
     replace_file(
         &identity.directory.join(format!("{}.conf", identity.key_id)),
         configuration.as_bytes(),
@@ -842,14 +913,16 @@ pub(super) fn complete_preparation(
     kubernetes: bool,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let clients = identity.client_registration()?;
-    let proxy = kubernetes.then(|| kubernetes_proxy(selector)).transpose()?;
+    let proxy = kubernetes
+        .then(|| kubernetes_proxy(&installed_spacesuit()?, selector))
+        .transpose()?;
     register_transport(
         identity,
         ready,
         Some(selector),
         proxy.as_deref(),
         &clients,
-        false,
+        None,
     )
 }
 
@@ -857,7 +930,7 @@ fn connection_wrapper(
     identity: &DesktopSshIdentity,
     selector: Option<&ConnectionSelector>,
     clients: &ClientRegistration,
-    prepare: bool,
+    prepare_with: Option<&Path>,
 ) -> Result<String, CommandError> {
     let alias = &identity.host_alias;
     let connection = selector
@@ -868,12 +941,9 @@ fn connection_wrapper(
         })
         .transpose()?
         .unwrap_or_default();
-    let (preparation, failed_preparation) = match selector.filter(|_| prepare) {
-        Some(selector) => {
-            let command = preparation_command(
-                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
-                selector,
-            )?;
+    let (preparation, failed_preparation) = match selector.zip(prepare_with) {
+        Some((selector, executable)) => {
+            let command = preparation_command(executable, selector)?;
             (
                 format!("Match originalhost {alias} exec {command}\n"),
                 failed_preparation_cleanup(&command),
@@ -894,7 +964,7 @@ fn register_transport(
     selector: Option<&ConnectionSelector>,
     proxy: Option<&str>,
     clients: &ClientRegistration,
-    publish_wrapper: bool,
+    publish_with: Option<&Path>,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
@@ -920,6 +990,21 @@ fn register_transport(
     let endpoint_path = identity
         .directory
         .join(format!("{}.endpoint", identity.key_id));
+    let configuration = if let Some(installed) = publish_with {
+        let prepare = proxy.is_none()
+            || clients
+                .kubernetes
+                .as_ref()
+                .is_some_and(|resources| !resources.defers_runtime_activation());
+        Some(connection_wrapper(
+            identity,
+            selector,
+            clients,
+            prepare.then_some(installed),
+        )?)
+    } else {
+        None
+    };
     let known_host = format!("{alias} {}\n", ready.host_public_key);
     if read_regular_file(&known_hosts, MAX_SSH_CONFIG_BYTES)?.as_deref()
         != Some(known_host.as_bytes())
@@ -935,17 +1020,11 @@ fn register_transport(
         identity.key_id,
         identity.key_id,
     );
-    // Publish the exact reconnect and cleanup identity with the wrapper, even
-    // when the subsequent SSH check fails before Desktop enrollment.
-    let prepare = proxy.is_none()
-        || clients
-            .kubernetes
-            .as_ref()
-            .is_some_and(|resources| !resources.defers_runtime_activation());
-    let configuration = connection_wrapper(identity, selector, clients, prepare)?;
-    // Preparation may be called while OpenSSH is reading this static wrapper.
-    // Only the endpoint include changes when a port or service is recovered.
-    if publish_wrapper && previous.as_deref() != Some(configuration.as_bytes()) {
+    // During recovery OpenSSH holds the wrapper open. Publish only the
+    // endpoint and host key, preserving the original preparation command.
+    if let Some(configuration) = configuration
+        && previous.as_deref() != Some(configuration.as_bytes())
+    {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
     if read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?.as_deref()
@@ -1510,6 +1589,130 @@ mod tests {
         );
     }
 
+    // TC-ACC-HOST-CONTROL-001, FR-HOST-CONTROL-006-OPERATIONS AC-11.
+    #[cfg(unix)]
+    #[test]
+    fn ssh_registration_survives_removing_the_launch_build() {
+        use std::{os::unix::fs::symlink, process::Command};
+
+        // Isolate PATH from parallel tests. The fixture's port and PATH prevent
+        // the post-publication probes from reaching any actual environment.
+        if let Some(root) = env::var_os("SPACESUIT_TEST_SSH_ROOT") {
+            let directory = PathBuf::from(root).join("ssh");
+            let identity = DesktopSshIdentity {
+                key_id: "project-a".into(),
+                host_alias: "spacesuit-project-a".into(),
+                directory,
+                public_key: Vec::new(),
+            };
+            let wrapper = identity.directory.join("project-a.conf");
+            let selector = read_selector(&fs::read(&wrapper).unwrap())
+                .unwrap()
+                .unwrap();
+            let ready = RuntimeSshReady {
+                endpoint: RuntimeSshEndpoint {
+                    host_address: "127.0.0.1".into(),
+                    host_port: 0,
+                    runtime_user: Id::new("developer").unwrap(),
+                },
+                radio_endpoint: None,
+                host_public_key: "fixture key".into(),
+            };
+            let error = register(&identity, ready.clone(), Some(&selector)).unwrap_err();
+            if env::var_os("SPACESUIT_TEST_MISSING_INSTALL").is_some() {
+                assert!(error.to_string().contains("installed Spacesuit"));
+                return;
+            }
+            assert!(error.to_string().contains("nonzero loopback port"));
+            assert!(
+                complete_preparation(&identity, &selector, ready, true)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("OpenSSH ssh was not found")
+            );
+            return;
+        }
+
+        let fixture = Fixture::new();
+        let worktree = fixture.0.join("worktree");
+        let build = worktree.join("target/release");
+        let bin = fixture.0.join("installed cli/bin");
+        let installed = bin.join("spacesuit");
+        fs::create_dir_all(&build).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let launch = build.join("spacesuit");
+        symlink(env::current_exe().unwrap(), &launch).unwrap();
+        let local_bin = worktree.join("tools/bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        fs::write(worktree.join(".git"), "worktree fixture").unwrap();
+        symlink(&installed, local_bin.join("spacesuit")).unwrap();
+        let mut command = Command::new(&launch);
+        command
+            .arg("ssh_registration_survives_removing_the_launch_build")
+            .env("SPACESUIT_TEST_SSH_ROOT", &fixture.0)
+            .env("PATH", env::join_paths([&build, &local_bin, &bin]).unwrap());
+        let publish = |command: &mut Command| {
+            let result = command.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+        };
+        let selector = fixture.selector(EnvironmentInstanceId::default());
+        let wrapper = fixture.declare(&selector);
+        let endpoint = wrapper.with_extension("endpoint");
+        let pin = wrapper.with_extension("known_hosts");
+        fs::write(&pin, "retained pin").unwrap();
+        let snapshot = || [&wrapper, &endpoint, &pin].map(|path| fs::read(path).unwrap());
+        let before = snapshot();
+        // A bin link into a build directory is not an installation either.
+        symlink(&launch, &installed).unwrap();
+        publish(command.env("SPACESUIT_TEST_MISSING_INSTALL", "1"));
+        assert_eq!(snapshot(), before);
+
+        let first = fixture.0.join("version-1/bin/spacesuit");
+        fs::create_dir_all(first.parent().unwrap()).unwrap();
+        fs::write(&first, "#!/bin/sh\nexit 1\n").unwrap();
+        set_private_permissions(&first, 0o700).unwrap();
+        fs::remove_file(&installed).unwrap();
+        symlink(&first, &installed).unwrap();
+        publish(command.env_remove("SPACESUIT_TEST_MISSING_INSTALL"));
+        fs::remove_dir_all(worktree).unwrap();
+        fs::remove_file(&installed).unwrap();
+        fs::write(
+            &installed,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$MARKER\"\n",
+        )
+        .unwrap();
+        set_private_permissions(&installed, 0o700).unwrap();
+
+        let endpoint = fs::read_to_string(endpoint).unwrap();
+        assert!(endpoint.contains(&format!(
+            "ProxyCommand '{}' ssh-proxy ",
+            installed.display()
+        )));
+        let marker = fixture.0.join("arguments");
+        // A separate config avoids reading any real user's endpoint include.
+        let config = fs::read_to_string(&wrapper).unwrap().replace(
+            "Include ~/.ssh/spacesuit/project-a.endpoint",
+            "HostName 127.0.0.1",
+        );
+        fs::write(&wrapper, config).unwrap();
+        let output = Command::new(find_ssh_program("ssh").unwrap())
+            .arg("-F")
+            .arg(&wrapper)
+            .args(["-G", "spacesuit-project-a"])
+            .env("PATH", "/usr/bin:/bin")
+            .env("MARKER", &marker)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            fs::read_to_string(marker).unwrap(),
+            format!(
+                "__ssh-prepare\n--selector\n{}\n",
+                selector.encode().unwrap()
+            )
+        );
+    }
+
     #[test]
     fn pending_connection_removes_old_endpoint_and_preparation_preserves_open_wrapper() {
         let fixture = Fixture::new();
@@ -1526,16 +1729,17 @@ mod tests {
         let endpoint = wrapper.with_extension("endpoint");
         fs::write(&endpoint, b"stale endpoint").unwrap();
         let clients = ClientRegistration::default();
-        declare_pending(&identity, &selector, &clients).unwrap();
+        let installed = fixture.0.join("bin/spacesuit");
+        declare_pending(&identity, &selector, &clients, &installed).unwrap();
         assert!(!endpoint.exists());
         assert!(!wrapper.with_extension("known_hosts").exists());
         let before = fs::read(&wrapper).unwrap();
         assert_eq!(read_selector(&before).unwrap(), Some(selector.clone()));
-        assert!(
-            std::str::from_utf8(&before)
-                .unwrap()
-                .contains("Match originalhost spacesuit-project-a exec")
-        );
+        assert!(std::str::from_utf8(&before).unwrap().contains(&format!(
+            "Match originalhost {} exec {}",
+            identity.host_alias,
+            preparation_command(&installed, &selector).unwrap()
+        )));
         #[cfg(windows)]
         let _reader = {
             use std::os::windows::fs::OpenOptionsExt;
@@ -1559,7 +1763,7 @@ mod tests {
             Some(&selector),
             None,
             &clients,
-            false,
+            None,
         );
         assert!(
             result
@@ -2110,7 +2314,7 @@ mod tests {
                 Some(&selected),
                 None,
                 &clients,
-                true
+                Some(&fixture.0.join("bin/spacesuit"))
             )
             .unwrap_err()
             .to_string(),
@@ -2143,9 +2347,16 @@ mod tests {
                 })
                 .collect();
             assert_eq!(
-                register_transport(&identity, ready, Some(&selected), None, &clients, true)
-                    .unwrap_err()
-                    .to_string(),
+                register_transport(
+                    &identity,
+                    ready,
+                    Some(&selected),
+                    None,
+                    &clients,
+                    Some(&fixture.0.join("bin/spacesuit"))
+                )
+                .unwrap_err()
+                .to_string(),
                 invalid_endpoint
             );
             assert_eq!(fs::read(&path).unwrap(), published);
@@ -2236,7 +2447,15 @@ mod tests {
         // Windows must refuse the changed wrapper before advancing its endpoint.
         // The invalid port also prevents external SSH if publication regresses.
         assert!(
-            register_transport(&identity, ready, Some(&selector), None, &clients, true).is_err()
+            register_transport(
+                &identity,
+                ready,
+                Some(&selector),
+                None,
+                &clients,
+                Some(&fixture.0.join("bin/spacesuit"))
+            )
+            .is_err()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         assert_eq!(fs::read_to_string(&endpoint).unwrap(), endpoint_before);

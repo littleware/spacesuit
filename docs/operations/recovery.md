@@ -75,6 +75,12 @@ ordinary SSH traffic. Codex Desktop is an optional SSH client, not a requirement
 for container operation or the server-side recovery described above. The native
 controller required for strong network enforcement has a separate lifetime.
 
+When launching from a source build, put the installed Spacesuit `bin`
+directory on your native `PATH`. SSH registration saves the absolute installed
+command for preparation and the Kubernetes proxy. Package-manager links stay
+intact across upgrades. If Spacesuit cannot find an installation, it reports
+the problem and leaves the saved SSH connection in place.
+
 After upgrading, run `spacesuit launch` for an existing environment to refresh its
 generated SSH configuration. An already connected client keeps its current
 session until it disconnects. On Windows, that client must close any old native
