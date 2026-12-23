@@ -121,7 +121,7 @@ def verify_assets(repository, release, expected):
     return missing
 
 
-def stage(repository, tag, revision, directory, upload=False):
+def stage(repository, tag, revision, directory, upload=False, *, untagged_draft=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repository):
         raise ValueError("Invalid repository")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", tag) or ".." in tag:
@@ -129,14 +129,23 @@ def stage(repository, tag, revision, directory, upload=False):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("A full frozen source revision is required")
     expected = local_assets(directory)
-    check_source(repository, tag, revision)
-    release = release_record(repository, tag)
+
+    def current_record():
+        if untagged_draft is None:
+            check_source(repository, tag, revision)
+        current = release_record(repository, tag)
+        if untagged_draft is not None and (
+                not current["draft"] or current["id"] != untagged_draft
+                or current.get("target_commitish") != revision):
+            raise ValueError("Draft identity or frozen source changed")
+        return current
+
+    release = current_record()
     missing = verify_assets(repository, release, expected)
     if missing and not upload:
         raise ValueError("Draft is incomplete; checking does not upload missing assets")
     for name in missing:
-        check_source(repository, tag, revision)
-        current = release_record(repository, tag)
+        current = current_record()
         if current["id"] != release["id"] or not current["draft"]:
             raise ValueError("Release changed before staging")
         path = expected[name]["path"]
@@ -147,12 +156,13 @@ def stage(repository, tag, revision, directory, upload=False):
            f"https://uploads.github.com/repos/{repository}/releases/{release['id']}/assets?name={quote(name, safe='')}",
            "-H", "Content-Type: application/octet-stream", "--input", str(path))
     if missing:
-        current = release_record(repository, tag)
+        current = current_record()
         if current["id"] != release["id"] or not current["draft"]:
             raise ValueError("Release changed during staging")
         if verify_assets(repository, current, expected):
             raise ValueError("Staged asset set is incomplete")
-    check_source(repository, tag, revision)
+    if untagged_draft is None:
+        check_source(repository, tag, revision)
     return {"releaseId": release["id"], "verifiedAssets": sorted(expected),
             "uploadedAssets": missing, "draft": release["draft"]}
 

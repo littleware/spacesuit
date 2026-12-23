@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import ExitStack
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -111,80 +110,31 @@ class PublicRelease(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Every signed"):
                 public.verify_candidate("owner/spacesuit", REVISION, self.metadata)
 
-    def test_read_only_partial_retry_stage_and_old_release(self):
+    def test_local_check_is_read_only_and_cannot_publish_without_review(self):
         args = argparse.Namespace(repository="owner/spacesuit", revision=REVISION, assets=self.root,
                                   checksums_sha256=self.checksum, candidate_run=42, tap_run=51,
                                   tap_head=HEAD, tap_repository="owner/homebrew-spacesuit", execute=False, stage_only=False)
-        releases, writes, tags = [], [], []
-        def api(endpoint, *, method=None, body=None, **unused):
-            if method:
-                writes.append((endpoint, deepcopy(body)))
-                if endpoint.endswith("/git/refs"):
-                    tags.append(body)
-                elif endpoint.endswith("/releases"):
-                    releases.append(body | {"id": 17})
-                    return releases[0]
-                else:
-                    releases[0].update(body)
-                return None
+        def read(endpoint, *, missing=False):
             if "/git/ref/tags/" in endpoint:
-                return tags[0] if tags else None
+                return None
             return {"private": False, "visibility": "public", "owner": {"type": "User"}}
         with ExitStack() as stack:
             for function in ("verify_candidate", "verify_provenance", "verify_images", "verify_anonymous_images"):
                 stack.enter_context(patch.object(public, function))
-            anonymous = stack.enter_context(patch.object(public, "verify_anonymous_assets"))
             promotion = stack.enter_context(patch.object(public, "promote_images"))
             stack.enter_context(patch.object(publish, "verify_tap"))
             stack.enter_context(patch.object(publish, "formula", return_value=b'version "0.1.0"'))
             stack.enter_context(patch.object(publish, "image_state", return_value=[]))
-            stack.enter_context(patch.object(publish, "api", side_effect=api))
-            stack.enter_context(patch.object(public.stage, "api", side_effect=lambda *a, **k: deepcopy(releases)))
-            stack.enter_context(patch.object(public.stage, "check_source"))
-            stack.enter_context(patch.object(public.stage, "verify_assets"))
+            stack.enter_context(patch.object(publish, "api", side_effect=read))
+            stack.enter_context(patch.object(public.stage, "api", return_value=[]))
             upload = stack.enter_context(patch.object(public.stage, "stage"))
-            commands = stack.enter_context(patch.object(publish, "command", return_value=IMAGES["spacesuit-base"].encode()))
             self.assertEqual(public.publish_release(args)["status"], "checked")
-            self.assertEqual(writes, [])
-            upload.assert_not_called()
             args.execute = True
-            upload.side_effect = ValueError("partial upload")
-            with self.assertRaisesRegex(ValueError, "partial upload"):
-                public.publish_release(args)
-            self.assertTrue(releases[0]["draft"])
+            for identifier in (None, 0, True):
+                with self.assertRaisesRegex(ValueError, "approved release draft"):
+                    public.publish_release(args, approved_release=identifier)
+            upload.assert_not_called()
             promotion.assert_not_called()
-            upload.side_effect = None
-            args.stage_only = True
-            self.assertEqual(public.publish_release(args)["status"], "staged-public-prerelease")
-            self.assertTrue(releases[0]["prerelease"])
-            promotion.assert_not_called()
-            commands.assert_not_called()
-            args.stage_only = False
-            anonymous.side_effect = ValueError("anonymous download unavailable")
-            with self.assertRaisesRegex(ValueError, "anonymous download"):
-                public.publish_release(args)
-            self.assertTrue(releases[0]["prerelease"])
-            commands.assert_not_called()
-            anonymous.side_effect = None
-            def command(*arguments):
-                if "inspect" in arguments:
-                    reference = arguments[4]
-                    component = next(key for key, name in publish.COMPONENTS.items() if reference.endswith("/" + name + ":latest"))
-                    return IMAGES[component].encode()
-                return b""
-            commands.side_effect = command
-            result = public.publish_release(args)
-            self.assertEqual(result["status"], "published-public")
-            self.assertTrue(result["latest"])
-            self.assertEqual(sum("create" in call.args for call in commands.call_args_list), 4)
-            commands.reset_mock()
-            releases.append({"tag_name": "v0.2.0", "draft": False, "prerelease": False})
-            result = public.publish_release(args)
-            self.assertEqual(result["status"], "published-public")
-            self.assertFalse(result["latest"])
-            self.assertFalse(releases[0]["prerelease"])
-            commands.assert_not_called()
-            self.assertEqual(sum(endpoint.endswith("/releases") for endpoint, _ in writes), 1)
 
 
 if __name__ == "__main__":

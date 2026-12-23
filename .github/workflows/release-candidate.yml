@@ -15,6 +15,10 @@ on:
         required: false
         type: boolean
         default: false
+      release_notes:
+        description: Release Spacesuit supplies the generated notes for signed bundles
+        type: string
+        required: false
       publish_image:
         description: Publish unique candidate images for scanning
         required: true
@@ -91,6 +95,17 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "short_revision=$short_revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Validate the release text before signed builds
+        if: inputs.signed_packages
+        env:
+          PRODUCT_VERSION: ${{ steps.identity.outputs.version }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          PYTHONPATH=release python3 -B - <<'PY'
+          import os, prepare
+          prepare.check_notes(os.environ["RELEASE_NOTES"], os.environ["PRODUCT_VERSION"])
+          PY
 
       - name: Collect locked build inputs
         shell: bash
@@ -1053,6 +1068,10 @@ jobs:
         with:
           name: collaboration-payload-${{ github.run_attempt }}
           path: dist/release
+      - name: Include the exact release notes in the signed assets
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: printf '%s' "$RELEASE_NOTES" > dist/release/release-notes.md
       - name: Scan the exact source and native archives
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -1075,6 +1094,7 @@ jobs:
           output: dist/release/dependencies.cdx.json
       - name: Freeze source, reviewed notes and image identities
         env:
+          CODEX_RELEASE: ${{ needs.source.outputs.codex_release }}
           SOURCE_REVISION: ${{ needs.source.outputs.revision }}
           PRODUCT_VERSION: ${{ needs.source.outputs.version }}
           BASE_DIGEST: ${{ needs.image.outputs.image_digest }}
@@ -1084,13 +1104,13 @@ jobs:
         run: |
           set -euo pipefail
           git archive --format=tar.gz --prefix=spacesuit/ "$SOURCE_REVISION" > dist/release/spacesuit-source.tar.gz
-          cp release/notes.md dist/release/release-notes.md
           python3 - <<'PY'
           import json, os, pathlib, re
           images = dict(zip(('spacesuit-base', 'spacesuit-radio-hub', 'spacesuit-runtime-controller', 'spacesuit-network-engine'),
                             (os.environ[key] for key in ('BASE_DIGEST', 'HUB_DIGEST', 'CONTROLLER_DIGEST', 'ENGINE_DIGEST'))))
           assert all(re.fullmatch(r'sha256:[0-9a-f]{64}', digest) for digest in images.values())
           metadata = dict(sourceRevision=os.environ['SOURCE_REVISION'], version=os.environ['PRODUCT_VERSION'],
+                          codexRelease=os.environ['CODEX_RELEASE'],
                           candidateRun=int(os.environ['GITHUB_RUN_ID']), candidateAttempt=int(os.environ['GITHUB_RUN_ATTEMPT']), images=images)
           pathlib.Path('dist/release/release.json').write_text(json.dumps(metadata, indent=2) + '\n')
           PY

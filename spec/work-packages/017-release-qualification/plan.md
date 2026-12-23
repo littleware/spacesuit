@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-14'
+updated: '2026-12-23'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -700,3 +700,26 @@ release gates remain unchanged.
 Test with disposable Git histories for ancestry, squash merges, an omitted
 change, overlapping edits and unknown revisions. Reject dirty or stale
 candidates. Check the local installation without changing its state.
+
+## T009 release orchestration
+
+Resolve the previous stable tag and source. Use the current workspace
+version for the first release or a version already prepared on main.
+Otherwise choose the next patch, minor or major from the changes or an
+explicit release request. Reconcile only the workspace and its local lock
+entries through a verified, tested PR. Recheck both trees and the main
+revision before starting the signed candidate.
+
+Generate the notes in memory when requested. Use current public documentation
+for a first release and the exact change range for updates. The release
+skill can refine the user-facing text against that same source. Pass the
+text as data to the candidate and check it against the attested asset.
+Resume from the original bytes without a second version change or build.
+
+Dispatch the independent signed candidate on the frozen main revision. Use
+the returned run ID and successful attempt to verify the bundle and populate
+a draft without creating a tag. Bind the publication review to that draft,
+checksum list and tap revision. After approval, expose the same prerelease,
+dispatch the tap and verify its exact native install results against merged
+content. Repeat the public checks before stable promotion. No workflow
+changes repository access or package visibility.

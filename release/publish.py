@@ -38,6 +38,8 @@ def command(*args, data=None, env=None):
 
 def api(endpoint, *, body=None, method=None, tap=False, missing=False):
     args = ["gh", "api", "--hostname", "github.com", endpoint]
+    if endpoint.endswith("/dispatches") and method == "POST":
+        args += ["-H", "X-GitHub-Api-Version: 2026-03-10"]
     if method:
         args += ["--method", method]
     if body is not None:

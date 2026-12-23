@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-20'
+updated: '2026-12-23'
 level: security
 verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
@@ -168,3 +168,17 @@ reuse matching images; failures must not report a complete public release.
 Verify final package downloads and both image architectures without maintainer
 credentials. These are artifact checks, with no sustained-use quota or separate
 aggregate owner acceptance.
+
+Test the skill and Actions entry points against a first release, subsequent
+versions and a prepared version. Check that a preview has no remote writes,
+no-op releases fail and the version PR changes only workspace metadata.
+Reject stale history, unexpected files, unverified commits, failed checks
+and a changed merge. Verify generated notes use the selected range, follow
+the public writing contract and match the signed asset. An interrupted
+release must reuse the same version, notes and attempt.
+
+The publication workflow must pause with verified draft assets. Reject
+missing approval, changed draft identity, different attempt or source,
+failed or skipped tap builds and mismatched install results. Check that
+a failure cannot start the next promotion step. Test identical retries and
+prove that the final dry run precedes promotion.

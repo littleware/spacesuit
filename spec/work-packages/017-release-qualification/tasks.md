@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-01'
+updated: '2026-12-23'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -90,8 +90,8 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   3. Update owned public-content records and shared claim aggregation, then
      validate the final README, page map, examples, assets, and evidence
      bindings without adding a maturity note or legend.
-     The [0.1.0 release-note draft and publication handoff](../../reports/work-packages/WP-017/release-notes-0.1.0-draft.md)
-     record checkpoint K's current evidence-page refresh, public-content
+     The [September 25 documentation review](../../reports/work-packages/WP-017/documentation-review-2026-09-25.md)
+     records checkpoint K's evidence-page refresh, public-content
      fingerprint and static documentation checks. Final acceptance and
      publication remain open under the ordered ledger's recorded boundaries.
   4. Validate that required results have no skips or quarantines and every
@@ -327,3 +327,12 @@ separate PRs. Main's ARM64 bottle is preserved; the Intel recipe stays a draft
 validation branch. These are translated execution results, not native Intel
 hardware or signed/public release qualification. Existing WP-026 Desktop and
 phone evidence remains accepted; T009 remains open.
+
+### T009 single-start release
+
+Exercise the skill preview and workflow together. Cover the initial version,
+later bumps, version-only PR validation, the generated and agent-edited
+notes, changes during preparation and recovery of an interrupted run.
+Exercise draft uploads, denial without approval, exact dispatch selection,
+both native Homebrew checks, interruption and retry. Keep live signed builds,
+anonymous downloads and actual promotion distinct from offline workflow tests.

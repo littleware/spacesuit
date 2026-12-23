@@ -126,6 +126,12 @@ requirement; cleverness and speculative generality are defects.
 - Use recoverable, ownership-proven cleanup and remove only resources created
   by the current task.
 
+## Releases
+
+Use the [Spacesuit release skill](.agents/skills/spacesuit-release/SKILL.md)
+to preview, start or resume a release. The [release guide](release/README.md)
+describes the shared workflow and the owner's publication review.
+
 ## Source builds and upgrades
 
 - Track each production fix in a focused PR, including fixes discovered

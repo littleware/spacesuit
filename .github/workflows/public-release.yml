@@ -1,37 +1,25 @@
-name: Public release publication
-run-name: Public candidate ${{ inputs.candidate_run }} (execute=${{ inputs.execute }})
+name: Release Spacesuit
+run-name: Release Spacesuit from ${{ github.sha }}
 
 on:
   workflow_dispatch:
     inputs:
-      candidate_run:
-        description: Successful signed candidate run ID
-        required: true
-      source_revision:
-        description: Full frozen source commit SHA
-        required: true
-      checksums_sha256:
-        description: Reviewed SHA256SUMS SHA-256 from the signed candidate
-        required: true
-      tap_repository:
-        description: Public source-built Homebrew tap repository
-        required: true
-        default: littleware/homebrew-spacesuit
-      tap_head:
-        description: Reviewed and merged bottle formula commit
+      version:
+        description: Automatic version, patch, minor, major or X.Y.Z
+        type: string
+        default: auto
+      notes:
+        description: Optional Markdown sections from the release skill. Leave blank to generate them.
+        type: string
         required: false
-      tap_run:
-        description: Successful Homebrew public anonymous-install run ID
+      expected_base:
+        description: Source revision used by the skill. Leave blank for current main.
+        type: string
         required: false
-        default: '0'
-      stage_only:
-        description: Expose the signed prerelease for Homebrew builds without promoting final aliases
-        type: boolean
-        default: true
-      execute:
-        description: Publish the verified public release; false only checks
-        type: boolean
-        default: false
+      resume_candidate:
+        description: Optional original candidate run ID to resume a failed release
+        type: string
+        required: false
 
 permissions: {}
 concurrency:
@@ -39,61 +27,94 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  draft:
+    if: github.repository == 'littleware/spacesuit' && github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    environment: release-publication
+    timeout-minutes: 240
     permissions:
-      actions: read
+      actions: write
       attestations: read
       contents: write
-      packages: write
+      packages: read
+      pull-requests: write
+    outputs:
+      frozen: ${{ steps.draft.outputs.frozen }}
     steps:
-      - name: Require the protected main workflow
-        env:
-          WORKFLOW_REF: ${{ github.ref }}
-        run: test "$WORKFLOW_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Check the publisher
+      - name: Check release controls
         run: python3 -B -m unittest discover -s release -p 'test_*.py'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Download the frozen candidate attempt
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          CANDIDATE_RUN: ${{ inputs.candidate_run }}
-        run: |
-          set -euo pipefail
-          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
-          attempt=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN" --jq .run_attempt)
-          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
-          gh run download "$CANDIDATE_RUN" --name "spacesuit-release-$CANDIDATE_RUN-$attempt" --dir "$RUNNER_TEMP/release"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Verify or publish exact signed bytes
+      - name: Prepare the version and notes, build on main and attach verified draft assets
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          CANDIDATE_RUN: ${{ inputs.candidate_run }}
-          SOURCE_REVISION: ${{ inputs.source_revision }}
-          CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
-          TAP_REPOSITORY: ${{ inputs.tap_repository }}
-          TAP_HEAD: ${{ inputs.tap_head }}
-          TAP_RUN: ${{ inputs.tap_run }}
-          EXECUTE: ${{ inputs.execute }}
-          STAGE_ONLY: ${{ inputs.stage_only }}
-        run: |
-          set -euo pipefail
-          arguments=(--repository "$REPOSITORY" --assets "$RUNNER_TEMP/release"
-            --candidate-run "$CANDIDATE_RUN" --revision "$SOURCE_REVISION"
-            --checksums-sha256 "$CHECKSUMS_SHA256" --tap-repository "$TAP_REPOSITORY"
-            --tap-head "$TAP_HEAD" --tap-run "$TAP_RUN")
-          if [[ "$EXECUTE" == true ]]; then arguments+=(--execute); fi
-          if [[ "$STAGE_ONLY" == true ]]; then arguments+=(--stage-only); fi
-          python3 -B release/public.py "${arguments[@]}" | tee "$RUNNER_TEMP/publication.json"
-          cat "$RUNNER_TEMP/publication.json" >> "$GITHUB_STEP_SUMMARY"
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BODY: ${{ inputs.notes }}
+          EXPECTED_BASE: ${{ inputs.expected_base }}
+          RESUME: ${{ inputs.resume_candidate }}
+        run: python3 -B release/launch.py prepare
+
+  publish:
+    needs: draft
+    environment:
+      name: release-publication
+      url: https://github.com/littleware/spacesuit/releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+      packages: write
+    env:
+      FROZEN: ${{ needs.draft.outputs.frozen }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Authorize dispatch on the tap only
+        id: dispatch
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
+          owner: littleware
+          repositories: homebrew-spacesuit
+          permission-actions: write
+          permission-contents: read
+      - name: Verify approval, expose the prerelease and start Homebrew
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ steps.dispatch.outputs.token }}
+        run: python3 -B release/launch.py publish
+      - name: Renew read-only access for the native results
+        id: verify
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
+          owner: littleware
+          repositories: homebrew-spacesuit
+          permission-actions: read
+          permission-contents: read
+      - name: Verify both installs, dry-run and promote the exact release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ steps.verify.outputs.token }}
+          TAP_RUN: ${{ steps.publish.outputs.tap_run }}
+        run: python3 -B release/launch.py finish
