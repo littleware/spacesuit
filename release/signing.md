@@ -16,9 +16,46 @@ Create `release-signing`, restricted to the `main` branch. Signed candidate
 builds also reject a different workflow branch or source commit. Ordinary
 unsigned checks use no signing credentials.
 
-Create a separate `release-publication` environment restricted to `main` for
-the manual publisher. Its workflow uses only the repository token, not signing
-keys. Apply the owner's chosen environment reviewers before enabling writes.
+For the single-approval workflow leave signing without a reviewer prompt.
+Use a separate `release-publication` environment restricted to `main` with
+a required reviewer. Disable administrator bypass. When the release owner
+also starts the workflow, allow that reviewer to approve their own deployment.
+Only this environment gets tap dispatch access. GitHub prompts once for it.
+The workflow verifies the review history independently before exposing the
+prerelease.
+
+### Version preparation
+
+Enable squash merges, automatic branch deletion and **Allow GitHub Actions
+to create and approve pull requests** on the source repository. The release
+job uses its repository token to create the version PR. It never approves
+a PR or bypasses a repository rule. Ensure the version PR can merge after
+the existing Ubuntu checks succeed without a second human approval.
+The controller [dispatches checks explicitly](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+on that branch and verifies the exact head before merge. A bot-created PR
+event alone can leave a workflow waiting for manual approval.
+
+### Tap access
+
+1. Install a dedicated GitHub App on **littleware/homebrew-spacesuit only**.
+   Grant Actions read/write and Contents read. In the source repository's
+   `release-publication` environment set variable `TAP_APP_CLIENT_ID` and
+   secret `TAP_APP_PRIVATE_KEY` to the app client ID and PEM private key.
+   The workflow uses short-lived installation tokens. The second token
+   has read access only.
+2. In the tap repository set Actions variable `SPACESUIT_RELEASE_BOT` to
+   the app login including `[bot]`. Enable **Allow GitHub Actions to create
+   and approve pull requests**, squash merges and automatic deletion of
+   merged branches. Permit the tested metadata PR to merge without a second
+   human approval. Only the tap workflow gets write access to its contents
+   and packages. The source App cannot edit the formula directly.
+3. Enable Actions on both repositories at cutover. Grant the respective
+   workflows package access. Verify public visibility for the four image
+   packages and the Homebrew bottle package separately. Newly created
+   packages can require an owner visibility change on first use. Anonymous
+   checks stop until those packages are available.
+
+### Signing credentials
 
 GitHub Free/Pro/Team supports required environment reviewers only for public
 repositories ([GitHub environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
@@ -48,19 +85,17 @@ configure the owner's review rule before dispatching publication.
 
 ## Azure Artifact Signing
 
-1. Select the owner's intended personal Azure subscription before provisioning.
-   Individual validation requires an **Individual** billing account whose legal
-   name and sold-to address match the owner's identification. Create a Basic
-   Artifact Signing account in a supported region and complete **individual
-   Public Trust identity validation**. The owner has confirmed US eligibility.
-   Creating the account incurs the service's subscription charge; confirm the
-   current price before provisioning.
-2. Create a Public Trust certificate profile from that validated identity.
-3. Create a Microsoft Entra application/service principal for this repository's
-   release workflow. Add a GitHub OIDC federated credential with issuer
+1. Select the existing Azure subscription and Artifact Signing account.
+   Verify individual Public Trust identity validation.
+2. Confirm the Public Trust certificate profile and its exact subject.
+3. Check the signing application's Microsoft Entra federated credential.
+   The GitHub OIDC credential must use issuer
    `https://token.actions.githubusercontent.com`, audience
-   `api://AzureADTokenExchange`, and subject
-   `repo:OWNER/REPOSITORY:environment:release-signing`.
+   `api://AzureADTokenExchange`, and the repository's actual
+   [OIDC subject](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims).
+   For immutable claims use
+   `repo:OWNER@OWNER_ID/REPOSITORY@REPOSITORY_ID:environment:release-signing`.
+   Verify the existing app and profile before provisioning anything.
 4. Grant **Artifact Signing Certificate Profile Signer** on that certificate
    profile. The workflow needs signing access, not subscription administration.
 5. Populate the Azure environment variables above. No Azure client secret is
@@ -87,9 +122,11 @@ when the job finishes.
 
 ## Verification and public cutover
 
-Configure the settings before requesting a signed candidate. Missing settings
-must fail; a signed request never falls back to an unsigned package. Review the
-candidate's frozen checksum-list digest before publication.
+Configure these settings once before using the
+[release skill or Actions button](README.md#signed-public-publication).
+Missing settings fail the run. A signed request never falls back to an
+unsigned package. Review the candidate's frozen checksum-list digest
+before publication.
 
 The public candidate also generates GitHub artifact attestations. On
 Free/Pro/Team accounts, that requires the approved source repository to be

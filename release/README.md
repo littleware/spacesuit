@@ -1,5 +1,110 @@
 # Release preparation
 
+## Signed public publication
+
+After [one-time setup](signing.md), ask **`$spacesuit-release` to prepare
+the next release and take it to publication review**. The [release skill](../.agents/skills/spacesuit-release/SKILL.md)
+checks the changes, selects a version, writes the notes, starts the
+workflow and follows it. The only human decision during delivery is
+**Review deployments → release-publication** on the run page.
+
+For a read-only preview, ask the skill to preview the next release or run
+`python3 -B release/drive.py preview` from the repository root at current
+main with Git history, tags, GitHub CLI access and Python 3.11+. A preview
+does not start workflows, edit files, create a draft or push a tag.
+
+The same pipeline is available under **Actions → Release Spacesuit → Run
+workflow** on main. Leave every input at its default for automatic preparation.
+Use either the skill or the Actions button once. Never push a release tag,
+create a draft or edit the workspace version by hand.
+
+### Version and notes
+
+The first release uses the workspace version. Later runs use the highest
+stable `vX.Y.Z` GitHub release as the baseline and verify its tag. A higher
+workspace version already on main is reused. Otherwise the default is a
+patch for fixes, a minor for new features and a major for explicitly marked
+breaking changes. Automatic classification uses main commit titles and
+explicit breaking-change footers.
+The agent checks the actual changes and can select `patch`, `minor`, `major`
+or an exact version. An existing version or tag cannot be overwritten.
+
+When needed the controller prepares a signed, short-lived PR that updates
+only `Cargo.toml` and the matching workspace entries in `Cargo.lock`. It runs
+the Ubuntu checks on that head, verifies the squash merge and builds from
+the resulting main revision. A rejected release can leave this version on
+main. A subsequent attempt reuses it.
+
+Notes exist only on request. The skill and Actions button use the same
+renderer. Leaving the notes input empty generates the complete text.
+
+- **First stable release.** When `previous` is null, the renderer uses the
+  selected README for the introduction and benefits. An agent may supply
+  an opening paragraph followed by `### Why Spacesuit?` and bullets. The
+  renderer always adds the platform and download table, Homebrew and DMG
+  instructions, Windows setup, first project and links to that revision.
+- **Updates.** The renderer groups main changes since the last stable tag
+  and adds a comparison link. The agent checks the diff and merged PRs.
+  Edited sections use `### Highlights`, `### New Features`, `### Fixes`,
+  `### Breaking Changes` and `### Migration Notes` in that order, omitting
+  unused sections. Explain the impact of breaking changes and give concrete
+  migration steps. The automatic version uses public titles and links to
+  the upgrade guide when a breaking change has no migration entry.
+
+For edits, supply just the editable text to `preview --base SHA --version
+X.Y.Z --notes-stdin`. The driver supplies the version heading and links.
+Review the result before starting and use the same inputs for the live run.
+The candidate attests `release-notes.md` and the GitHub draft must match
+those bytes.
+
+### What the approval covers
+
+1. The controller freezes the source and tap revisions. It selects Codex
+   0.179.0 for Spacesuit 0.1.0. Later releases use the candidate workflow's
+   latest selection and strict checks. Windows signing, both native Mac
+   builds and notarization, and all four Linux image builds for ARM64 and
+   AMD64 run automatically. Unique candidate image tags and attestations
+   **can be visible before approval**. The version tag and final aliases
+   stay untouched.
+2. The controller verifies the candidate, attaches its files to a draft
+   and checks the downloaded bytes. Review the draft and the run summary
+   with the exact source, tap, version, candidate attempt, Codex release,
+   checksum and image digests. Keep both main branches unchanged while
+   review is pending. Reject the deployment to stop.
+3. One approval creates the tag and exposes a non-latest prerelease for
+   the [tap workflow](https://github.com/littleware/homebrew-spacesuit/blob/main/MAINTAINING.md).
+   It builds, attests and uploads both native Homebrew bottles, verifies
+   anonymous installation and merges the tested metadata. The source checks
+   the exact formula, downloads and images again, promotes the image aliases,
+   then marks the GitHub release stable and confirms it is latest.
+
+### Recovery
+
+Ask the skill to follow or recover the run. A disconnected monitor can
+reattach with `python3 -B release/drive.py watch RUN_ID`. After a failure,
+check the linked child jobs before retrying. A rejection leaves a draft.
+A later failure can leave a public prerelease or published bottles.
+
+For an authorized retry, the skill runs `python3 -B release/drive.py resume`.
+It finds the original candidate in the draft or prerelease. For an interrupted
+upload before `release.json` arrived, it uses `--candidate ID` from the original
+run. The Actions page also accepts that candidate ID. The controller verifies
+the same source, signed bytes and notes, and requires fresh publication
+approval. Never rerun the controller or replace existing bytes. The signed
+artifact is retained for 30 days. Recover expired artifacts from identical
+staged bytes. Reconcile an interrupted registry upload before retrying.
+
+### Verification tools
+
+`release/public.py` is a read-only local check. The workflow owns publication.
+The signed attestation covers the packages and `release.json`, which binds
+all OCI indices including the BuildKit SBOM and provenance manifests.
+Verification pins the repository, main source revision and candidate workflow.
+
+Run `python3 -B -m unittest discover -s release -p 'test_*.py'` and workflow
+lint for release tooling changes. These checks cannot establish working
+signing credentials or successful live delivery.
+
 ## Replacing a local source build
 
 Use a clean checkout of the exact commit on `origin/main`. Before changing
@@ -44,8 +149,7 @@ project details out of the record. This local check grants no release approval.
 
 ## Verify inputs before a candidate build
 
-For **Spacesuit 0.1.0**, set `codex_release=tags/rust-v0.179.0` when
-dispatching **Candidate build and prequalification**. This explicit selection
+The controller sets `codex_release=tags/rust-v0.179.0` for **Spacesuit 0.1.0**. This explicit selection
 uses the [reviewed inputs](review_codex.py). The default `latest`, version
 tag pushes and other selections use the strict check on all three locks,
 even if they happen to resolve to the same Codex version. Windows-only
@@ -139,94 +243,13 @@ across independent maintainers. The helper checks identity before each upload
 and verifies all uploaded bytes afterward; it does not roll back completed
 uploads after an interruption.
 
-This helper checks asset transfer. The signed public publisher below adds
+This helper checks asset transfer. The signed public publisher above adds
 candidate, provenance, image and Homebrew verification. The private publisher
 preserves the separate unsigned rehearsal. The dedicated
 [Homebrew precheck](homebrew/README.md) uses the reviewed tap to build the
 source formula and exercise local bottles independently of DMG installation.
 
 Focused checks: `python3 -B release/test_stage.py`.
-
-## Signed public publication
-
-Configure the personal signing identities and protected environments using
-[signing.md](signing.md). Review the source/publication boundary and release
-notes before running this path. These workflows do not create accounts, change
-visibility, or clear repository history for publication.
-
-1. Merge the reviewed pipeline changes. GitHub Free/Pro/Team accounts require
-   the approved source to be public before generating artifact attestations;
-   private attestations require Enterprise Cloud. See GitHub's
-   [attestation availability](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
-   Run **Candidate build and prequalification** from `main`
-   with `signed_packages=true`, `publish_image=true`, and the exact main source
-   revision. For Spacesuit 0.1.0, select `codex_release=tags/rust-v0.179.0`
-   as described in [input verification](#verify-inputs-before-a-candidate-build).
-   Unsigned Windows-only/resource checks remain separate options.
-   Both Windows executables are signed before hashing. Both Mac DMGs are
-   Developer ID signed, notarized, stapled and tested natively. All four image
-   components are built and scanned on Linux AMD64 and ARM64.
-2. Save the successful run ID and the displayed `checksums_sha256`. Download
-   `spacesuit-release-RUN-ATTEMPT`. It contains the native packages, manifests,
-   source, notes, dependency inventory, collaboration bundle, image-index
-   identities and signed build provenance. The standalone collaboration bundle
-   must match the payload inside all three native packages.
-3. Once the owner has made the approved source, tap and image packages public,
-   run **Public release publication** with those exact inputs,
-   `stage_only=true`, first with `execute=false`. A successful check writes
-   nothing. Set `execute=true` to expose the verified assets as a non-latest
-   prerelease. This gives the source formula a checksummed collaboration
-   resource before Homebrew builds; it does not promote final image aliases.
-4. Use the tap's release-preparation script with that frozen bundle to prepare
-   its formula PR. Follow the tap's source-build and bottle-publication
-   workflow. Both native Mac jobs must pass the **Homebrew public** check on
-   the published bottles. The formula installs the verified collaboration
-   payload and binds the installed CLI and payload using the existing
-   installation manifest after bottle relocation. Slack features are included.
-5. Run the public publisher again with `stage_only=false`, the successful tap
-   run and its exact tested head. Its formula and workflow must match `main`.
-   Check first with `execute=false`, then publish deliberately. The publisher
-   fills only missing draft assets, preserves immutable version tags, verifies
-   anonymous downloads and both image platforms, promotes the final image
-   aliases, and marks the GitHub release stable/latest last.
-
-The candidate's signed attestation covers every package and `release.json`,
-which binds all OCI indices including their BuildKit SBOM/provenance manifests.
-Verification pins the repository, main source revision and candidate workflow.
-Native package signature and lifecycle checks run before those bytes are
-attested; publication checks their exact downloaded bytes without rebuilding.
-
-The same publisher can run locally with GitHub CLI, Python 3.11+ and Docker
-Buildx. Run it only when no workflow or maintainer is publishing:
-
-```sh
-python3 -B release/public.py --repository OWNER/spacesuit \
-  --assets "$ASSET_DIRECTORY" --revision "$SOURCE_REVISION" \
-  --candidate-run "$CANDIDATE_RUN" --checksums-sha256 "$CHECKSUMS_SHA256" \
-  --tap-repository OWNER/homebrew-spacesuit --tap-head "$TAP_HEAD" --tap-run "$TAP_RUN"
-```
-
-Add `--stage-only` to prepare the public prerelease before the tap is ready;
-omit the tap head/run for that phase. Add `--execute` only for deliberate
-remote writes. No public mutation occurs by default.
-
-Prefer the public workflow for writes: its repository token creates the version
-tag without starting another candidate build. A local publisher using a personal
-token can trigger the existing version-tag candidate workflow; use that route
-only when the additional build is intended.
-
-GitHub/GHCR do not provide a transaction across releases and four image tags.
-An interrupted upload leaves a draft; an anonymous-download failure leaves a
-prerelease. An interruption during final image promotion may leave some aliases
-updated, but cannot report completion. Retry with identical inputs; never
-replace asset bytes. A retry of an older version does not move latest backward.
-Run all candidate jobs again when a new run attempt is needed, so every input
-belongs to that same attempt. Expired Actions artifacts must be recovered from
-the identical staged release, not silently rebuilt under the old identity.
-
-Local checks: `python3 -B -m unittest discover -s release -p 'test_*.py'`, workflow
-lint, native script parsing, and the canonical specification validator. These
-checks do not establish working signing credentials or live public delivery.
 
 ## Private unsigned publication
 

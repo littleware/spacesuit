@@ -1,0 +1,4 @@
+interface:
+  display_name: "Spacesuit Release"
+  short_description: "Prepare and follow a Spacesuit release to publication"
+  default_prompt: "Use $spacesuit-release to prepare the next Spacesuit release and take it to the single publication review."

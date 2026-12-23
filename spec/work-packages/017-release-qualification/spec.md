@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-20'
+updated: '2026-12-23'
 modules_touched:
 - platform
 - configuration-policy
@@ -621,3 +621,19 @@ All other selections and findings retain the existing blocking policy.
 Scanner failures and missing or invalid reports fail. Product, notice-tool,
 image and native artifact checks remain mandatory. An unresolved high or
 critical finding in any shipped artifact still blocks release.
+
+## Owner-directed T009 release control
+
+A single manual start on main prepares one signed candidate and an attached
+GitHub draft. One approval authorizes the version tag, public prerelease,
+Homebrew delivery and final promotion of that candidate. The existing unique
+candidate image tags can be visible during preparation. No stable or version
+alias is advanced during preparation. This changes release operation only.
+
+The release skill and GitHub button share the same preparation. Determine
+the version and draft notes from the selected main and the last stable
+release. The initial release uses the workspace version. A subsequent
+version change goes through a checked, version-only pull request before
+freezing source. No prewritten release announcement or manual version,
+tag, draft or tap update is a prerequisite. A read-only preview is available
+while publication is on hold. The agent never approves its own release.

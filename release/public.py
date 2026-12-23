@@ -1,4 +1,4 @@
-"""Verify and deliberately publish one frozen signed public release.
+"""Check one signed release locally. Only the reviewed workflow publishes it.
 
 The signed candidate binds native packages, source, SBOM and all four OCI
 indices. This reuses staging's immutable asset checks and never changes access.
@@ -125,7 +125,11 @@ def promote_images(repository, tag, images, owner_kind):
         raise ValueError("Versioned image publication is incomplete")
 
 
-def publish_release(args):
+def publish_release(args, *, prepare=False, approved_release=None):
+    if args.execute and (type(approved_release) is not int or approved_release <= 0):
+        raise ValueError("Publication requires the approved release draft")
+    if prepare and (args.execute or not args.stage_only or approved_release is not None):
+        raise ValueError("Draft preparation cannot publish")
     for repository in (args.repository, args.tap_repository):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repository):
             raise ValueError("Invalid repository")
@@ -145,8 +149,17 @@ def publish_release(args):
     verify_images(args.repository, metadata, owner_kind)
     if not args.stage_only:
         publish.verify_tap(args.tap_run, args.tap_head, args.revision, repository=args.tap_repository, public=True)
-        if f'version "{version}"'.encode() not in publish.formula(args.tap_head, args.tap_repository):
+        formula = publish.formula(args.tap_head, args.tap_repository)
+        if f'version "{version}"'.encode() not in formula:
             raise ValueError("Homebrew version differs from the signed packages")
+        if approved_release is not None:
+            payload = (args.assets / "collaboration.bundle.json").read_bytes()
+            binding = hashlib.sha256(args.revision.encode() + b"\0" + payload).hexdigest()
+            resource = (f'url "https://github.com/{args.repository}/releases/download/{tag}/collaboration.bundle.json"\n'
+                        f'    sha256 "{hashlib.sha256(payload).hexdigest()}"')
+            if (resource.encode() not in formula or
+                    f'ENV["SPACESUIT_COLLABORATION_BINDING"] = "{binding}"'.encode() not in formula):
+                raise ValueError("Homebrew payload differs from the approved release")
     records = {key: {"digest": value} for key, value in metadata["images"].items()}
     publish.image_state(args.repository, tag, records, visibility="public", owner_kind=owner_kind)
     ref = publish.api(f"repos/{args.repository}/git/ref/tags/{tag}", missing=True)
@@ -158,13 +171,20 @@ def publish_release(args):
         raise ValueError("Ambiguous release version")
     notes = (args.assets / "release-notes.md").read_text(encoding="utf-8")
     record = matches[0] if matches else None
+    if approved_release is not None and (not record or record["id"] != approved_release):
+        raise ValueError("The approved release was removed or replaced")
+    if approved_release is not None and not args.stage_only and (record["draft"] or not record["prerelease"]):
+        raise ValueError("Stable promotion requires the verified public prerelease")
     if record:
         if record.get("body") != notes or record.get("name") != tag:
             raise ValueError("Existing release metadata differs")
-        if not ref:
+        if record["draft"] and record.get("target_commitish") != args.revision:
+            raise ValueError("Draft source differs from the frozen commit")
+        if not ref and not record["draft"]:
             raise ValueError("Existing release lost its source tag")
-        stage.verify_assets(args.repository, record, assets)
-    # A retry of an older release verifies it without rolling latest backward.
+        if stage.verify_assets(args.repository, record, assets) and approved_release is not None:
+            raise ValueError("The approved release is missing assets")
+    # Do not roll the latest aliases backward.
     newer = any(not r.get("draft") and not r.get("prerelease")
                 and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r.get("tag_name", ""))
                 and tuple(map(int, r["tag_name"][1:].split("."))) > tuple(map(int, version.split(".")))
@@ -172,6 +192,21 @@ def publish_release(args):
     verify_anonymous_images(args.repository, metadata["images"])
     result = {"status": "checked", "version": version, "sourceRevision": args.revision,
               "candidateRun": args.candidate_run, "tapRun": args.tap_run}
+    if prepare or approved_release is not None:
+        if newer or (record and not record["draft"] and not record["prerelease"]):
+            raise ValueError("A stable release already exists at this or a newer version")
+    if prepare and record and not record["draft"]:
+        verify_anonymous_assets(args.repository, tag, assets)
+        return result | {"status": "resume-prerelease", "releaseId": record["id"]}
+    if prepare and not record:
+        record = publish.api(f"repos/{args.repository}/releases", method="POST",
+                             body={"tag_name": tag, "target_commitish": args.revision,
+                                   "name": tag, "body": notes, "draft": True,
+                                   "prerelease": True, "make_latest": "false"})
+    if prepare:
+        stage.stage(args.repository, tag, args.revision, args.assets, upload=True,
+                    untagged_draft=record["id"])
+        return result | {"status": "draft", "releaseId": record["id"]}
     if not args.execute:
         if record and not record["draft"]:
             verify_anonymous_assets(args.repository, tag, assets)
@@ -179,12 +214,9 @@ def publish_release(args):
     if not ref:
         publish.api(f"repos/{args.repository}/git/refs", method="POST",
                     body={"ref": "refs/tags/" + tag, "sha": args.revision})
-    if not record:
-        record = publish.api(f"repos/{args.repository}/releases", method="POST",
-                             body={"tag_name": tag, "target_commitish": args.revision,
-                                   "name": tag, "body": notes, "draft": True,
-                                   "prerelease": True, "make_latest": "false"})
-    stage.stage(args.repository, tag, args.revision, args.assets, upload=True)
+    staged = stage.stage(args.repository, tag, args.revision, args.assets)
+    if staged["releaseId"] != approved_release:
+        raise ValueError("Release changed during approval checks")
     if not args.stage_only:
         promote_images(args.repository, tag, metadata["images"], owner_kind)
     endpoint = f"repos/{args.repository}/releases/{record['id']}"
@@ -195,16 +227,15 @@ def publish_release(args):
     verify_anonymous_assets(args.repository, tag, assets)
     if args.stage_only:
         return result | {"status": "staged-public-prerelease", "latest": False}
-    if not newer:
-        for component, digest in metadata["images"].items():
-            reference = image_reference(args.repository, component)
-            publish.command("docker", "buildx", "imagetools", "create", "--tag", reference + ":latest", reference + "@" + digest)
-            actual = publish.command("docker", "buildx", "imagetools", "inspect", reference + ":latest", "--format", "{{.Manifest.Digest}}")
-            if actual.decode().strip() != digest:
-                raise ValueError("Final image alias verification failed")
+    for component, digest in metadata["images"].items():
+        reference = image_reference(args.repository, component)
+        publish.command("docker", "buildx", "imagetools", "create", "--tag", reference + ":latest", reference + "@" + digest)
+        actual = publish.command("docker", "buildx", "imagetools", "inspect", reference + ":latest", "--format", "{{.Manifest.Digest}}")
+        if actual.decode().strip() != digest:
+            raise ValueError("Final image alias verification failed")
     publish.api(endpoint, method="PATCH", body={"draft": False, "prerelease": False,
-                                               "make_latest": "false" if newer else "true"})
-    return result | {"status": "published-public", "latest": not newer}
+                                               "make_latest": "true"})
+    return result | {"status": "published-public", "latest": True}
 
 
 def main():
@@ -216,8 +247,8 @@ def main():
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--candidate-run", type=int, required=True)
     parser.add_argument("--tap-run", type=int, default=0)
-    parser.add_argument("--stage-only", action="store_true", help="Expose verified assets for Homebrew; never promote final aliases")
-    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--stage-only", action="store_true", help="Check the candidate without Homebrew results")
+    parser.set_defaults(execute=False)
     try:
         result = publish_release(parser.parse_args())
     except (OSError, ValueError, KeyError, TypeError) as error:
