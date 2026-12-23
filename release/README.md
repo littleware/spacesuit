@@ -35,14 +35,27 @@ the Ubuntu checks on that head, verifies the squash merge and builds from
 the resulting main revision. A rejected release can leave this version on
 main. A subsequent attempt reuses it.
 
-Notes exist only on request. The first preview uses the product introduction
-and first-project guide. Later previews group changes since the stable tag
-and link to the comparison. The skill writes short, user-facing highlights,
-new features, fixes and migration instructions where relevant. It checks
-the actual PRs and behavior, omits empty sections and avoids unsupported
-claims. The Actions button uses generated sections when no text is supplied.
+Notes exist only on request. The skill and Actions button use the same
+renderer. Leaving the notes input empty generates the complete text.
+
+- **First stable release.** When `previous` is null, the renderer uses the
+  selected README for the introduction and benefits. An agent may supply
+  an opening paragraph followed by `### Why Spacesuit?` and bullets. The
+  renderer always adds the platform and download table, Homebrew and DMG
+  instructions, Windows setup, first project and links to that revision.
+- **Updates.** The renderer groups main changes since the last stable tag
+  and adds a comparison link. The agent checks the diff and merged PRs.
+  Edited sections use `### Highlights`, `### New Features`, `### Fixes`,
+  `### Breaking Changes` and `### Migration Notes` in that order, omitting
+  unused sections. Explain the impact of breaking changes and give concrete
+  migration steps. The automatic version uses public titles and links to
+  the upgrade guide when a breaking change has no migration entry.
+
+For edits, supply just the editable text to `preview --base SHA --version
+X.Y.Z --notes-stdin`. The driver supplies the version heading and links.
+Review the result before starting and use the same inputs for the live run.
 The candidate attests `release-notes.md` and the GitHub draft must match
-those bytes. Review wording before starting a signed build.
+those bytes.
 
 ### What the approval covers
 

@@ -711,8 +711,10 @@ entries through a verified, tested PR. Recheck both trees and the main
 revision before starting the signed candidate.
 
 Generate the notes in memory when requested. Use current public documentation
-for a first release and the exact change range for updates. The release
-skill can refine the user-facing text against that same source. Pass the
+for a first release and the exact change range for updates. The skill can
+refine the introduction and benefits or the update sections. The shared
+renderer supplies the versioned installation and first-project guide for
+the first release or the full comparison for subsequent releases. Pass the
 text as data to the candidate and check it against the attested asset.
 Resume from the original bytes without a second version change or build.
 

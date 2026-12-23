@@ -173,7 +173,13 @@ One main dispatch from the release skill or the Actions page prepares the
 version, release text and signed draft. Use the previous stable release
 as the change boundary. Validate the complete workspace version change
 through its own PR where needed and freeze the merged revision. Generate
-notes only on request. The notes in the draft and signed bundle must agree.
+notes only on request. Without a previous stable release, introduce the
+product and its benefits, list supported platforms, explain both Mac install
+options and Windows setup, and guide the reader through a first project.
+Later releases summarize the exact changes since the previous stable tag,
+separate breaking changes from migration steps and link the full comparison.
+Both entry points preserve these formats when an agent edits the prose.
+The notes in the draft and signed bundle must agree.
 A preview cannot write to GitHub or start builds. The publication
 environment requires one approval of the frozen candidate before creating
 the version tag and public prerelease. The tap derives its formula from those

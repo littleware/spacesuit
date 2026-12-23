@@ -30,7 +30,10 @@ class Preparation(unittest.TestCase):
         Path("cli/Cargo.toml").write_text('[package]\nname = "spacesuit-cli"\nversion.workspace = true\n')
         Path("Cargo.lock").write_text('version = 4\n[[package]]\nname = "spacesuit-cli"\nversion = "0.1.0"\n'
                                       '[[package]]\nname = "example"\nversion = "0.1.0"\nsource = "registry"\n')
-        Path("README.md").write_text("# Project\n\nSpacesuit helps you [get started](docs/setup.md).")
+        Path("README.md").write_text(
+            "<h1>Work together.</h1>\n\nSpacesuit helps you [get started](docs/setup.md).\n\n"
+            "## What Spacesuit does\n\n- **Compare ideas.** Test two changes in separate workspaces.\n"
+            "  More detail belongs in the guide.\n\n## Other content\n\n- **Details.** More information.")
         self.base = self.commit("First project setup")
         self.releases = []
         self.enterContext(patch.object(stage, "api", side_effect=self.metadata))
@@ -54,12 +57,50 @@ class Preparation(unittest.TestCase):
                               dict(tag_name="v9.0.0", draft=False, prerelease=True)])
 
     def test_first_release_uses_current_docs_and_never_writes(self):
+        self.releases.extend([dict(tag_name="v8.0.0", draft=True, prerelease=False),
+                              dict(tag_name="v9.0.0", draft=False, prerelease=True)])
         proposal = prepare.plan(self.base)
         self.assertEqual(proposal.version, "0.1.0")
         self.assertEqual(version.version_files(proposal), {})
+        self.assertTrue(proposal.notes.startswith("## Spacesuit v0.1.0\n\n**Work together.**"))
         self.assertIn(f"blob/{self.base}/docs/setup.md", proposal.notes)
+        self.assertIn("### Why Spacesuit?\n\n- **Compare ideas.** Test two changes in separate workspaces.", proposal.notes)
+        self.assertNotIn("More detail", proposal.notes)
+        self.assertNotIn("Other content", proposal.notes)
+        self.assertNotIn("Full changelog", proposal.notes)
         self.assertFalse(any(c.kwargs.get("method") for c in self.api.call_args_list))
         self.assertEqual(git("status", "--porcelain"), "")
+
+    def test_first_release_generated_and_edited_guides_match(self):
+        body = "Spacesuit runs your project tools.\n\n### Why Spacesuit?\n\n- Keep changes separate."
+        generated = prepare.plan(self.base, "2.3.4").notes
+        edited = prepare.plan(self.base, "2.3.4", body).notes
+        self.assertIn(body, edited)
+        self.assertEqual(generated.split("### Supported platforms")[1], edited.split("### Supported platforms")[1])
+        for item in ("macOS on Apple Silicon", "macOS on Intel", "Windows 10 x64", "OrbStack", "Docker Desktop",
+                     "spacesuit-2.3.4-macos-arm64.dmg", "spacesuit-2.3.4-macos-x86_64.dmg",
+                     "spacesuit-2.3.4-windows-x86_64.zip", "brew tap littleware/spacesuit",
+                     "brew install littleware/spacesuit/spacesuit", "./spacesuit-setup install",
+                     "Application Support/Spacesuit/bin", ".\\spacesuit-setup.exe install", "updated user `PATH`",
+                     "spacesuit doctor inspect\nspacesuit init\nspacesuit policy", "spacesuit launch --connect",
+                     "host container engine", ".devcontainer/spacesuit.yaml"):
+            self.assertIn(item, edited)
+        for guide in ("macos", "windows", "first-project"):
+            self.assertIn(f"blob/{self.base}/docs/getting-started/{guide}.md", edited)
+        self.assertNotIn("spacesuit-0.1.0-", edited)
+        with self.assertRaises(ValueError):
+            prepare.plan(self.base, body=body + "\n\n### Install on macOS\n\nUse another package.")
+
+    def test_patch_contains_only_the_fix_and_the_reviewed_comparison(self):
+        self.previous()
+        head = self.commit("fix: Keep the selected branch (#34)")
+        proposal = prepare.plan(head)
+        self.assertEqual(proposal.notes, "## What's Changed (v0.1.0 to v0.1.1)\n\n"
+                         "### Fixes\n\n- Keep the selected branch (#34)\n\n"
+                         f"[Full changelog]({prepare.URL}/compare/v0.1.0...{head})")
+        for bad_link in ("compare/v0.0.1", "compare/main"):
+            with self.assertRaisesRegex(ValueError, "changelog"):
+                prepare.check_notes(proposal.notes.replace("compare/v0.1.0", bad_link), proposal.version)
 
     def test_exact_range_grouping_and_automatic_versions(self):
         self.previous()
@@ -77,7 +118,29 @@ class Preparation(unittest.TestCase):
         breaking = self.commit("feat(cli)!: Rename the project switch")
         proposal = prepare.plan(breaking)
         self.assertEqual(proposal.version, "1.0.0")
+        self.assertIn("### Breaking Changes\n\n- Rename the project switch", proposal.notes)
         self.assertIn("### Migration Notes", proposal.notes)
+        self.assertIn(f"blob/{breaking}/docs/operations/update-and-rollback.md", proposal.notes)
+
+    def test_update_sections_use_the_range_and_require_migration_steps(self):
+        self.previous()
+        self.commit("Improve project setup")
+        self.commit("feat: Add a workspace picker")
+        self.commit("fix: Restore the selected project")
+        self.commit("feat!: Rename the workspace option")
+        head = self.commit("migration: Use the new workspace option")
+        notes = prepare.plan(head).notes
+        self.assertEqual([line for line in notes.splitlines() if line.startswith("### ")],
+                         ["### Highlights", "### New Features", "### Fixes",
+                          "### Breaking Changes", "### Migration Notes"])
+        self.assertIn("### Migration Notes\n\n- Use the new workspace option", notes)
+        self.assertNotIn("brew install", notes)
+        breaking = "### Breaking Changes\n\n- The workspace flag changed."
+        edited = breaking + "\n\n### Migration Notes\n\n- Change the flag in your scripts."
+        self.assertIn(edited, prepare.plan(head, body=edited).notes)
+        for text in ("### Highlights\n\n- Faster setup.", breaking, edited + "\n\n" + breaking):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                prepare.plan(head, body=text)
 
     def test_explicit_versions_and_lock_integrity(self):
         self.previous()
@@ -137,7 +200,7 @@ class Preparation(unittest.TestCase):
             prepare.plan(head)
 
     def test_public_text_and_heading_boundaries(self):
-        content = "### Highlights\n\n- You can now select your project."
+        content = "Spacesuit runs project tools.\n\n### Why Spacesuit?\n\n- Choose your workspace."
         proposal = prepare.plan(self.base, body=content)
         self.assertIn(content, proposal.notes)
         for text in ("\u2014", "&mdash;", "&#8212;", "&#x2014;", "<html>", "\x00", "a" * 25000):

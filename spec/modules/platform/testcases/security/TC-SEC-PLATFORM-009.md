@@ -174,8 +174,14 @@ versions and a prepared version. Check that a preview has no remote writes,
 no-op releases fail and the version PR changes only workspace metadata.
 Reject stale history, unexpected files, unverified commits, failed checks
 and a changed merge. Verify generated notes use the selected range, follow
-the public writing contract and match the signed asset. An interrupted
-release must reuse the same version, notes and attempt.
+the public writing contract and match the signed asset. With no stable
+baseline, check the introduction, reasons to use Spacesuit, supported hosts,
+Homebrew, both DMGs, Windows ZIP, first launch and revision-specific guides.
+Exercise a later update with features, fixes, breaking changes, migration
+instructions and the exact comparison. Check that a patch omits inapplicable
+sections and that a draft or prerelease cannot change the baseline. Exercise
+generated and edited text in both formats. An interrupted release must reuse
+the same version, notes and attempt.
 
 The publication workflow must pause with verified draft assets. Reject
 missing approval, changed draft identity, different attempt or source,

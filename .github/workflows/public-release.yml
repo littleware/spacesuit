@@ -9,7 +9,7 @@ on:
         type: string
         default: auto
       notes:
-        description: Optional Markdown sections from the release skill. Leave blank to generate them.
+        description: Leave blank for the first-release guide or updates since the last stable tag. Optional edited text from the release skill.
         type: string
         required: false
       expected_base:
@@ -52,7 +52,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Prepare the version and notes, build on main and attach verified draft assets
+      - name: Generate the first-release guide or update notes, build on main and verify the draft
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}

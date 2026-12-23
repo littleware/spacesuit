@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import drive
 import launch
+import prepare
 import public
 import publish
 import stage
@@ -32,10 +33,11 @@ class Release(unittest.TestCase):
             "Cargo.toml": '[workspace]\nmembers = ["cli"]\n[workspace.package]\nversion = "0.1.0"\n',
             "Cargo.lock": 'version = 4\n[[package]]\nname = "spacesuit-cli"\nversion = "0.1.0"\n',
             "cli/Cargo.toml": '[package]\nname = "spacesuit-cli"\nversion.workspace = true\n',
-            "README.md": "Spacesuit provides an isolated workspace.",
+            "README.md": ("Spacesuit provides an isolated workspace.\n\n## What Spacesuit does\n\n"
+                          "- **Work together.** Share a project with a second agent."),
         }
-        self.notes = ("## Spacesuit v0.1.0\n\n### Highlights\n\n- " + self.files["README.md"]
-                      + f"\n\n[Your first project]({launch.URL}/blob/{REVISION}/docs/getting-started/first-project.md)")
+        with patch.object(prepare, "git", return_value=self.files["README.md"]):
+            self.notes = prepare.first_release(REVISION, "0.1.0", "")
         self.directory = root / "assets"
         self.directory.mkdir()
         metadata = bundle(self.directory) | {"codexRelease": "tags/rust-v0.179.0"}
@@ -97,7 +99,7 @@ class Release(unittest.TestCase):
 
     def metadata(self, endpoint, paginate=False):
         if "/releases?" in endpoint and not self.github.release:
-            return []
+            return self.github.extra_releases
         if "/git/ref/" in endpoint:
             self.assertTrue(self.tags, "Draft preparation must work without a version tag")
         return self.github.api(endpoint, paginate)
@@ -193,12 +195,15 @@ class Release(unittest.TestCase):
         self.assertEqual(self.publication.call_count, 4)
 
     def test_agent_preview_start_and_single_approval_delivery(self):
-        body = "### Highlights\n\n- Work on a project in its own environment."
+        body = "Spacesuit runs project tools.\n\n### Why Spacesuit?\n\n- Work in a separate environment."
         args = Namespace(command="preview", base=REVISION, notes_stdin=True, version="auto")
         with patch("sys.stdin", io.StringIO(body)), redirect_stdout(io.StringIO()) as preview:
             drive.drive(args)
         self.notes = preview.getvalue().split("\n", 1)[1].rstrip()
         self.assertIn(body, self.notes)
+        self.assertIn("### Install on macOS", self.notes)
+        self.assertIn("### Install on Windows", self.notes)
+        self.assertIn("### Your first project", self.notes)
         self.assertEqual(self.writes, [])
         args.command = "start"
         with patch("sys.stdin", io.StringIO(body)):
@@ -214,6 +219,26 @@ class Release(unittest.TestCase):
         number = launch.start_tap(frozen, self.directory)
         launch.finish(frozen, self.directory, number)
         self.assertEqual(self.writes, ["controller", "build", "draft", "tag", "prerelease", "tap", "images", "stable"])
+
+    def test_update_preview_and_workflow_use_the_same_notes(self):
+        self.github.extra_releases.append(dict(tag_name="v0.0.9", draft=False, prerelease=False))
+        body = "### New Features\n\n- Reopen the last workspace from your project list."
+        args = Namespace(command="preview", base=REVISION, notes_stdin=True, version="auto")
+        with patch.object(prepare, "changes_since", return_value=[("New Features", "Add workspace history")]):
+            with patch("sys.stdin", io.StringIO(body)), redirect_stdout(io.StringIO()) as preview:
+                drive.drive(args)
+            self.notes = preview.getvalue().split("\n", 1)[1].rstrip()
+            self.assertIn("What's Changed (v0.0.9 to v0.1.0)", self.notes)
+            self.assertIn(body, self.notes)
+            self.assertIn(f"compare/v0.0.9...{REVISION}", self.notes)
+            self.assertNotIn("### Your first project", self.notes)
+            self.assertEqual(self.writes, [])
+            os.environ.update(RELEASE_BODY=body, EXPECTED_BASE=REVISION)
+            (self.directory / "release-notes.md").write_text(self.notes)
+            self.checksum = freeze(self.directory)
+            self.draft()
+        self.assertEqual(self.github.release["body"], self.notes)
+        self.assertEqual(self.writes, ["build", "draft"])
 
     def test_agent_refuses_an_active_hold_or_stale_preview(self):
         self.public_repos = False

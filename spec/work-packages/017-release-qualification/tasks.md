@@ -331,8 +331,9 @@ phone evidence remains accepted; T009 remains open.
 ### T009 single-start release
 
 Exercise the skill preview and workflow together. Cover the initial version,
-later bumps, version-only PR validation, the generated and agent-edited
-notes, changes during preparation and recovery of an interrupted run.
+later bumps, version-only PR validation, generated and agent-edited first
+release guides and update summaries, changes during preparation and
+recovery of an interrupted run.
 Exercise draft uploads, denial without approval, exact dispatch selection,
 both native Homebrew checks, interruption and retry. Keep live signed builds,
 anonymous downloads and actual promotion distinct from offline workflow tests.
