@@ -762,9 +762,9 @@ fn installation_target(path: &Path) -> Option<PathBuf> {
         // points out of the worktree to an otherwise durable installation.
         bin.file_name()
             .is_some_and(|dir| dir.eq_ignore_ascii_case("bin"))
-            && !bin.parent().is_some_and(|root| root.join(".git").is_file())
+            && !bin.ancestors().any(|root| root.join(".git").is_file())
     };
-    if !path.is_absolute() || !in_bin(path) {
+    if !path.is_absolute() {
         return None;
     }
     let target = path.canonicalize().ok()?;
@@ -776,7 +776,7 @@ fn installation_target(path: &Path) -> Option<PathBuf> {
             return None;
         }
     }
-    (metadata.is_file() && in_bin(&target)).then_some(target)
+    (metadata.is_file() && in_bin(path) && (path == target || in_bin(&target))).then_some(target)
 }
 
 pub(super) fn register(
@@ -1642,8 +1642,8 @@ mod tests {
         fs::create_dir_all(&bin).unwrap();
         let launch = build.join("spacesuit");
         symlink(env::current_exe().unwrap(), &launch).unwrap();
-        let local_bin = worktree.join("bin");
-        fs::create_dir(&local_bin).unwrap();
+        let local_bin = worktree.join("tools/bin");
+        fs::create_dir_all(&local_bin).unwrap();
         fs::write(worktree.join(".git"), "worktree fixture").unwrap();
         symlink(&installed, local_bin.join("spacesuit")).unwrap();
         let mut command = Command::new(&launch);
