@@ -2,12 +2,20 @@
 
 import contextlib
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import check_local_upgrade as guard
+
+
+def isolated_git():
+    """Keep Git commands in each temporary repository, independent of the calling shell."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return patch.dict(os.environ, env, clear=True)
 
 
 class UpgradeTests(unittest.TestCase):
@@ -17,6 +25,7 @@ class UpgradeTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.enterContext(patch.object(guard, "ROOT", self.root))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(isolated_git())
         guard.git("init", "-q", "-b", "main")
         guard.git("config", "user.name", "Test")
         guard.git("config", "user.email", "test@example.invalid")
