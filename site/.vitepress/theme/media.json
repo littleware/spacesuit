@@ -1,0 +1,95 @@
+{
+  "film": {
+    "kind": "video",
+    "src": "/media/01-close-the-laptop.mp4",
+    "captions": "/media/01-close-the-laptop.vtt",
+    "title": "Close the laptop. Keep working."
+  },
+  "pings": {
+    "kind": "video",
+    "src": "/media/02-it-pings-you.mp4",
+    "title": "It pings you when it needs you"
+  },
+  "delete": {
+    "kind": "video",
+    "src": "/media/03-done-delete-it.mp4",
+    "title": "Done? Delete it."
+  },
+  "built": {
+    "kind": "video",
+    "src": "/media/04-built-for-your-project.mp4",
+    "captions": "/media/04-built-for-your-project.vtt",
+    "title": "Built for your project"
+  },
+  "agents": {
+    "kind": "video",
+    "src": "/media/05-agents-that-talk.mp4",
+    "title": "Agents that talk to each other"
+  },
+  "cloud": {
+    "kind": "video",
+    "src": "/media/06-set-up-your-private-cloud.mp4",
+    "captions": "/media/06-set-up-your-private-cloud.vtt",
+    "title": "Set up your private cloud"
+  },
+  "slackHome": {
+    "kind": "image",
+    "src": "/media/screenshots/01-slack-home-needs-you.png",
+    "title": "Slack Home: everything that needs you, in one list",
+    "alt": "The Spacesuit Home tab in Slack with a Needs you list of tasks waiting for an answer or an approval."
+  },
+  "slackQuestion": {
+    "kind": "image",
+    "src": "/media/screenshots/02-slack-question.png",
+    "title": "Answer questions from Slack",
+    "alt": "The Answer questions form in Slack for a question from the agent: the test database is empty, seed it with the fixture orders? It lists two choices, Seed with fixture orders (Recommended) and Start from an empty schema, with a box for your own answer."
+  },
+  "lockScreen": {
+    "kind": "image",
+    "src": "/media/screenshots/03-phone-lock-screen.png",
+    "title": "The notification on your phone",
+    "alt": "A phone lock screen with a Slack notification from Spacesuit: project shopfront, answer needed."
+  },
+  "desktop": {
+    "kind": "image",
+    "src": "/media/screenshots/04-codex-desktop.png",
+    "title": "Codex Desktop, connected to the environment",
+    "alt": "Codex Desktop working on a task inside the Spacesuit environment."
+  },
+  "remote": {
+    "kind": "image",
+    "src": "/media/screenshots/05-phone-codex-remote.png",
+    "title": "The same task in Codex Remote on your phone",
+    "alt": "The Codex app on a phone showing the same task through Codex Remote."
+  },
+  "vscode": {
+    "kind": "image",
+    "src": "/media/screenshots/06-vscode.png",
+    "title": "VS Code on the same files",
+    "alt": "VS Code attached to the same environment through Dev Containers."
+  },
+  "newTask": {
+    "kind": "image",
+    "src": "/media/screenshots/07-slack-new-task.png",
+    "title": "Start a task from Slack",
+    "alt": "The New task form in Slack for starting a task on a registered project."
+  },
+  "discussion": {
+    "kind": "image",
+    "src": "/media/screenshots/08-agents-discussion.png",
+    "title": "Agents discussing a change in Slack",
+    "alt": "A private Slack channel where two agents and the owner discuss a change in a thread."
+  },
+  "projects": {
+    "kind": "image",
+    "src": "/media/screenshots/09-slack-projects-cluster.png",
+    "title": "Your projects and their environments",
+    "alt": "The Projects view in the Spacesuit Slack app listing environments running on the cluster."
+  },
+  "cloudDiagram": {
+    "kind": "image",
+    "src": "/media/diagrams/spacesuit-private-cloud-dark.svg",
+    "title": "Your private cloud, in full",
+    "alt": "Your private cloud: one setup command prepares your Kubernetes cluster, and your computer can then be off. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one Pod with its own disk in a contained area whose access is set from outside; a network engine on every node installs its rules, and in strong mode a policy Pod passes only allowed servers, ports and protocols."
+  }
+}

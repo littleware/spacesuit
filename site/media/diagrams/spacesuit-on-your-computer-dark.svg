@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" role="img" aria-labelledby="title desc">
+  <title id="title">On your computer: Spacesuit environments run in Docker while it is on</title>
+  <desc id="desc">Spacesuit runs its environments in Docker Desktop or OrbStack on your own computer, so they run only while that computer is on. spacesuit launch --connect starts an environment and connects Codex. A Runtime Controller container registers and launches environments, and an optional Radio Hub container keeps an outbound connection to Slack and can stop on its own. Each environment is one container; stopping keeps it with its tools and files, starting resumes it, and removal deletes it. The environments are contained: their access is set from outside and the agent cannot change it. Network control is off by default. In strong mode, before an environment opens, a short-lived setup instance installs its kernel rules, checks them and exits. The Hub reaches an environment over SSH. In strong mode, hostname routes leave through the native host controller, a process on the computer outside every container, whose resolver and pass-through gateway reach only the allowed servers, ports and protocols, including the Codex Remote relay. Your phone reaches the work through Slack and through Codex Remote. Codex Desktop, the Codex CLI and VS Code connect on the same computer through the engine socket and SSH on host loopback.</desc>
+
+  <style>
+    .lane{font:700 15px system-ui,sans-serif;letter-spacing:2.4px;fill:#98A3B3}
+    .heading{font:700 24px system-ui,sans-serif;fill:#F5F6F6}
+    .label{font:650 18px system-ui,sans-serif;fill:#F5F6F6}
+    .small{font:15px system-ui,sans-serif;fill:#98A3B3}
+    .tiny{font:700 13px system-ui,sans-serif;letter-spacing:1.3px;fill:#98A3B3}
+    .emphasis{fill:#FFC72C}
+    .mono{font:16px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#A1B8FF}
+    .panel{fill:#151D29;stroke:#98A3B3;stroke-width:3}
+    .provider{fill:#151D29;stroke:#98A3B3;stroke-width:2.5;stroke-dasharray:7 6}
+    .card{fill:#0C111A;stroke:#98A3B3;stroke-width:2.5}
+    .focus{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
+    .group{fill:none;stroke:#98A3B3;stroke-width:2.5}
+    .rule{fill:none;stroke:#475261;stroke-width:2}
+    .icon{fill:none;stroke:#A1B8FF;stroke-width:3;stroke-linejoin:round}
+    .tether{fill:none;stroke:#A1B8FF;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .outbound-casing{fill:none;stroke:#0C111A;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+    .outbound{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .flow{fill:none;stroke:#98A3B3;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .step{fill:none;stroke:#A1B8FF;stroke-width:3;stroke-dasharray:7 6}
+    .gate{fill:#0C111A;stroke:#FFC72C;stroke-width:4}
+  </style>
+
+  <defs>
+    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#A1B8FF"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#FFC72C"/>
+    </marker>
+    <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#98A3B3"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="800" rx="30" fill="#0C111A"/>
+
+  <text class="lane" x="54" y="52">YOU</text>
+  <text class="lane" x="340" y="52">PROVIDERS</text>
+  <text class="lane" x="612" y="52">YOUR COMPUTER · WHILE IT IS ON</text>
+
+  <g aria-label="Your computer and phone">
+    <rect class="panel" x="54" y="74" width="252" height="240" rx="22"/>
+    <path d="M54 116h252" class="rule"/>
+    <text class="tiny" x="78" y="101">COMPUTER</text>
+    <text class="tiny" x="284" y="101" text-anchor="end">MUST BE ON</text>
+    <text class="label" x="78" y="150">Laptop or desktop</text>
+    <text class="small" x="78" y="174">Codex Desktop · Codex CLI</text>
+    <text class="small" x="78" y="196">VS Code</text>
+    <path d="M78 216h204" class="rule"/>
+    <text class="mono" x="78" y="246">&gt; spacesuit launch</text>
+    <text class="mono" x="78" y="268">  --connect</text>
+    <text class="small" x="78" y="296">starts it and connects Codex</text>
+
+    <rect class="panel" x="54" y="334" width="252" height="246" rx="22"/>
+    <path d="M54 376h252" class="rule"/>
+    <text class="tiny" x="78" y="361">PHONE</text>
+    <text class="label" x="78" y="410">Slack app</text>
+    <text class="small" x="78" y="434">notifications · answers</text>
+    <path d="M78 466h204" class="rule"/>
+    <text class="label" x="78" y="510">Codex app</text>
+    <text class="small" x="78" y="534">Codex Remote · paired</text>
+  </g>
+
+  <g aria-label="Provider services">
+    <rect class="provider" x="340" y="344" width="180" height="110" rx="20"/>
+    <text class="tiny" x="358" y="370">PROVIDER</text>
+    <text class="label" x="358" y="404">Slack</text>
+    <text class="small" x="358" y="430">messages · questions</text>
+    <rect class="provider" x="340" y="500" width="180" height="110" rx="20"/>
+    <text class="tiny" x="358" y="526">PROVIDER</text>
+    <text class="label" x="358" y="560">OpenAI relay</text>
+    <text class="small" x="358" y="586">Codex Remote</text>
+  </g>
+
+  <g aria-label="Docker on this computer">
+    <rect x="584" y="74" width="642" height="636" rx="40" fill="#1A2331" stroke="#98A3B3" stroke-width="6"/>
+    <rect x="602" y="92" width="606" height="600" rx="28" fill="none" stroke="#A1B8FF" stroke-width="3"/>
+    <text class="heading" x="626" y="132">Docker on this computer</text>
+    <text class="small" x="626" y="158">Docker Desktop or OrbStack · one Spacesuit installation</text>
+    <path d="M626 178h558" class="rule"/>
+
+    <text class="tiny" x="626" y="206">SYSTEM</text>
+    <rect class="focus" x="626" y="220" width="250" height="84" rx="15"/>
+    <circle cx="650" cy="248" r="8" fill="#FFC72C"/>
+    <text class="label" x="668" y="254">Runtime Controller</text>
+    <text class="small" x="650" y="282">registers and launches</text>
+    <rect class="card" x="626" y="318" width="250" height="84" rx="15"/>
+    <circle cx="650" cy="346" r="8" fill="#FFC72C"/>
+    <text class="label" x="668" y="352">Radio Hub</text>
+    <text class="small" x="650" y="380">optional · stops on its own</text>
+    <text class="tiny" x="626" y="446">OUTSIDE THE AGENT'S REACH</text>
+    <rect class="card" x="626" y="460" width="250" height="84" rx="15"/>
+    <text class="tiny" x="650" y="484">STRONG MODE</text>
+    <text class="label" x="650" y="510">Setup instance</text>
+    <text class="small" x="650" y="532">installs rules, then exits</text>
+    <rect class="card" x="626" y="584" width="250" height="84" rx="15"/>
+    <text class="tiny" x="650" y="608">STRONG MODE</text>
+    <text class="label" x="650" y="634">Native host controller</text>
+    <text class="small" x="650" y="656">resolver · pass-through gateway</text>
+  </g>
+
+  <g aria-label="Contained environments">
+    <rect class="group" x="932" y="192" width="264" height="476" rx="22"/>
+    <text class="tiny" x="962" y="219">ENVIRONMENTS</text>
+    <rect class="focus" x="946" y="234" width="236" height="96" rx="15"/>
+    <path class="icon" d="M966 250h20v20h-20zM971 244h10"/>
+    <text class="label" x="998" y="268">shopfront · fresh</text>
+    <text class="small" x="966" y="294">one container</text>
+    <text class="small" x="966" y="316">tools and files kept</text>
+    <rect class="focus" x="946" y="344" width="236" height="96" rx="15"/>
+    <path class="icon" d="M966 360h20v20h-20zM971 354h10"/>
+    <text class="label" x="998" y="378">shopfront · default</text>
+    <text class="small" x="966" y="404">one container</text>
+    <text class="small" x="966" y="426">tools and files kept</text>
+    <text class="tiny" x="962" y="474">PER ENVIRONMENT</text>
+    <text class="small" x="962" y="500">stop keeps it</text>
+    <text class="small" x="962" y="522">start resumes it</text>
+    <text class="small" x="962" y="544">removal deletes it</text>
+    <text class="tiny emphasis" x="962" y="596">CONTAINED</text>
+    <text class="small" x="962" y="620">access set from outside</text>
+    <text class="small" x="962" y="642">the agent cannot change it</text>
+  </g>
+
+  <g aria-label="Connections">
+    <path d="M306 262H624" class="tether" marker-start="url(#arrow-connection)" marker-end="url(#arrow-connection)"/>
+    <rect x="564" y="245" width="28" height="34" rx="8" class="gate"/>
+    <text class="small" x="336" y="244">engine socket · loopback SSH</text>
+    <text class="small" x="336" y="292">on this computer</text>
+
+    <path d="M306 400h30" class="tether" marker-end="url(#arrow-connection)"/>
+    <path d="M306 548h30" class="tether" marker-end="url(#arrow-connection)"/>
+
+    <path d="M620 360H528" class="outbound" marker-end="url(#arrow-accent)"/>
+    <rect x="564" y="343" width="28" height="34" rx="8" class="gate"/>
+    <path d="M620 600H528" class="outbound" marker-end="url(#arrow-accent)"/>
+    <rect x="564" y="583" width="28" height="34" rx="8" class="gate"/>
+
+    <path d="M876 262H942" class="flow" marker-end="url(#arrow-flow)"/>
+    <path d="M876 360H942" class="tether" marker-end="url(#arrow-connection)"/>
+    <path d="M876 502H928" class="step" marker-end="url(#arrow-connection)"/>
+    <path d="M932 626H880" class="tether" marker-end="url(#arrow-connection)"/>
+    <rect x="918" y="609" width="28" height="34" rx="8" class="gate"/>
+
+    <path d="M751 668v86" class="tether" marker-end="url(#arrow-connection)"/>
+    <rect x="737" y="693" width="28" height="34" rx="8" class="gate"/>
+    <text class="label" x="780" y="748">Allowed servers, ports and protocols only</text>
+  </g>
+
+  <text class="lane" x="54" y="770">NO CLUSTER NEEDED · RUNS WHILE THIS COMPUTER IS ON</text>
+</svg>
