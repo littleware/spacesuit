@@ -39,8 +39,8 @@ event alone can leave a workflow waiting for manual approval.
 
 1. Install a dedicated GitHub App on **littleware/homebrew-spacesuit only**.
    Grant Actions read/write and Contents read. In the source repository's
-   `release-publication` environment set variable `TAP_APP_CLIENT_ID` and
-   secret `TAP_APP_PRIVATE_KEY` to the app client ID and PEM private key.
+   `release-publication` environment set two secrets, `TAP_APP_CLIENT_ID`
+   for the App client ID and `TAP_APP_PRIVATE_KEY` for the PEM private key.
    The workflow uses short-lived installation tokens. The second token
    has read access only.
 2. In the tap repository set Actions variable `SPACESUIT_RELEASE_BOT` to
@@ -64,7 +64,13 @@ restricted to the exact `main` branch and leave signing permission unassigned
 until the certificate profile is verified. At the approved public cutover,
 configure the owner's review rule before dispatching publication.
 
-| Environment variable | Value |
+Store all the following values as **environment secrets** in
+`release-signing`. GitHub can print ordinary configuration variables in
+step headers. Both the account identifiers and the credentials need
+masking. The public certificate on a signed download still identifies
+its signer.
+
+| Environment secret | Value |
 | --- | --- |
 | `AZURE_CLIENT_ID` | Application/client ID of the signing identity |
 | `AZURE_TENANT_ID` | Microsoft Entra tenant ID |
@@ -76,9 +82,6 @@ configure the owner's review rule before dispatching publication.
 | `APPLE_ID` | Existing Apple Developer account email |
 | `APPLE_TEAM_ID` | Developer team ID |
 | `APPLE_SIGNING_IDENTITY` | Developer ID Application certificate identity or SHA-1 fingerprint |
-
-| Environment secret | Value |
-| --- | --- |
 | `APPLE_CERTIFICATE_P12` | Base64-encoded PKCS#12 export containing the Developer ID Application certificate and private key |
 | `APPLE_CERTIFICATE_PASSWORD` | Password protecting that export |
 | `APPLE_APP_PASSWORD` | Apple app-specific password for notarization |
@@ -98,8 +101,10 @@ configure the owner's review rule before dispatching publication.
    Verify the existing app and profile before provisioning anything.
 4. Grant **Artifact Signing Certificate Profile Signer** on that certificate
    profile. The workflow needs signing access, not subscription administration.
-5. Populate the Azure environment variables above. No Azure client secret is
-   needed: GitHub exchanges its OIDC token through `azure/login`.
+5. Set the Azure entries above as environment secrets. GitHub exchanges
+   its OIDC token through `azure/login` without an Azure client secret.
+   The login step disables Azure CLI output to keep account details out
+   of the log.
 
 See Microsoft's [account setup](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
 and [signing integration](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations).
@@ -112,7 +117,7 @@ and [signing integration](https://learn.microsoft.com/en-us/azure/artifact-signi
 2. Export the identity from Keychain Access as a password-protected `.p12`, then
    enter its base64 encoding and password directly in the environment secrets.
 3. Create an app-specific password for notarization and add it as
-   `APPLE_APP_PASSWORD`. Add the email, team ID and signing identity as variables.
+   `APPLE_APP_PASSWORD`. Store the email, team ID and signing identity as secrets too.
 
 Each hosted Mac uses its own temporary keychain. The workflow signs both native
 executables and the DMG, submits to Apple, staples the ticket, verifies the
@@ -156,13 +161,14 @@ pipeline as operational.
    Certificate Profile Signer** on that profile only. Verify its federated
    subject still names this repository and `release-signing`; repository
    transfer or renaming requires updating this subject deliberately.
-4. Add the Apple team, Developer ID Application identity and three secrets
-   listed above. Confirm the certificate contains the private key and belongs
-   to the intended team before uploading it.
+4. Set all six Apple secrets listed above. Before uploading the certificate,
+   confirm it contains the private key and belongs to the intended team.
 5. Complete the source-publication review and environment review rule before
    running the signed candidate from the reviewed `main`. Do not turn a
    private attestation limitation into an unsigned public release.
 
-The account identifiers and exact profile-scope command are kept in the local
-account handoff, outside the product repository. Values that require identity
-verification are deliberately unset, so incomplete setup fails closed.
+When migrating an existing installation, copy the values to secrets in
+the same GitHub environments before removing the ordinary variables.
+Check the secret names and branch restrictions without printing values.
+Keep the public bot login in the tap as a variable. During the first signed
+run, check the logs for unmasked account details before approving publication.

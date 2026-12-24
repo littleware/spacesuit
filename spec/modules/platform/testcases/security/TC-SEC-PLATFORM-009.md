@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-23'
+updated: '2026-12-24'
 level: security
 verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
@@ -157,6 +157,12 @@ and WP-017 accumulates all frozen results and finalizes canonical linkage.
 This testcase remains in review until that full evidence set passes.
 
 ## Signed public publication
+
+Check the actual workflow inputs for both signing jobs and both tap token
+requests. Each identifier and credential must come from a secret in the
+appropriate environment. Reject literal values and variable fallbacks.
+Verify Azure CLI output is disabled for login. Inspect the first signed
+run for unmasked account information without copying values into evidence.
 
 Verify that missing signing configuration fails before package output; both
 Windows executables have a valid timestamped signature from the configured
