@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-12-23'
+updated: '2026-12-24'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -717,6 +717,12 @@ renderer supplies the versioned installation and first-project guide for
 the first release or the full comparison for subsequent releases. Pass the
 text as data to the candidate and check it against the attested asset.
 Resume from the original bytes without a second version change or build.
+
+Keep the signing identifiers and credentials in environment secrets on
+`release-signing`. Keep both the App client ID and its private key in
+`release-publication`. Pass them only to the steps that use them and
+suppress Azure CLI output during login. A missing setting fails the
+corresponding operation. Never fall back to a readable variable.
 
 Dispatch the independent signed candidate on the frozen main revision. Use
 the returned run ID and successful attempt to verify the bundle and populate
