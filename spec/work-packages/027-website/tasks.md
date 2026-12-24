@@ -16,11 +16,12 @@ plan_ref: spec/work-packages/027-website/plan.md
    record the site's pages and diagrams.
 3. [x] Build from a clean checkout with and without the launch media, and check
    links, layout, cookies and requests to other hosts.
-4. [ ] Settle Kubernetes hosting on the site. INV-7 of
-   `IFC-PLATFORM-PUBLIC-CONTENT-001`, `HLR-PLATFORM-004`, `SCOPE-022` and
-   `docs/project/product-scope.md` keep it out of the first version, and G12 has
-   no accepted report. The home page, Install and the launch post present it as
-   available. The owner decides which side changes.
+4. [ ] Bring the contract in line with the launch on Kubernetes hosting. Issue #187
+   makes it part of the launch, and the home page, Install and the launch post
+   present it as available. INV-7 of `IFC-PLATFORM-PUBLIC-CONTENT-001`,
+   `HLR-PLATFORM-004`, `SCOPE-022` and `docs/project/product-scope.md` keep it out
+   of the first version, and G12 has no accepted report. Install names only Linux
+   amd64 clusters, while `docs/concepts/kubernetes.md` names ARM64 and AMD64.
 5. [ ] Close the open layout and accessibility findings.
    - In windows between 900 and about 1400 pixels wide, the large mark in the home
      page's Open source section covers part of the text.
