@@ -85,6 +85,28 @@ class PublicContentTests(unittest.TestCase):
                 if claim.get("securityOrAvailabilityClaim"):
                     self.assertTrue(claim["evidenceBindings"])
 
+    def test_kubernetes_hosting_and_development_have_distinct_evidence(self):
+        pages = {page["pageId"]: page for page in self.manifest["pages"]}
+        claims = {claim["claimId"]: claim for claim in self.manifest["claims"]}
+        hosting = claims["CLAIM-KUBERNETES-HOSTING"]
+        targets = claims["CLAIM-EXTERNAL-KUBERNETES"]
+
+        self.assertEqual("WP-026", hosting["ownerWorkPackage"])
+        self.assertEqual("PAGE-CONCEPT-KUBERNETES", hosting["sourcePageId"])
+        self.assertIn("G12", {item["gate"] for item in hosting["evidenceBindings"]})
+        self.assertEqual("WP-012", targets["ownerWorkPackage"])
+        self.assertEqual("PAGE-GUIDE-KUBERNETES-TARGETS", targets["sourcePageId"])
+        self.assertIn("G7", {item["gate"] for item in targets["evidenceBindings"]})
+        for claim in (hosting, targets):
+            source = pages[claim["sourcePageId"]]
+            self.assertIn(claim["claimId"], source["claimIds"])
+            title = self.declared_file(source["path"]).read_text(encoding="utf-8").splitlines()[0]
+            self.assertEqual(claim["sourceAnchor"], title.removeprefix("# ").lower().replace(" ", "-"))
+        for page in ("PAGE-PROJECT-PRODUCT-SCOPE", "PAGE-REFERENCE-PLATFORM-MATRIX",
+                     "PAGE-SITE-HOME", "PAGE-SITE-INSTALL", "PAGE-SITE-NEWS-LAUNCH"):
+            with self.subTest(page=page):
+                self.assertIn(hosting["claimId"], pages[page]["claimIds"])
+
     def test_public_punctuation_and_local_inline_link_paths(self):
         for relative in sorted(self.paths):
             path = self.declared_file(relative)

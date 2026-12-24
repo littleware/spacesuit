@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-12-23'
+updated: '2026-12-24'
 implements:
 - FR-PLATFORM-001-SCOPE
 - FR-PLATFORM-002-PLATFORM
@@ -140,9 +140,10 @@ clarifies the core story; a visual that makes Mission Control, Radio, a
 provider, or another specialized capability the dominant message belongs in
 focused documentation instead.
 
-The README never presents named capability profiles, product-managed internal
-Kubernetes clusters, Kubernetes-hosted Spacesuit environments, or recursive
-managed Spacesuit nesting as v1 outcomes. It does not use a maturity callout,
+The README and website may describe hosting on the owner's existing
+Kubernetes cluster under WP-026. They exclude named capability profiles,
+product-managed internal clusters and recursive managed Spacesuit nesting
+from v1. The README does not use a maturity callout,
 status badge, or status legend; the license, CLI language, and
 supported-platform badges state facts, not maturity. Before G9 it remains a
 ratified target-state contract; G9 must prove every release claim rather than

@@ -5,7 +5,7 @@ title: Spacesuit website
 status: draft
 owners: ['@emyhrer']
 created: '2026-12-23'
-updated: '2026-12-23'
+updated: '2026-12-24'
 modules_touched: [platform]
 interfaces_touched: [IFC-PLATFORM-PUBLIC-CONTENT-001]
 requirements_impacted: [NFR-PLATFORM-OPS-003]
@@ -33,7 +33,12 @@ of this repository alone.
   as other agents and chat services, is labelled as coming soon.
 - The home page and the launch post show one diagram of Spacesuit on the owner's
   computer and one of Spacesuit on the owner's cluster, each in a light and a
-  dark version in `site/media/diagrams/`.
+  dark version in `site/media/diagrams/`. At phone width both diagrams
+  use a vertical layout with readable labels and the same access boundaries.
+- The website describes the owner's existing Kubernetes cluster as a hosting
+  option on Linux ARM64 and AMD64. The hosting claim follows WP-026 and its
+  independent G12 evidence. It grants no access to the cluster from within
+  an environment.
 - The launch videos and screenshots show other products' screens, so they are
   kept outside this repository and copied in before a deploy. The site builds
   without them, and a deploy that misses one is refused.
@@ -59,7 +64,8 @@ way back from a bad deploy.
 - Every link, anchor and image inside the built site resolves.
 - No page has covered or clipped text, sideways scrolling, a broken image, a
   cookie or a request to another host, in light and dark, at desktop and phone
-  width.
+  width. Keyboard users can scroll the examples, select diagrams and navigate
+  handbook sections without nested controls.
 - No accessibility finding is open.
 - Every capability, platform and security statement on the site's pages has a
   claim record, and no page contradicts the README, the security model, the

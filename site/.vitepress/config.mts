@@ -49,6 +49,12 @@ export default defineConfig({
 
   markdown: {
     theme: { light: 'github-dark', dark: 'github-dark' },
+    // Both themes use a dark code panel. Lift the comment color above 4.5:1.
+    codeTransformers: [{
+      preprocess(_code, options) {
+        options.colorReplacements = { '#6a737d': '#98a3b3' }
+      },
+    }],
     config(md) {
       md.use(commonMarkHtmlBlocksInDocs).use(repositoryLinks)
     },
@@ -90,7 +96,9 @@ function docsSidebar(): DefaultTheme.SidebarItem[] {
   for (const line of index.split(/\r?\n/)) {
     const heading = line.match(/^## (.+)$/)
     if (heading) {
-      group = { text: heading[1], collapsed: false, items: [] }
+      // The heading links to the index. Only the adjacent caret toggles the group.
+      const anchor = heading[1].toLowerCase().replace(/\s+/g, '-')
+      group = { text: heading[1], link: `/docs/#${anchor}`, collapsed: false, items: [] }
       groups.push(group)
       continue
     }

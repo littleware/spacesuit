@@ -3,13 +3,14 @@ import { ref } from 'vue'
 
 // Figures side by side with one in view: swipe between them on a touch screen,
 // or pick one by name with the buttons above them.
-defineProps<{ labels: string[] }>()
+const props = defineProps<{ labels: string[] }>()
 
 const track = ref<HTMLElement>()
 const current = ref(0)
 
 function show(index: number) {
-  track.value?.scrollTo({ left: index * track.value.clientWidth })
+  if (!track.value || index < 0 || index >= props.labels.length) return
+  track.value.scrollTo({ left: index * track.value.clientWidth })
 }
 
 function onScroll() {
@@ -22,7 +23,18 @@ function onScroll() {
     <div class="ss-carousel-nav">
       <button v-for="(label, index) in labels" :key="label" type="button" :aria-current="index === current" @click="show(index)">{{ label }}</button>
     </div>
-    <div ref="track" class="ss-carousel-track" @scroll.passive="onScroll">
+    <div
+      ref="track"
+      class="ss-carousel-track"
+      role="region"
+      aria-label="Hosting diagrams"
+      tabindex="0"
+      @scroll.passive="onScroll"
+      @keydown.left.self.prevent="show(current - 1)"
+      @keydown.right.self.prevent="show(current + 1)"
+      @keydown.home.self.prevent="show(0)"
+      @keydown.end.self.prevent="show(labels.length - 1)"
+    >
       <slot />
     </div>
   </div>
@@ -54,6 +66,7 @@ function onScroll() {
   background: var(--vp-c-text-1);
   color: var(--vp-c-bg);
 }
+.ss-carousel-track:focus-visible,
 .ss-carousel-nav button:focus-visible {
   outline: 2px solid var(--ss-focus);
   outline-offset: 2px;

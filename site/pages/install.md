@@ -10,15 +10,15 @@ pageClass: ss-page
 
 # Install
 
-<p class="ss-lede">Spacesuit runs natively on macOS and Windows and builds each project's environment in a local container runtime. On a Mac, install it with Homebrew. On Windows, download it from the latest release.</p>
+<p class="ss-lede">Spacesuit runs natively on macOS and Windows. Your project can run locally or on your own Kubernetes cluster. On a Mac, install it with Homebrew. On Windows, download it from the latest release.</p>
 
 ## What you need
 
-- **macOS** on Apple silicon or Intel with OrbStack or Docker Desktop, or **Windows** with Docker Desktop in Linux-container mode.
+- **macOS** on Apple silicon or Intel with OrbStack or Docker Desktop, or **Windows 10 x64** with Docker Desktop in Linux-container mode.
 - The official **Codex** client, available on your `PATH`.
 - Optional: **VS Code** with the Dev Containers extension, and **Slack** on any device for Radio.
 
-The [platform matrix](/docs/reference/platform-matrix.md) lists every tested combination.
+The [platform matrix](/docs/reference/platform-matrix.md) lists the host and runtime combinations.
 
 ## macOS
 
@@ -79,10 +79,10 @@ Continue with [your first project](/docs/getting-started/first-project.md).
 
 ## Your own Kubernetes cluster
 
-Run your environments on a cluster and they keep working with your computer switched off.
+Your environments keep running while your computer is off as long as the cluster stays online.
 
 1. Run `spacesuit runtime add home-lab`. It prepares an existing cluster for you: namespaces, certificates, storage and the network engine, including nodes added later.
 2. Add `runtime: home-lab` to the project's `.devcontainer/spacesuit.yaml` and run `spacesuit project register`.
 3. Launch the project as usual. Its environment now runs on the cluster.
 
-The first supported cluster is Kubernetes 1.36 on Linux amd64 with k3d.
+Use an existing cluster with Linux ARM64 or AMD64 nodes. Kubernetes 1.36 on k3d is the reference setup. Read [Kubernetes hosting](/docs/concepts/kubernetes.md) for storage, network policy and the differences from Docker.

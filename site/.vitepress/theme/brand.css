@@ -52,7 +52,7 @@
   --vp-c-divider: rgba(31, 32, 34, 0.12);
   --vp-c-border: rgba(31, 32, 34, 0.2);
   --vp-c-gutter: rgba(31, 32, 34, 0.08);
-  --vp-c-brand-1: #586abd;
+  --vp-c-brand-1: #4d5eac;
   --vp-c-brand-2: #4a5ba8;
   --vp-c-brand-3: #586abd;
   --vp-c-brand-soft: rgba(88, 106, 189, 0.14);
@@ -117,6 +117,11 @@
   --vp-sidebar-bg-color: #19191b;
   --vp-code-bg: rgba(161, 184, 255, 0.12);
   --vp-code-color: #f4f1ea;
+}
+
+/* A 320px window can have less room when a scrollbar is visible. */
+body {
+  min-width: 0;
 }
 
 /* The nav is a Graphite strip in both themes, so the reversed logo is always
@@ -248,6 +253,18 @@ pre {
 }
 
 /* Diagrams drawn in a light and a dark version follow the site theme. */
+@media (max-width: 760px) {
+  .ss-carousel .ss-carousel-track figure > img:is(.ss-light-only, .ss-dark-only),
+  .ss-home .ss-media picture.wide-diagram {
+    display: none;
+  }
+  .ss-home .ss-media .ss-narrow-diagram {
+    min-height: 0;
+    overflow: auto;
+    border-radius: 0;
+  }
+}
+
 html:not(.dark) .ss-dark-only,
 html.dark .ss-light-only {
   display: none !important;

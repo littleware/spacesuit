@@ -91,7 +91,10 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Agent-driven Kubernetes development, release-qualified against local k3d by
   creating a cluster and reconnecting from a fresh environment through the
   kubeconfig seed/rewrite path. Live AKS qualification is deferred.
-- The Spacesuit environment itself remains on the selected local runtime.
+- [Kubernetes hosting](../concepts/kubernetes.md) on an existing cluster
+  with Linux ARM64 or AMD64 nodes. The cluster runs the Controller, optional
+  Radio Hub and environments so work can continue while your computer is off.
+  Choosing a hosting runtime does not give the agent a kubeconfig.
 
 ### Radio
 
@@ -135,8 +138,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
   thread, role-based agent teams, voting, consensus, or distributed leases.
 - Project-per-channel routing with one Slack thread per concurrent Codex agent;
   this is the specifically named next phase after the current work packages.
-- Kubernetes-hosted Spacesuit environments, a product-managed internal
-  cluster, or recursive Spacesuit-managed environments.
+- A cluster provisioned by Spacesuit or recursive Spacesuit-managed
+  environments.
 - Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and
   automatic backend substitution.
 - Host-checkout bind, copy, import, or live writable workspace modes.

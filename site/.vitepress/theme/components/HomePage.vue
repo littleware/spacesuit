@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import media from '../media.json'
+import NarrowDiagram from './NarrowDiagram.vue'
 import FigureCarousel from './FigureCarousel.vue'
 import '../home.css'
 
@@ -90,8 +91,7 @@ function onDialogClick(event: MouseEvent) {
   if (event.target === dialog.value) close()
 }
 
-// Text captures in the formats the CLI prints and the demo project's files.
-// Placeholder values until the recorded run in #188.
+// Illustrative project files for the shopfront example.
 const dockerfile = `FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
 
 USER root
@@ -362,16 +362,16 @@ function highlightYaml(text: string) {
           <div class="fact">
             <h3>One command sets it up</h3>
             <code>spacesuit runtime add home-lab</code>
-            <p>Point it at an existing cluster and it prepares everything. No Kubernetes knowledge needed and no checklist to follow.</p>
+            <p>Connect to an existing Linux ARM64 or AMD64 cluster. Spacesuit prepares the services, storage and network rules.</p>
           </div>
           <div class="fact">
-            <h3>One line moves a project</h3>
+            <h3>Choose a runtime</h3>
             <code>runtime: home-lab</code>
-            <p>Name the runtime in the project file. Leave it out and the project stays on Docker.</p>
+            <p>Name the runtime in your project file and run <code>spacesuit project register</code>. Leave it out to use Docker.</p>
           </div>
           <div class="fact">
-            <h3>Nothing gets lost</h3>
-            <p>What the agent installs survives restarts, stops and a move to another node. Removing the environment removes its disk.</p>
+            <h3>Your workspace persists</h3>
+            <p>Installed tools and project files survive a restart or a move to another node. Removing the environment deletes its disk.</p>
           </div>
         </div>
 
@@ -408,13 +408,14 @@ function highlightYaml(text: string) {
           </div>
 
           <div class="plate files-plate">
+            <p class="example-note">Example files for Shopfront. Use your repository and the base image digest for your release.</p>
             <div v-for="(file, key) in files" :key="key" class="file">
               <div class="plate-head">
                 <span class="plate-name file-name">{{ file.path }}</span>
-                <button class="copy" type="button" @click="copy(key, file.text)">{{ copied === key ? 'Copied' : 'Copy' }}</button>
+                <button class="copy" type="button" :aria-label="copied === key ? `Copied ${file.path}` : `Copy ${file.path}`" @click="copy(key, file.text)">{{ copied === key ? 'Copied' : 'Copy' }}</button>
               </div>
               <!-- eslint-disable-next-line vue/no-v-html -->
-              <pre :class="{ 'wrap-lines': key === 'dockerfile' }" v-html="file.html"></pre>
+              <pre tabindex="0" role="region" :aria-label="file.path" :class="{ 'wrap-lines': key === 'dockerfile' }" v-html="file.html"></pre>
             </div>
           </div>
         </div>
@@ -449,7 +450,7 @@ function highlightYaml(text: string) {
             <span class="plate-note">shopfront · excerpt</span>
             <button class="copy" type="button" @click="copy('policy', 'spacesuit policy')">{{ copied === 'policy' ? 'Copied' : 'Copy' }}</button>
           </div>
-<pre><span class="t-p">$ </span><span class="t-c">spacesuit policy</span>
+<pre tabindex="0" role="region" aria-label="Project policy example"><span class="t-p">$ </span><span class="t-c">spacesuit policy</span>
 policy sha256:5f0c9e1d7a42b6c3e8f1a0d94b7c2e65f3a1d8c0b9e4f7a2c6d1e8b3f5a90c7d
 capabilities.credentials.authentication <span class="t-d">requested=true effective=true</span> <span class="t-k">realized=granted</span> <span class="t-y">verified=verified</span> <span class="t-d">reason=realization-matched</span>
 capabilities.credentials.secrets <span class="t-d">requested=false effective=false realized=denied</span> <span class="t-y">verified=verified</span> <span class="t-d">reason=realization-matched</span>
@@ -473,7 +474,7 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
               <span class="plate-note">shopfront · preview, nothing removed</span>
               <button class="copy" type="button" @click="copy('remove', 'spacesuit remove --dry-run')">{{ copied === 'remove' ? 'Copied' : 'Copy' }}</button>
             </div>
-<pre><span class="t-p">$ </span><span class="t-c">spacesuit remove --dry-run</span>
+<pre tabindex="0" role="region" aria-label="Removal preview"><span class="t-p">$ </span><span class="t-c">spacesuit remove --dry-run</span>
 <span class="t-b">Remove Spacesuit environment</span>
 
   <span class="t-d">Project:</span> shopfront
@@ -640,6 +641,7 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
         </ol>
         <FigureCarousel class="diagram" :labels="['Docker', 'Kubernetes']">
           <figure>
+            <NarrowDiagram />
             <img class="ss-light-only" :src="url('/media/diagrams/spacesuit-on-your-computer-light.svg')" width="1280" height="800" loading="lazy" :alt="localDiagramAlt" />
             <img class="ss-dark-only" :src="url('/media/diagrams/spacesuit-on-your-computer-dark.svg')" width="1280" height="800" loading="lazy" :alt="localDiagramAlt" />
             <figcaption>
@@ -648,6 +650,7 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
             </figcaption>
           </figure>
           <figure>
+            <NarrowDiagram cluster />
             <img class="ss-light-only" :src="url('/media/diagrams/spacesuit-private-cloud-light.svg')" width="1280" height="800" loading="lazy" :alt="item('cloudDiagram').alt" />
             <img class="ss-dark-only" :src="url('/media/diagrams/spacesuit-private-cloud-dark.svg')" width="1280" height="800" loading="lazy" :alt="item('cloudDiagram').alt" />
             <figcaption>
@@ -659,9 +662,9 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
     </section>
 
     <section id="open-source" class="band on-yellow" aria-labelledby="oss-title">
-      <svg class="band-mark" viewBox="-13.84 -2 104 104" aria-hidden="true"><path d="M75.45 71.12C78 78.66 74.87 86.96 67.97 90.94L57.72 96.86C46.53 103.32 32.22 99.49 25.76 88.3L4.03 50.67C-4.27 36.28 0.66 17.88 15.05 9.57L26.97 2.69C32.18-0.32 38.45-0.83 44.08 1.29C49.7 3.41 54.07 7.94 56 13.63L43.33 17.91C42.69 16.02 41.23 14.51 39.36 13.8C37.49 13.09 35.39 13.26 33.66 14.27L21.73 21.15C13.74 25.77 11 35.99 15.61 43.98L37.34 81.61C40.11 86.41 46.24 88.05 51.04 85.28L61.29 79.37C62.67 78.57 63.29 76.91 62.78 75.4ZM47.02 21.08L55.44 18.23C56.49 17.87 57.63 18.44 57.98 19.49L73.63 65.73C73.83 66.32 73.64 66.98 73.16 67.38C72.68 67.77 72 67.83 71.46 67.52C55.81 58.63 45.75 42.4 44.75 24.43C44.67 22.93 45.6 21.56 47.02 21.08Z" /></svg>
       <div class="ss-wrap">
         <div class="grid">
+          <svg class="band-mark" viewBox="-13.84 -2 104 104" aria-hidden="true"><path d="M75.45 71.12C78 78.66 74.87 86.96 67.97 90.94L57.72 96.86C46.53 103.32 32.22 99.49 25.76 88.3L4.03 50.67C-4.27 36.28 0.66 17.88 15.05 9.57L26.97 2.69C32.18-0.32 38.45-0.83 44.08 1.29C49.7 3.41 54.07 7.94 56 13.63L43.33 17.91C42.69 16.02 41.23 14.51 39.36 13.8C37.49 13.09 35.39 13.26 33.66 14.27L21.73 21.15C13.74 25.77 11 35.99 15.61 43.98L37.34 81.61C40.11 86.41 46.24 88.05 51.04 85.28L61.29 79.37C62.67 78.57 63.29 76.91 62.78 75.4ZM47.02 21.08L55.44 18.23C56.49 17.87 57.63 18.44 57.98 19.49L73.63 65.73C73.83 66.32 73.64 66.98 73.16 67.38C72.68 67.77 72 67.83 71.46 67.52C55.81 58.63 45.75 42.4 44.75 24.43C44.67 22.93 45.6 21.56 47.02 21.08Z" /></svg>
           <div class="band-body">
             <h2 id="oss-title" class="display">Open source.</h2>
             <p class="lede">Spacesuit runs on your machine or your own cluster. There is no Spacesuit cloud between you and your agents, and nothing to sign up for.</p>
@@ -706,7 +709,7 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
             <div>
               <dt>Which platforms are supported?</dt>
               <dd>
-                macOS on Apple silicon and Intel with OrbStack or Docker Desktop, and Windows with Docker Desktop.
+                macOS on Apple silicon or Intel with OrbStack or Docker Desktop, and Windows 10 x64 with Docker Desktop.
                 Environments can also run on your own Kubernetes cluster. See the
                 <a :href="withBase('/docs/reference/platform-matrix')">platform matrix</a>.
               </dd>
@@ -727,10 +730,11 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
         <video v-if="item(shown).kind === 'video'" :key="shown" :src="url(item(shown).src)" controls playsinline preload="auto" @loadedmetadata="startWhenReady($event, dialogStart)">
           <track v-if="item(shown).captions" kind="captions" srclang="en" label="English" :src="url(item(shown).captions)" />
         </video>
-        <picture v-else :key="shown">
+        <picture v-else :key="shown" :class="{ 'wide-diagram': shown === 'cloudDiagram' }">
           <source v-if="item(shown).narrow" media="(max-width: 760px)" :srcset="url(item(shown).narrow)" />
           <img :src="url(item(shown).src)" :alt="item(shown).alt" />
         </picture>
+        <NarrowDiagram v-if="shown === 'cloudDiagram'" cluster tabindex="0" role="region" aria-label="Kubernetes hosting" />
       </div>
     </dialog>
   </div>

@@ -33,14 +33,14 @@ It started as a workaround for one annoyance and grew one problem at a time. Her
 
 **The official apps instead of a terminal pipe.** Talking to Codex in the container over that terminal connection was becoming a chore. It was better to use the official clients, Codex Desktop, the Codex CLI and Codex Remote on the phone: less for me to maintain, and interfaces everyone already knows. Spacesuit registers each environment, so you can pair a client without running Codex Desktop on your own computer.
 
-**Slack for what the apps can't do.** The official apps need an environment that is already running. You cannot start one from your phone, or add another. I also wanted room for other harnesses, such as Claude and Pi. So I added Slack. From Slack you start environments and tasks, and the agent tells you when it needs an answer or has finished, so you are not glued to the screen. You talk to your agents directly in each project's channel, without going through OpenAI's servers.
+**Slack for what the apps can't do.** The official apps need an environment that is already running. You cannot start one from your phone, or add another. I also wanted room for other harnesses, such as Claude and Pi. So I added Slack. From Slack you start environments and tasks, and the agent tells you when it needs an answer or has finished, so you are not glued to the screen. Radio connects your project's Slack channel to the agent. Codex still uses OpenAI's services.
 
 <figure class="ss-figure">
   <img src="/media/screenshots/02-slack-question.png" alt="The Answer questions form in Slack: the test database is empty, seed it with the fixture orders? Two choices, the first one recommended, and a box for your own answer." />
   <figcaption>The agent asks. You answer from Slack, on any device.</figcaption>
 </figure>
 
-**Close the laptop.** On a laptop, environments stop when the laptop does. You can start them again, but the agents lose time they could have spent working. So Spacesuit also runs environments on Kubernetes. Put them on any cluster, and they are there around the clock. You still use the same clients: Codex Desktop, the Codex CLI and Codex Remote on iPhone or Android.
+**Close the laptop.** On a laptop, environments stop when the laptop does. You can start them again, but the agents lose time they could have spent working. So Spacesuit also runs environments on Kubernetes. With [an existing cluster](/docs/concepts/kubernetes.md) running on Linux ARM64 or AMD64, work can continue while your laptop is off. You still use the same clients: Codex Desktop, the Codex CLI and Codex Remote on iPhone or Android.
 
 **Agents that talk.** With Slack in place, agents can also talk to each other. It is early, but promising, and I expect agent-to-agent work to keep getting better.
 
@@ -51,7 +51,7 @@ It started as a workaround for one annoyance and grew one problem at a time. Her
 - **Your rules.** Files, credentials and network access are only what you allow, and `spacesuit policy` shows exactly what that is.
 - **Any interface.** Codex Desktop, the Codex CLI, Codex Remote, VS Code and Slack all open the same environment, and the Codex apps and Slack resume the same Codex thread.
 - **Slack.** Notifications, answers, new environments and tasks, and discussions between agents.
-- **Your own cluster.** One command prepares a Kubernetes cluster, and one line in a project's settings moves the project there.
+- **Your own cluster.** Prepare your existing Kubernetes cluster, name the runtime in your project settings and register the project.
 - **Clean removal.** `spacesuit remove` takes the environment and everything the agent installed, downloaded and cached inside it.
 
 The [home page](/) shows each of these in more detail.
@@ -68,11 +68,13 @@ Each project gets its own Linux container, built from the project's Dockerfile o
 
 <FigureCarousel class="ss-figure" :labels="['Docker', 'Kubernetes']">
   <figure>
+    <NarrowDiagram />
     <img class="ss-light-only" src="/media/diagrams/spacesuit-on-your-computer-light.svg" width="1280" height="800" alt="On your computer: Codex Desktop, the Codex CLI and VS Code reach Docker on the same computer through the engine socket and SSH on loopback. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one container in a contained area whose access is set from outside; in strong mode a setup instance installs its rules and the native host controller passes only allowed servers, ports and protocols." />
     <img class="ss-dark-only" src="/media/diagrams/spacesuit-on-your-computer-dark.svg" width="1280" height="800" alt="On your computer: Codex Desktop, the Codex CLI and VS Code reach Docker on the same computer through the engine socket and SSH on loopback. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one container in a contained area whose access is set from outside; in strong mode a setup instance installs its rules and the native host controller passes only allowed servers, ports and protocols." />
     <figcaption>Spacesuit on your computer.</figcaption>
   </figure>
   <figure>
+    <NarrowDiagram cluster />
     <img class="ss-light-only" src="/media/diagrams/spacesuit-private-cloud-light.svg" width="1280" height="800" alt="Your private cloud: one setup command prepares your Kubernetes cluster, and your computer can then be off. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one Pod with its own disk in a contained area whose access is set from outside; a network engine on every node installs its rules, and in strong mode a policy Pod passes only allowed servers, ports and protocols." />
     <img class="ss-dark-only" src="/media/diagrams/spacesuit-private-cloud-dark.svg" width="1280" height="800" alt="Your private cloud: one setup command prepares your Kubernetes cluster, and your computer can then be off. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one Pod with its own disk in a contained area whose access is set from outside; a network engine on every node installs its rules, and in strong mode a policy Pod passes only allowed servers, ports and protocols." />
     <figcaption>Spacesuit on your own cluster.</figcaption>
@@ -84,6 +86,7 @@ Each project gets its own Linux container, built from the project's Dockerfile o
 ```console
 brew install littleware/spacesuit/spacesuit
 spacesuit init
+spacesuit policy
 spacesuit launch --connect
 ```
 

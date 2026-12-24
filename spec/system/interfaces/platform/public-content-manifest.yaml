@@ -1,5 +1,5 @@
 contractVersion: "3.1.0"
-contentRevision: sha256:9a12a4976a2caf1602f8b274bf6791252f7bf18b4bcff740eb2702f9a1da631c
+contentRevision: sha256:c86d244ec314f2268866e6d2bebb4064f18016c7186b61efd4a0858d78fdc2aa
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -56,6 +56,13 @@ pages:
     ownerWorkPackage: "WP-003"
     parentPageId: "PAGE-DOCS-INDEX"
     claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
+  - pageId: "PAGE-CONCEPT-KUBERNETES"
+    path: "docs/concepts/kubernetes.md"
+    kind: "concept"
+    purpose: "Explain environment hosting, storage, network control and remote work on an existing Kubernetes cluster."
+    ownerWorkPackage: "WP-026"
+    parentPageId: "PAGE-DOCS-INDEX"
+    claimIds: ["CLAIM-KUBERNETES-HOSTING"]
   - pageId: "PAGE-CONCEPT-MISSION-CONTROL"
     path: "docs/concepts/mission-control.md"
     kind: "concept"
@@ -228,7 +235,7 @@ pages:
     purpose: "State the complete v1 product outcome, required boundaries, exclusions, and open local core."
     ownerWorkPackage: "WP-000"
     parentPageId: "PAGE-DOCS-INDEX"
-    claimIds: ["CLAIM-DOCKER-ENGINES", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-EXTERNAL-KUBERNETES", "CLAIM-HEADLESS-CONCURRENCY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-MISSION-CONTROL", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-DOCKER-ENGINES", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-EXTERNAL-KUBERNETES", "CLAIM-HEADLESS-CONCURRENCY", "CLAIM-KUBERNETES-HOSTING", "CLAIM-MANAGED-WORKSPACE", "CLAIM-MISSION-CONTROL", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-PROJECT-RELEASE-EVIDENCE"
     path: "docs/project/release-evidence.md"
     kind: "project"
@@ -261,7 +268,7 @@ pages:
     purpose: "Define required native hosts, runtimes, architectures, Radio clients, external targets, and evidence rules."
     ownerWorkPackage: "WP-017"
     parentPageId: "PAGE-DOCS-INDEX"
-    claimIds: ["CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-KUBERNETES-HOSTING", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-REFERENCE-STATE-FILES"
     path: "docs/reference/state-and-files.md"
     kind: "reference"
@@ -302,14 +309,14 @@ pages:
     purpose: "Home page of spacesuit.dev: the headline, the launch film, each benefit with its video, screenshot or terminal text, the Docker and Kubernetes diagrams, planned harnesses and chat services, and common questions."
     ownerWorkPackage: "WP-027"
     parentPageId: "PAGE-ROOT-README"
-    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-KUBERNETES-HOSTING", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-SITE-INSTALL"
     path: "site/pages/install.md"
     kind: "website"
     purpose: "Short install page for macOS, Windows, the first project, and the owner's own Kubernetes cluster, with links to the full guides."
     ownerWorkPackage: "WP-027"
     parentPageId: "PAGE-SITE-HOME"
-    claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS"]
+    claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-KUBERNETES-HOSTING", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS"]
   - pageId: "PAGE-SITE-NEWS"
     path: "site/pages/news/index.md"
     kind: "website"
@@ -322,7 +329,7 @@ pages:
     purpose: "Launch post: why Spacesuit exists, what it does today, how it works, and what comes next."
     ownerWorkPackage: "WP-027"
     parentPageId: "PAGE-SITE-NEWS"
-    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-KUBERNETES-HOSTING", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-SITE-SECURITY"
     path: "site/pages/security.md"
     kind: "website"
@@ -390,6 +397,16 @@ claims:
         reportPattern: "spec/reports/gates/G8/*"
       - gate: "G9"
         reportPattern: "spec/reports/gates/G9/*"
+    securityOrAvailabilityClaim: true
+  - claimId: "CLAIM-KUBERNETES-HOSTING"
+    ownerWorkPackage: "WP-026"
+    sourcePageId: "PAGE-CONCEPT-KUBERNETES"
+    sourceAnchor: "kubernetes-hosting"
+    basis: "ratified-target-contract"
+    requirementRefs: ["HLR-PLATFORM-004", "HLR-PLATFORM-011", "FR-BACKEND-KUBERNETES-001-INSTALL", "FR-BACKEND-KUBERNETES-002-LIFECYCLE", "FR-BACKEND-KUBERNETES-004-REMOTE", "FR-BACKEND-KUBERNETES-005-ISOLATION"]
+    evidenceBindings:
+      - gate: "G12"
+        reportPattern: "spec/reports/gates/G12/*"
     securityOrAvailabilityClaim: true
   - claimId: "CLAIM-MANAGED-WORKSPACE"
     ownerWorkPackage: "WP-005"
@@ -2710,6 +2727,21 @@ assets:
         digest: "sha256:01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-SITE-HOSTING-NARROW"
+    purpose: "Vertical diagrams for phones on the home page and launch post, with a Docker and a Kubernetes layout."
+    ownerWorkPackage: "WP-027"
+    sourcePath: "site/.vitepress/theme/components/NarrowDiagram.vue"
+    sourceDigest: "sha256:37accd6dfe58c74f79e80b3ab99adf242358f7fcd996a8671eac4b4528896de4"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Codex clients use an environment in Docker on the owner's computer or a Pod with its own disk on the owner's cluster. The Runtime Controller manages the environment and access rules are enforced outside it."
+    exports:
+      - path: "site/.vitepress/theme/components/NarrowDiagram.vue"
+        format: "vue"
+        digest: "sha256:37accd6dfe58c74f79e80b3ab99adf242358f7fcd996a8671eac4b4528896de4"
+    renderContexts: ["light", "dark", "narrow"]
+    toolMetadata: "Original HTML, CSS and text authored in the Vue component. Its text is available to assistive technology and follows the site's theme."
   - assetId: "ASSET-SITE-YOUR-COMPUTER-DARK"
     purpose: "Spacesuit on the owner's computer, for the website's home page and launch post: the clients, Docker with the Runtime Controller and the optional Radio Hub, one container for each environment, and the enforcement outside it. Version for dark backgrounds."
     ownerWorkPackage: "WP-027"

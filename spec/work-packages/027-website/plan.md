@@ -5,7 +5,7 @@ title: Spacesuit website
 status: draft
 owners: ['@emyhrer']
 created: '2026-12-23'
-updated: '2026-12-23'
+updated: '2026-12-24'
 spec_ref: spec/work-packages/027-website/spec.md
 requirements_impacted: [NFR-PLATFORM-OPS-003]
 interfaces_touched: [IFC-PLATFORM-PUBLIC-CONTENT-001]
@@ -40,7 +40,13 @@ only when it can ask for part of the file.
 
 - `npm ci`, `npm run build` and `node scripts/check-dist.mjs` in `site/`, once
   with the launch media and once without.
-- A link, anchor and image check of the built site.
+- A link, anchor and image check of the built site. Check that a missing
+  diagram or an oversized asset blocks deployment.
+- Use the local Worker to check whole files, byte ranges, seeking and
+  captions without deploying.
 - A layout, accessibility, cookie and request check of every page, covering light
   and dark, and desktop and phone width.
-- `python -B tests/test_public_content.py` for the page and asset records.
+- Check phone diagrams and wide code examples with a keyboard. Verify
+  sidebar links and disclosure controls separately.
+- `python -B tests/test_public_content.py` for page and asset records and
+  the separate claims for hosting and Kubernetes target access.

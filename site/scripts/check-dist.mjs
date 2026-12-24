@@ -12,7 +12,11 @@ const problems = []
 
 if (!existsSync(join(dist, 'index.html'))) problems.push('the build has no index.html; run npm run build')
 const cover = '/media/posters/01-close-the-laptop.jpg' // the film's cover in the launch post
-for (const path of [cover, ...Object.values(media).flatMap((item) => [item.src, item.captions, item.narrow])].filter(Boolean)) {
+const diagrams = ['on-your-computer', 'private-cloud'].flatMap((host) =>
+  ['light', 'dark'].map((theme) => `/media/diagrams/spacesuit-${host}-${theme}.svg`),
+)
+const required = [cover, ...diagrams, ...Object.values(media).flatMap((item) => [item.src, item.captions, item.narrow])]
+for (const path of new Set(required.filter(Boolean))) {
   if (!existsSync(join(dist, path))) problems.push(`missing ${path}; put the launch media in site/media (see site/README.md)`)
 }
 for (const file of walk(dist)) {

@@ -13,7 +13,7 @@ static assets. No CI job builds or deploys it.
 | `.vitepress/config.mts` | Site settings, navigation, and the docs sidebar, which follows the sections of `docs/README.md`. |
 | `.vitepress/theme/` | The brand theme: fonts, colors, the nav logo, the home page, the footer, the figure carousel and the larger view of screenshots and diagrams. |
 | `.vitepress/theme/media.json` | Every video and screenshot the home page shows. |
-| `media/diagrams/` | The two carousel diagrams, each in a light and a dark version. |
+| `media/diagrams/` | The two wide hosting diagrams in light and dark. On phones, `.vitepress/theme/components/NarrowDiagram.vue` lays out the same steps vertically. |
 | `media/` | The launch videos, captions and screenshots. They show other products' screens, so they are not tracked here; see [Launch media](#launch-media). |
 | `scripts/stage.mjs` | Copies `pages/`, `docs/` and `media/` into `.src/`, the folder VitePress builds from, converts `.srt` captions to WebVTT, and records the length of each media file for `worker.js`. |
 | `scripts/check-dist.mjs` | Refuses to deploy a build that misses a media file or has a file over Cloudflare's 25 MiB limit. |

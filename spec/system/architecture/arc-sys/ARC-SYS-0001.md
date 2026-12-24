@@ -29,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-11-19'
+updated: '2026-12-24'
 ---
 
 # Module boundaries and integration patterns
@@ -58,8 +58,8 @@ immutable transformation and provenance, with no runtime-data mounts, applicatio
 state or lifecycle API. Existing modules retain ownership. The Docker provider
 IFC defines the closed job seam; TC-ACC-HOST-CONTROL-003 verifies independence.
 
-WP-026/ADR-027 proposes hosting these same components on Kubernetes. The
-proposed backend-kubernetes adapter sits beside backend-docker behind the
+WP-026 and ADR-027 define hosting these same components on Kubernetes. The
+backend-kubernetes adapter sits beside backend-docker behind the
 existing provider boundary; host-control retains admission, lifecycle and
 durable records. Separate Hub and Controller Pods preserve their independent
 authority and removal semantics. Private mutual TLS carries existing bounded
@@ -390,10 +390,9 @@ unrepresentable target but cannot move or rewrite it silently.
   does not mean invoking Spacesuit or Codex from WSL.
 - Platform adapters preserve host path types until provider realization and
   reject paths or guarantees they cannot represent safely.
-- Docker-compatible local engines are the current qualified control-plane
-  realization. A provider-native Kubernetes realization is deferred to a
-  separate owner-approved architecture and does not change the existing
-  agent-operated external-kubeconfig capability.
+- Docker-compatible engines provide the local control plane. WP-026 and
+  ADR-027 define the Kubernetes provider and its independent qualification.
+  Both retain the existing external kubeconfig capability.
 
 ### Radio authority and disclosure
 
@@ -595,10 +594,9 @@ unrepresentable target but cannot move or rewrite it silently.
 ## Deferred and optional backend candidates
 
 WP-021 realizes the Hub, environment-session, and bounded Runtime Controller
-contracts on local Docker-compatible engines. A provider-native Kubernetes
-realization is deferred and requires a separate owner-approved architecture and
-work package. This does not change the kubeconfig projection that lets an agent
-operate an external user-managed cluster.
+contracts on local Docker-compatible engines. WP-026 applies those contracts
+to an existing Kubernetes cluster under ADR-027. An agent still needs a
+separate kubeconfig grant to operate a target cluster.
 
 Matrix, end-to-end encrypted transports, custom Spacesuit clients, HTTPS Slack
 ingress, Discord, and other Radio providers are separately deferred. WP-022

@@ -95,9 +95,14 @@ was used.
 | `spacesuit-on-your-computer-light.svg`, `spacesuit-on-your-computer-dark.svg` | Spacesuit on the owner's computer, on the website's home page and in its launch post | SVG geometry and text written by a drawing script, once for light and once for dark backgrounds | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful alt text |
 | `spacesuit-private-cloud-light.svg`, `spacesuit-private-cloud-dark.svg` | Spacesuit on the owner's cluster, in the same two places | The same script | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful alt text |
 
-These four files are kept with the website's source in `site/media/diagrams/`,
+These four SVG files are kept with the website's source in `site/media/diagrams/`,
 outside this directory, and follow the same rules. Each SVG is its own editable
 source. The drawing script is kept outside this repository.
+
+At phone width, `site/.vitepress/theme/components/NarrowDiagram.vue` presents
+both hosting arrangements as a vertical flow in light or dark mode. The
+component contains the original HTML, text and CSS under Apache-2.0. It uses
+the site fonts and exposes the labels as text in reading order.
 
 ## Badges
 
@@ -120,6 +125,7 @@ contain no line breaks, so their hashes are the same in every checkout.
 | `spacesuit-hero-vertical.svg` | `c2541c98a130f5527c0adbdfee4131536832bb826d91b629f6538a126819436d` |
 | `spacesuit-radio.svg` | `01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0` |
 | `spacesuit-radio-vertical.svg` | `1442aba07759c8179d3664fd458c1817f866b9d1c48cb2003d8f10aa744424cc` |
+| `../../site/.vitepress/theme/components/NarrowDiagram.vue` | `37accd6dfe58c74f79e80b3ab99adf242358f7fcd996a8671eac4b4528896de4` |
 | `../../site/media/diagrams/spacesuit-on-your-computer-dark.svg` | `f00b91ef855af66a4baea3261aa8c315ea9a9482fa0e2c63c71f5e1875ab24db` |
 | `../../site/media/diagrams/spacesuit-on-your-computer-light.svg` | `11367f332c46438f29a5b42878b5c254acbdafdbb2d07776367689f91eeacf42` |
 | `../../site/media/diagrams/spacesuit-private-cloud-dark.svg` | `628b12f04cebb9fb3dacc4fd64a323616cea44458d13cbcae0ed4e812d58be3c` |

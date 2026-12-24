@@ -227,6 +227,7 @@
   scrollbar-width: thin;
   scrollbar-color: rgba(161, 184, 255, .3) transparent;
 }
+.ss-home .plate pre:focus-visible { outline: 3px solid var(--yellow); outline-offset: -4px; }
 .ss-home .t-p { color: var(--slate); user-select: none; }
 .ss-home .t-c { color: var(--gleam); font-weight: 600; }
 .ss-home .t-k { color: var(--peri); }
@@ -606,16 +607,15 @@
 .ss-home .diagram img { width: 100%; height: auto; border-radius: 28px; }
 .ss-home .diagram figcaption { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; color: var(--fg-muted); font-size: .9375rem; }
 .ss-home .band { position: relative; overflow: hidden; padding-block: clamp(96px, 11vw, 160px); }
+/* Keep the logo in its own columns even when the headline wraps. */
 .ss-home .band-mark {
-  position: absolute;
-  top: 50%;
-  left: max(-60px, calc(50% - 780px));
-  height: min(132%, 760px);
-  width: auto;
-  transform: translateY(-50%);
+  grid-column: 1 / 6;
+  align-self: center;
+  justify-self: end;
+  width: 100%;
   fill: var(--graphite);
 }
-.ss-home .band .grid { position: relative; }
+.ss-home .band .grid { align-items: center; }
 .ss-home .band-body { grid-column: 6 / -1; display: grid; gap: 26px; }
 .ss-home .band-body h2.display { font-size: clamp(3.4rem, 8.2vw, 7.6rem); }
 .ss-home .band-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding-top: 22px; border-top: 1.5px solid var(--line-strong); }
@@ -633,6 +633,7 @@
 .ss-home .phone-col { grid-column: 8 / -1; }
 .ss-home .anywhere .head, .ss-home .anywhere-main { grid-column: 1 / span 7; }
 .ss-home .envs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ss-home .band-mark { grid-column: 1 / 5; }
 .ss-home .band-body { grid-column: 5 / -1; }
 }
 @media (max-width: 900px) {
@@ -646,8 +647,7 @@
 .ss-home .facts, .ss-home .points, .ss-home .steps { grid-template-columns: minmax(0, 1fr); }
 .ss-home .faq h2 { margin-bottom: 36px; }
 .ss-home .soon-groups { row-gap: 44px; }
-.ss-home .band-mark { left: auto; right: -70px; top: -60px; height: 280px; transform: none; }
-.ss-home .band-body { padding-top: 150px; }
+.ss-home .band-mark { width: min(38%, 160px); justify-self: start; margin-bottom: 32px; }
 .ss-home .cloud { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
 .ss-home .cloud .lane-clients, .ss-home .clients, .ss-home .cloud-arrow, .ss-home .cloud .lane-cluster, .ss-home .cluster, .ss-home .laptop { grid-column: 1; grid-row: auto; }
 .ss-home .clients { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
@@ -806,8 +806,17 @@
 }
 
 /* Both project files are shown at once, one under the other. */
+.ss-home .example-note { padding: 16px 20px 0; color: var(--slate); font-size: .875rem; line-height: 1.5; }
 .ss-home .files-plate .file + .file { border-top: 1px solid rgba(161, 184, 255, .13); }
-.ss-home .file-name { font: 500 .78125rem/1 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--cloud); }
+.ss-home .file-name {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: 500 .78125rem/1.4 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--cloud);
+}
 .ss-home .plate pre.wrap-lines { white-space: pre-wrap; word-break: break-all; }
 .ss-home .thread-head small { flex: none; white-space: nowrap; }
 

@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-12-23'
+updated: '2026-12-24'
 version: 3.1.0
 provided_by:
   module: platform
@@ -69,10 +69,11 @@ record exists.
 - INV-6a: An asset export may be a file of any type. Its `format` is the
   lowercase name of the file's format, normally its extension, and is not
   drawn from a closed list.
-- INV-7: Public content does not describe capability presets, named security
-  modes, product-managed internal Kubernetes clusters, Kubernetes-hosted
-  Spacesuit environments, or recursive managed Spacesuit nesting as v1
-  behavior.
+- INV-7: Public content distinguishes hosting on an owner-provided cluster
+  (WP-026) from using a Kubernetes target inside an environment (WP-012).
+  Hosting claims bind to G12. Capability presets, named security modes,
+  product-managed internal clusters and recursive managed Spacesuit nesting
+  remain outside v1.
 - INV-8: Package contributors update only pages and assets they own. A package
   that affects a shared README claim records a typed claim delta in its frozen
   report; WP-017 applies and verifies the aggregate release revision.
