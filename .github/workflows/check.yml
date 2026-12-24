@@ -20,6 +20,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/handbook"
           "$RUNNER_TEMP/handbook/bin/python" -m pip install PyYAML==6.0.3 jsonschema==4.26.0
           "$RUNNER_TEMP/handbook/bin/python" -B tests/test_public_content.py
+          "$RUNNER_TEMP/handbook/bin/python" -B tests/test_release_workflows.py
           python3 -B -m unittest discover -s release -p 'test_*.py'
           python3 -B packaging/collaboration/test_build_bundle.py
       - name: Check the Rust workspace
