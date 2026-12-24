@@ -102,7 +102,7 @@ class PublicContentTests(unittest.TestCase):
             self.assertIn(claim["claimId"], source["claimIds"])
             title = self.declared_file(source["path"]).read_text(encoding="utf-8").splitlines()[0]
             self.assertEqual(claim["sourceAnchor"], title.removeprefix("# ").lower().replace(" ", "-"))
-        for page in ("PAGE-PROJECT-PRODUCT-SCOPE", "PAGE-REFERENCE-PLATFORM-MATRIX",
+        for page in ("PAGE-ROOT-README", "PAGE-PROJECT-PRODUCT-SCOPE", "PAGE-REFERENCE-PLATFORM-MATRIX",
                      "PAGE-SITE-HOME", "PAGE-SITE-INSTALL", "PAGE-SITE-NEWS-LAUNCH"):
             with self.subTest(page=page):
                 self.assertIn(hosting["claimId"], pages[page]["claimIds"])

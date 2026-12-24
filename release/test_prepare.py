@@ -79,6 +79,12 @@ class Preparation(unittest.TestCase):
         edited = prepare.plan(self.base, "2.3.4", body).notes
         self.assertIn(body, edited)
         self.assertEqual(generated.split("### Supported platforms")[1], edited.split("### Supported platforms")[1])
+        platforms = edited.split("### Supported platforms")[1].split("### Install on macOS")[0]
+        self.assertIn("Local runtime", platforms)
+        self.assertIn("For local Docker, keep your computer on and connected", platforms)
+        self.assertIn(f"[Kubernetes cluster]({prepare.URL}/blob/{self.base}/docs/concepts/kubernetes.md)", platforms)
+        self.assertIn("Linux ARM64 or AMD64", platforms)
+        self.assertIn("while your computer is off", platforms)
         for item in ("macOS on Apple Silicon", "macOS on Intel", "Windows 10 x64", "OrbStack", "Docker Desktop",
                      "spacesuit-2.3.4-macos-arm64.dmg", "spacesuit-2.3.4-macos-x86_64.dmg",
                      "spacesuit-2.3.4-windows-x86_64.zip", "brew tap littleware/spacesuit",
