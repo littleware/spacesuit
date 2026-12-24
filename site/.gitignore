@@ -3,6 +3,10 @@ node_modules/
 .vitepress/cache/
 .vitepress/dist/
 .wrangler/
+.env
+.env.*
+.dev.vars
+.dev.vars.*
 
 # The launch videos and screenshots show other products' screens, so they are
 # kept outside this repository. The diagrams are Spacesuit's own artwork.

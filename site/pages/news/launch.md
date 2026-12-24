@@ -47,12 +47,12 @@ It started as a workaround for one annoyance and grew one problem at a time. Her
 ## What it does today
 
 - **Native on macOS and Windows.** Install it with Homebrew on a Mac, or from the release download on Windows.
-- **Built for each project.** The project's Dockerfile and `spacesuit.yaml` describe its environment. Your agent can write them with the setup skill that comes with Spacesuit.
+- **Built for each project.** Run `spacesuit init` to create the [starter files](/docs/getting-started/first-project.md). Add your tools to the Dockerfile and set access rules in `spacesuit.yaml`.
 - **Your rules.** Files, credentials and network access are only what you allow, and `spacesuit policy` shows exactly what that is.
 - **Any interface.** Codex Desktop, the Codex CLI, Codex Remote, VS Code and Slack all open the same environment, and the Codex apps and Slack resume the same Codex thread.
 - **Slack.** Notifications, answers, new environments and tasks, and discussions between agents.
 - **Your own cluster.** Prepare your existing Kubernetes cluster, name the runtime in your project settings and register the project.
-- **Clean removal.** `spacesuit remove` takes the environment and everything the agent installed, downloaded and cached inside it.
+- **Clean removal.** Preview what will go and what will stay with `spacesuit remove --dry-run`. Run `spacesuit remove` when you're ready.
 
 The [home page](/) shows each of these in more detail.
 

@@ -390,20 +390,16 @@ function highlightYaml(text: string) {
           <div class="head">
             <h2 id="built-title" class="display">Built for the job.</h2>
             <p class="lede">
-              Ask your agent to set up the project. A skill that comes with Spacesuit shows it how. It reads what the
-              project uses and writes the tools it needs into a Dockerfile and <code>spacesuit.yaml</code>: compilers,
-              databases, browsers and test suites.
+              Run <code>spacesuit init</code> in your project to create the starter files in <code>.devcontainer/</code>.
+              Edit them yourself or ask your agent to propose changes.
             </p>
             <ul class="ticks">
-              <li><span class="light" aria-hidden="true"></span><span><strong>Set up by your agent.</strong> One request. It works out the tools from the project itself, and you review the change like any other.</span></li>
-              <li><span class="light" aria-hidden="true"></span><span><strong>Defined with the project.</strong> Every new environment starts the same way, so the agent's tools match yours.</span></li>
-              <li><span class="light" aria-hidden="true"></span><span><strong>Plain files, if you want them.</strong> Edit the Dockerfile and settings yourself any time. An unknown setting stops the launch before anything starts.</span></li>
+              <li><span class="light" aria-hidden="true"></span><span><strong>Choose the tools.</strong> Add what your tests need to the Dockerfile. Shopfront uses Node.js, PostgreSQL and Chromium.</span></li>
+              <li><span class="light" aria-hidden="true"></span><span><strong>Set the rules.</strong> Choose what the agent can reach in <code>spacesuit.yaml</code>. Check the result with <code>spacesuit policy</code> before you launch.</span></li>
+              <li><span class="light" aria-hidden="true"></span><span><strong>Share the setup.</strong> Commit the files with your project so everyone can start with the same tools and settings.</span></li>
             </ul>
             <div class="after">
-              <button class="clip" type="button" @click="open('built')">
-                <span class="clip-play" aria-hidden="true"><svg viewBox="0 0 10 12"><path d="M0 0v12l10-6z" /></svg></span>
-                <span class="clip-text"><span class="clip-kind">Tutorial · 1:15</span><span class="clip-title">Built for your project</span></span>
-              </button>
+              <a class="text-link" :href="withBase('/docs/getting-started/first-project')">Set up your first project</a>
             </div>
           </div>
 
@@ -489,12 +485,12 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
           <div class="head">
             <h2 id="done-title" class="display">Done? Delete&nbsp;it.</h2>
             <p class="lede">
-              Everything the agent installs, downloads, caches and writes inside the environment goes away with
-              <code>spacesuit remove</code>. There are no stray files to hunt down on your computer.
+              Run <code>spacesuit remove --dry-run</code> to see what goes and what stays.
+              With the default Docker settings, <code>spacesuit remove</code> clears the environment in one step.
             </p>
             <dl class="leftover">
               <div><dt>Goes</dt><dd>The container, its network, the workspace and the Codex history.</dd></div>
-              <div><dt>Stays</dt><dd>Your own folders, the project's image and build cache, and Codex Desktop's saved connection.</dd></div>
+              <div><dt>Stays</dt><dd>Your own folders, the project's image and build cache, and Codex Desktop's saved connection. To keep workspace or Codex data on a separate volume, leave that component out of the removal.</dd></div>
             </dl>
             <div class="after">
               <button class="clip" type="button" @click="open('delete')">
