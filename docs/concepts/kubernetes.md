@@ -1,16 +1,15 @@
 # Kubernetes hosting
 
-Spacesuit's Kubernetes hosting contract lets work run in a cluster while your
-computers are off. One command, `spacesuit runtime add NAME`, prepares the cluster
-automatically; run it again to update the installation or to connect another
-computer. Each cluster supports one Spacesuit installation. The Radio Hub is
-optional and can stop and start independently of your environments.
+Run your environments on an existing Kubernetes cluster to keep work going
+while your computer is off. Run `spacesuit runtime add NAME` to prepare the
+cluster. Run it again to update the installation or connect another computer.
+Each cluster supports one Spacesuit installation. The optional Radio Hub can
+stop and start independently of your environments.
 
-Linux ARM64 and AMD64 are required hosting platforms. Spacesuit selects images,
+The cluster needs Linux ARM64 or AMD64 nodes. Spacesuit selects images,
 Codex packages and security profiles for the cluster's native architecture,
-independently of your computer's architecture. The original Windows/AMD64 test
-cell does not restrict ARM64 support. Native qualification is tracked separately
-for each architecture; the Mac cell uses OrbStack and k3d running on OrbStack.
+independently of your computer. See the [platform matrix](../reference/platform-matrix.md#kubernetes-hosting)
+for the reference setup.
 
 Your project file names a runtime. Registration resolves it through your machine's
 connection settings and checks that the selected image is available. Launch, exec,
@@ -33,9 +32,8 @@ so a new directory directly under `/` cannot be created, and `/tmp` and `/run` a
 not kept. Explicit environment removal deletes its disk;
 separately selected volume scopes retain their configured lifetime.
 
-Current qualification uses private, unsigned candidate images; public image
-distribution and release signing remain deferred. Customized images are built on
-your computer through the separate build workflow; nothing is built in the cluster.
+Build customized images on your computer and make them available to the
+cluster before you register the project. The cluster does not build images.
 Selecting a new base image refreshes the environment's operating-system files while it is stopped,
 using the same disk. Workspace files, Codex state and separately retained volumes
 survive; packages installed in the old operating system must be installed again.

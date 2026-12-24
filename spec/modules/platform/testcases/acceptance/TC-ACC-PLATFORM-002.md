@@ -7,7 +7,7 @@ status: review
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-12-24'
 level: acceptance
 verifies: [FR-PLATFORM-001-SCOPE, FR-PLATFORM-003-RELEASE, HLR-PLATFORM-007, IFC-PLATFORM-PUBLIC-CONTENT-001, NFR-PLATFORM-OPS-003, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 spec_refs: [SPEC-PLATFORM-001-RELEASE, SPEC-PLATFORM-002-DOCUMENTATION]
@@ -48,10 +48,12 @@ automated_by:
    without a public endpoint, VPN, port forwarding, or Spacesuit cloud
    service, links to focused setup and security detail, and does not
    advertise Matrix as v1 behavior. Exclude superseded profile,
-   internal-cluster, Kubernetes-hosted-environment, and recursive-nesting
-   claims.
-7. Compare the README, focused pages, and any future website records to the same
-   stable claim IDs; reject contradictory wording or broadened authority.
+   internal-cluster and recursive-nesting claims. For Kubernetes hosting,
+   check that the owner provides the cluster, ARM64 and AMD64 are covered,
+   and the claims reference WP-026 and G12. Keep external Kubernetes target
+   access and its qualification separate.
+7. Compare the README, focused pages, and website records to the same stable
+   claim IDs; reject contradictory wording or broadened authority.
 8. Wherever Mission Control or Radio is published, verify Mission Control is
    consistently presented as the owner-facing operating experience and Radio
    as its optional communication medium; reject any wording that turns Mission

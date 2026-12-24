@@ -1,0 +1,20 @@
+{
+  "name": "spacesuit-site",
+  "private": true,
+  "type": "module",
+  "description": "spacesuit.dev: the home page, the docs/ handbook and the launch pages, built with VitePress and served as a Cloudflare Worker.",
+  "scripts": {
+    "dev": "node scripts/stage.mjs && vitepress dev",
+    "build": "node scripts/stage.mjs && vitepress build",
+    "preview": "vitepress preview",
+    "deploy": "npm run build && node scripts/check-dist.mjs && wrangler deploy",
+    "deploy:staging": "npm run build && node scripts/check-dist.mjs && wrangler preview --name stage"
+  },
+  "devDependencies": {
+    "@fontsource-variable/big-shoulders": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "vitepress": "1.6.4",
+    "vue": "3.5.43",
+    "wrangler": "4.144.0"
+  }
+}

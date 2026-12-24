@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-13'
+updated: '2026-12-23'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-005-CHANGE, FR-PLATFORM-003-RELEASE, IFC-PLATFORM-PUBLIC-CONTENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-PLATFORM-001-RELEASE, SPEC-PLATFORM-002-DOCUMENTATION]
@@ -46,8 +46,7 @@ automated_by: []
 - Interrupted and repeated migrations preserve acknowledged state and converge to the documented version.
 - Every shipped example and fixture validates against its publishing release.
 - Page, claim, and asset IDs migrate explicitly, and README, documentation, and
-  future website consumers resolve the same canonical record without semantic
-  drift.
+  website consumers resolve the same canonical record without semantic drift.
 
 ## Test data
 

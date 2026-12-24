@@ -1,0 +1,10 @@
+node_modules/
+.src/
+.vitepress/cache/
+.vitepress/dist/
+.wrangler/
+
+# The launch videos and screenshots show other products' screens, so they are
+# kept outside this repository. The diagrams are Spacesuit's own artwork.
+media/*
+!media/diagrams/

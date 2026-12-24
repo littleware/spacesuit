@@ -7,8 +7,8 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-13'
-version: 3.0.0
+updated: '2026-12-24'
+version: 3.1.0
 provided_by:
   module: platform
   spec: SPEC-PLATFORM-002-DOCUMENTATION
@@ -22,13 +22,13 @@ deprecation_date: null
 
 - `schema.json` defines the closed `PublicContentManifest`, `PageRecord`,
   `ClaimRecord`, `AssetRecord`, and `EvidenceBinding` records.
-- `public-content-manifest.yaml` is the canonical version 3.0.0 instance for
+- `public-content-manifest.yaml` is the canonical version 3.1.0 instance for
   the current public repository surface.
 
 ## Contract definition
 
 The manifest is the versioned coordination surface for the root README,
-task-oriented documentation, future web presentation, public claims, visual
+task-oriented documentation, the `spacesuit.dev` website, public claims, visual
 assets, and their evidence. It records ownership and traceability; it does not
 turn prose into runtime enforcement or make a release claim merely because a
 record exists.
@@ -55,7 +55,7 @@ record exists.
 - INV-3: Every claim references at least one active requirement and every
   security, availability, compatibility, or platform claim names the gate
   evidence required before a release may publish it as verified behavior.
-- INV-4: A future `spacesuit.dev` surface may adapt composition for discovery,
+- INV-4: The `spacesuit.dev` website may adapt composition for discovery,
   but it consumes the same claim and asset records and cannot contradict or
   silently broaden the README, security model, platform matrix, or release
   evidence.
@@ -69,10 +69,11 @@ record exists.
 - INV-6a: An asset export may be a file of any type. Its `format` is the
   lowercase name of the file's format, normally its extension, and is not
   drawn from a closed list.
-- INV-7: Public content does not describe capability presets, named security
-  modes, product-managed internal Kubernetes clusters, Kubernetes-hosted
-  Spacesuit environments, or recursive managed Spacesuit nesting as v1
-  behavior.
+- INV-7: Public content distinguishes hosting on an owner-provided cluster
+  (WP-026) from using a Kubernetes target inside an environment (WP-012).
+  Hosting claims bind to G12. Capability presets, named security modes,
+  product-managed internal clusters and recursive managed Spacesuit nesting
+  remain outside v1.
 - INV-8: Package contributors update only pages and assets they own. A package
   that affects a shared README claim records a typed claim delta in its frozen
   report; WP-017 applies and verifies the aggregate release revision.
@@ -127,7 +128,7 @@ the declaration order in `spec/system/gates.yaml`.
 | `DOC_CLAIM_OVERSTATED` | A release presents a claim without its required accepted evidence. | After evidence or copy correction |
 | `DOC_EXAMPLE_STALE` | A runnable example no longer validates against its declared contract. | After regeneration or correction |
 | `DOC_ASSET_UNVERIFIED` | Source, export, provenance, license, digest, accessibility, or render evidence is incomplete. | After correction |
-| `DOC_SURFACE_DIVERGED` | README, documentation, or a future website contradicts the canonical claim record. | After reconciliation |
+| `DOC_SURFACE_DIVERGED` | README, documentation, or the website contradicts the canonical claim record. | After reconciliation |
 
 ## Compatibility notes
 
@@ -143,8 +144,12 @@ identity is breaking.
 - `TC-CON-PLATFORM-001`
 - `WP-000`
 - `WP-017`
+- `WP-027`
 
 ## Migration guidance
+
+Version 3.1.0 accepts `site/` paths and the `website` page kind. Every 3.0.0
+record is valid unchanged; an instance changes only its `contractVersion`.
 
 Version 3.0.0 replaces the `valueProposition` and `shortPromise` identity
 strings with `headline` and `subline`. Changing a closed constant and renaming

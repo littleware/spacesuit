@@ -36,7 +36,7 @@ Dev Containers, and self-host outcomes now made explicit. G3 and G4 were
 withdrawn by that amendment and are now reaccepted from the corrected package
 results. G7 and G8 are now reaccepted from their corrected package replays.
 G1 and G1R feasibility remain accepted and are not rerun.
-WP-000 through WP-026 have canonical `spec.md`,
+WP-000 through WP-027 have canonical `spec.md`,
 `plan.md`, and dependency-ordered `tasks.md` bundles. WP-018 is inactive,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
@@ -213,6 +213,7 @@ after their own complete front doors are satisfied.
 
 | [WP-025](025-periodic-codex-updates/spec.md): background Codex preparation, qualified activation and optional immutable image refresh | Owner-selected WP-024 implementation baseline | Canonical reconciliation and full trusted validation | Focused acceptance; no changed release verdict | WP-025 package result |
 | [WP-026](026-kubernetes-hosting/spec.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 recorded; trusted full validation | G12, independent of G9 | WP-026 package result |
+| [WP-027](027-website/spec.md): the `spacesuit.dev` website, built from `site/` with the handbook published as written | `WP-000` | `G0` | Focused package acceptance; no changed release verdict | WP-027 package result |
 
 ### Composite TESTCASE ownership
 

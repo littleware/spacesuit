@@ -8,7 +8,7 @@ module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-12-24'
 ---
 
 # HLR-PLATFORM-004: Support daily Docker and Kubernetes development across required hosts
@@ -31,11 +31,13 @@ kubeconfig inputs.
   reconnection through the kubeconfig seed/rewrite path. Spacesuit-managed
   registries are not a base-product capability; ordinary external registry
   access and project-defined services remain available.
-- Out of scope for v1: Windows containers, Linux hosts, recursive
-  Spacesuit-managed environments, internal product-managed Kubernetes
-  clusters, Kubernetes-hosted Spacesuit environments, and optional runtime
-  candidates regardless of whether a later evaluation succeeds, unless a
-  separate owner decision explicitly changes the release scope.
+- In scope: hosting the existing Controller, optional Radio Hub and
+  environments on an owner-provided Kubernetes cluster under
+  `HLR-PLATFORM-011` and `ADR-027`. The cluster runs Linux ARM64 or AMD64.
+- Windows containers, a native Linux workstation, recursive
+  Spacesuit-managed environments and product-managed Kubernetes clusters
+  remain outside v1. Other runtime candidates require a separate owner
+  decision to change the release scope.
 
 ## Success metrics
 
@@ -46,8 +48,8 @@ kubeconfig inputs.
   without sharing workspace, network, engine, credentials, or state
   unless explicitly configured.
 - Kubeconfig projection rejects missing selected contexts and rewrites only
-  literal loopback endpoints. Kubernetes cannot be selected as the Spacesuit
-  environment backend.
+  literal loopback endpoints. Selecting a cluster as a hosting
+  runtime is independent of granting kubeconfig access to the agent.
 
 ## Stakeholders
 
@@ -71,5 +73,5 @@ And the same user outcomes pass on every required macOS and native Windows cell
   cannot replace or reduce a required v1 evidence row.
 - The required Windows k3d journey must prove creation from one environment,
   authenticated CRUD from a fresh seeded environment, and agent cleanup.
-- ADR-015 defers product-managed internal clusters and Kubernetes-hosted
-  Spacesuit environments beyond v1.
+- ADR-015 covers kubeconfig projection. ADR-027 covers hosting.
+  Spacesuit-managed internal clusters remain outside v1.

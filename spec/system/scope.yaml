@@ -1,7 +1,7 @@
 version: "1.0.0"
 status: "active"
 owner: "@emyhrer"
-updated: "2026-08-21"
+updated: "2026-12-24"
 
 dispositions:
   v1: >-
@@ -184,19 +184,15 @@ items:
     refs: ["ADR-015"]
 
   - id: "SCOPE-022"
-    title: "Spacesuit environments hosted on Kubernetes"
-    disposition: "deferred"
-    refs: ["ADR-022", "ADR-027", "WP-021", "WP-026"]
+    title: "Spacesuit environments hosted on an existing Kubernetes cluster"
+    disposition: "v1"
+    refs: ["ADR-027", "HLR-PLATFORM-011", "WP-026"]
     note: >-
-      WP-021 does not implement a Kubernetes Hub, Runtime Controller, pod
-      lifecycle provider, RBAC model, NetworkPolicy integration, operator, or
-      CRD. A provider-native Kubernetes realization requires a separate
-      owner-approved plan. WP-026 is the owner-requested complete draft for
-      running the existing components on a cluster through one provider
-      adapter, with 35 automatic acceptance cases and proposed independent G12.
-      Production activation and support remain unclaimed until its T001
-      decision and required qualification. Agent-operated external kubeconfig
-      behavior remains in v1 under WP-012; SCOPE-021 stays deferred.
+      The owner supplies the cluster. WP-026 runs the existing Controller,
+      optional Hub and environments there on Linux ARM64 or AMD64. G12
+      qualifies hosting independently of G9. WP-012 covers development
+      against Kubernetes targets from an environment. SCOPE-021 remains
+      deferred.
 
   - id: "SCOPE-023"
     title: "Slack-first Radio Hub for one owner and registered Spacesuit environments"

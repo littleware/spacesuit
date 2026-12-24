@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spacesuit-dev",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-29",
+  "assets": {
+    "directory": ".vitepress/dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    // worker.js answers requests for part of a video; everything else is
+    // served without it.
+    "run_worker_first": ["/media/*"]
+  },
+  // spacesuit.dev and www.spacesuit.dev serve the site. spacesuit.dev also
+  // serves Previews, each at <preview name>.spacesuit.dev, so the Preview named
+  // stage is at stage.spacesuit.dev. Cloudflare Access on the Worker, set to
+  // Previews only, limits them to the owner. A deploy replaces the domains with
+  // this list.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "spacesuit.dev", "custom_domain": true, "previews_enabled": true },
+    { "pattern": "www.spacesuit.dev", "custom_domain": true }
+  ],
+  // `wrangler preview` needs this block; Previews use the settings above.
+  "previews": {}
+}

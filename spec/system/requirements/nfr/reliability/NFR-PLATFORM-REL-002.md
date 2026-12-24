@@ -8,7 +8,7 @@ category: reliability
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-07-21'
+updated: '2026-12-24'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-004, HLR-PLATFORM-005]
 applies_to:
   modules:
@@ -39,8 +39,9 @@ provider limitations instead of silently approximating them.
 - Applies to macOS Apple Silicon and Intel, native Windows 10 x64, OrbStack,
   Docker Desktop Linux containers, Linux `amd64` and `arm64` environment
   artifacts, explicit external k3d targets, and supported AKS targets in the
-  active v1 matrix. Spacesuit-managed internal clusters and Kubernetes-hosted
-  Spacesuit environments are outside v1.
+  active v1 matrix. For owner-provided Kubernetes hosting, WP-026 defines
+  the native ARM64 and AMD64 checks and the provider limitations.
+  Spacesuit-managed internal clusters remain outside v1.
 - Includes terminal, signals, paths, case behavior, permissions, links, runtime
   discovery, networking, restart, sleep/wake, credentials, packaging, and
   machine-output behavior.

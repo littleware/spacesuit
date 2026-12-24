@@ -1,0 +1,288 @@
+/* Spacesuit brand on the VitePress default theme. Palette, type and diagram
+   tokens follow docs/assets/visual-brief.md: High-vis for the brand, the
+   Periwinkle diagram theme for links, connections and terminal surfaces. */
+
+:root {
+  --ss-yellow: #ffc72c;
+  --ss-graphite: #1f2022;
+  --ss-chalk: #f4f1ea;
+  --ss-gleam: #ffffff;
+  --ss-space: #0c111a;
+  --ss-panel: #1a2331;
+  --ss-raised: #151d29;
+  --ss-peri: #a1b8ff;
+  --ss-peri-deep: #586abd;
+  --ss-slate: #98a3b3;
+  --ss-cloud: #f5f6f6;
+
+  --ss-font-display: 'Big Shoulders Variable', 'Big Shoulders', 'Arial Narrow', 'Roboto Condensed', sans-serif;
+  --ss-wrap: 1240px;
+  --ss-gutter: clamp(16px, 4vw, 40px);
+  --ss-col-gap: clamp(16px, 2.6vw, 32px);
+  --ss-section: clamp(88px, 10.5vw, 148px);
+
+  /* Page tokens, light */
+  --ss-bg: #ffffff;
+  --ss-bg-soft: #f4f3f0;
+  --ss-fg: #1f2022;
+  --ss-fg-muted: #55575b;
+  --ss-line: rgba(31, 32, 34, 0.12);
+  --ss-line-strong: rgba(31, 32, 34, 0.26);
+  --ss-card: #ffffff;
+  --ss-planned: var(--ss-peri-deep);
+  --ss-ready-ring: var(--ss-graphite);
+  --ss-btn-ring: var(--ss-graphite);
+  --ss-link-line: rgba(31, 32, 34, 0.38);
+  --ss-focus: var(--ss-peri-deep);
+  --ss-wire: var(--ss-peri-deep);
+  --ss-gate-fill: var(--ss-yellow);
+  --ss-gate-stroke: var(--ss-space);
+  --ss-gate-width: 2.5px;
+  --ss-lift: 0 1px 2px rgba(31, 32, 34, 0.06), 0 28px 56px -28px rgba(31, 32, 34, 0.28);
+
+  /* VitePress, light */
+  --vp-font-family-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f4f3f0;
+  --vp-c-bg-soft: #f4f3f0;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-text-1: #1f2022;
+  --vp-c-text-2: #55575b;
+  --vp-c-text-3: #77797d;
+  --vp-c-divider: rgba(31, 32, 34, 0.12);
+  --vp-c-border: rgba(31, 32, 34, 0.2);
+  --vp-c-gutter: rgba(31, 32, 34, 0.08);
+  --vp-c-brand-1: #4d5eac;
+  --vp-c-brand-2: #4a5ba8;
+  --vp-c-brand-3: #586abd;
+  --vp-c-brand-soft: rgba(88, 106, 189, 0.14);
+  --vp-sidebar-bg-color: #faf9f7;
+  --vp-nav-bg-color: var(--ss-graphite);
+  --vp-code-bg: rgba(88, 106, 189, 0.1);
+  --vp-code-color: #1f2022;
+  --vp-code-block-bg: var(--ss-panel);
+  --vp-code-block-color: var(--ss-cloud);
+  --vp-code-block-divider-color: rgba(161, 184, 255, 0.13);
+  --vp-code-lang-color: var(--ss-slate);
+  --vp-code-line-highlight-color: rgba(161, 184, 255, 0.1);
+  --vp-code-copy-code-bg: rgba(161, 184, 255, 0.08);
+  --vp-code-copy-code-hover-bg: rgba(161, 184, 255, 0.16);
+  --vp-code-copy-code-border-color: rgba(161, 184, 255, 0.18);
+  --vp-code-copy-code-hover-border-color: rgba(161, 184, 255, 0.3);
+  --vp-code-copy-code-active-text: var(--ss-cloud);
+  --vp-button-brand-bg: var(--ss-yellow);
+  --vp-button-brand-text: var(--ss-graphite);
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-hover-bg: #ffd457;
+  --vp-button-brand-hover-text: var(--ss-graphite);
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-active-bg: #f5bc1c;
+  --vp-button-brand-active-text: var(--ss-graphite);
+  --vp-button-brand-active-border: transparent;
+}
+
+.dark {
+  --ss-bg: #1f2022;
+  --ss-bg-soft: #27282b;
+  --ss-fg: #f4f1ea;
+  --ss-fg-muted: #adaba5;
+  --ss-line: rgba(244, 241, 234, 0.11);
+  --ss-line-strong: rgba(244, 241, 234, 0.24);
+  --ss-card: #27282b;
+  --ss-planned: var(--ss-peri);
+  --ss-ready-ring: transparent;
+  --ss-btn-ring: transparent;
+  --ss-link-line: var(--ss-yellow);
+  --ss-focus: var(--ss-yellow);
+  --ss-wire: var(--ss-peri);
+  --ss-gate-fill: var(--ss-space);
+  --ss-gate-stroke: var(--ss-yellow);
+  --ss-gate-width: 4px;
+  --ss-lift: 0 28px 56px -28px rgba(0, 0, 0, 0.7);
+
+  --vp-c-bg: #1f2022;
+  --vp-c-bg-alt: #19191b;
+  --vp-c-bg-soft: #27282b;
+  --vp-c-bg-elv: #27282b;
+  --vp-c-text-1: #f4f1ea;
+  --vp-c-text-2: #adaba5;
+  --vp-c-text-3: #8c8a85;
+  --vp-c-divider: rgba(244, 241, 234, 0.11);
+  --vp-c-border: rgba(244, 241, 234, 0.18);
+  --vp-c-gutter: #141516;
+  --vp-c-brand-1: #a1b8ff;
+  --vp-c-brand-2: #b9c9ff;
+  --vp-c-brand-3: #7f95e0;
+  --vp-c-brand-soft: rgba(161, 184, 255, 0.16);
+  --vp-sidebar-bg-color: #19191b;
+  --vp-code-bg: rgba(161, 184, 255, 0.12);
+  --vp-code-color: #f4f1ea;
+}
+
+/* A 320px window can have less room when a scrollbar is visible. */
+body {
+  min-width: 0;
+}
+
+/* The nav is a Graphite strip in both themes, so the reversed logo is always
+   the right one and the hero continues it without a seam. */
+.VPNav {
+  --vp-c-text-1: #f4f1ea;
+  --vp-c-text-2: #c4c1b9;
+  --vp-c-text-3: #8c8a85;
+  --vp-c-brand-1: var(--ss-yellow);
+  --vp-c-bg: var(--ss-graphite);
+  --vp-c-bg-alt: #2a2b2e;
+  --vp-c-bg-soft: #2a2b2e;
+  --vp-c-bg-elv: #2a2b2e;
+  --vp-c-divider: rgba(244, 241, 234, 0.1);
+  --vp-c-gutter: rgba(244, 241, 234, 0.08);
+  --vp-c-default-soft: rgba(244, 241, 234, 0.08);
+  --vp-input-border-color: rgba(244, 241, 234, 0.22);
+  --vp-input-switch-bg-color: rgba(244, 241, 234, 0.12);
+  --vp-sidebar-bg-color: var(--ss-graphite);
+  --vp-nav-bg-color: var(--ss-graphite);
+  color-scheme: dark;
+}
+.VPNavBar,
+.VPNavBar .content-body,
+.VPNavBar .title,
+.VPNavBar.has-sidebar .content-body {
+  background-color: var(--ss-graphite) !important;
+}
+.VPNavBar .divider-line {
+  background-color: rgba(244, 241, 234, 0.08) !important;
+}
+
+/* Handbook typography: display titles in Big Shoulders capitals, the rest in
+   Inter, code on the diagram system's terminal surface. */
+.vp-doc h1 {
+  margin-left: -0.02em;
+  font-family: var(--ss-font-display);
+  font-size: clamp(2.4rem, 4.2vw, 3.25rem);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: 0.004em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.vp-doc h2 {
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+.vp-doc a {
+  text-underline-offset: 3px;
+}
+/* Commands are copied character for character, so code shows no ligatures:
+   JetBrains Mono would otherwise draw -< and >- as arrows. */
+code,
+kbd,
+samp,
+pre {
+  font-variant-ligatures: none;
+}
+.vp-doc div[class*='language-'] {
+  border-radius: 14px;
+}
+.vp-doc picture img,
+.vp-doc div[align='center'] img {
+  margin-inline: auto;
+}
+
+/* Install, Security and News: a wider measure and the display title. */
+.ss-page .VPDoc .container .content {
+  max-width: 760px;
+}
+.ss-page .vp-doc h1 {
+  font-size: clamp(3rem, 6vw, 4.75rem);
+  line-height: 0.9;
+  margin-bottom: 0.4em;
+}
+.ss-page .vp-doc .ss-lede {
+  font-size: 1.25rem;
+  line-height: 1.55;
+  color: var(--vp-c-text-2);
+}
+
+/* News posts: the byline, films, screenshots and diagrams, and the closing buttons. */
+.ss-page .vp-doc .ss-byline {
+  margin-top: -6px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+}
+.ss-page .vp-doc .ss-figure {
+  margin: 32px 0;
+}
+.ss-page .vp-doc .ss-figure video,
+.ss-page .vp-doc .ss-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.ss-page .vp-doc .ss-figure video {
+  border-radius: 14px;
+  background: var(--ss-graphite);
+  box-shadow: var(--ss-lift);
+}
+.ss-page .vp-doc .ss-figure figcaption {
+  margin-top: 10px;
+  font-size: 0.875rem;
+  color: var(--vp-c-text-2);
+}
+.ss-page .vp-doc .ss-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 40px;
+}
+.ss-page .vp-doc .ss-cta a {
+  display: inline-flex;
+  align-items: center;
+  padding: 11px 22px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-c-border);
+  font-weight: 650;
+  color: var(--vp-c-text-1);
+  text-decoration: none;
+}
+.ss-page .vp-doc .ss-cta a.primary {
+  border-color: transparent;
+  background: var(--ss-yellow);
+  color: var(--ss-graphite);
+}
+
+/* Diagrams drawn in a light and a dark version follow the site theme. */
+@media (max-width: 760px) {
+  .ss-carousel .ss-carousel-track figure > img:is(.ss-light-only, .ss-dark-only),
+  .ss-home .ss-media picture.wide-diagram {
+    display: none;
+  }
+  .ss-home .ss-media .ss-narrow-diagram {
+    min-height: 0;
+    overflow: auto;
+    border-radius: 0;
+  }
+}
+
+html:not(.dark) .ss-dark-only,
+html.dark .ss-light-only {
+  display: none !important;
+}
+
+/* The page stays put behind an open dialog: the home page's media and the
+   enlarged images. */
+html.ss-dialog-open {
+  overflow: hidden;
+}
+
+.ss-wrap {
+  max-width: calc(var(--ss-wrap) + 2 * var(--ss-gutter));
+  margin-inline: auto;
+  padding-inline: var(--ss-gutter);
+}
+.ss-label {
+  font: 700 0.71875rem/1 var(--vp-font-family-base);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}

@@ -114,6 +114,17 @@ resolution, and independent recovery of either transport. It does not
 guarantee simultaneous client presence. Slack retention or deletion must not
 damage canonical app-server or local Radio state.
 
+## Kubernetes hosting
+
+You can also run environments on an existing cluster with Linux ARM64 or
+AMD64 nodes. Spacesuit selects images for the node architecture independently
+of your computer. Kubernetes 1.36 on local k3d is the reference setup. The
+two architectures have separate native checks. The cluster must stay online
+for work to continue while your computer is off.
+
+See [Kubernetes hosting](../concepts/kubernetes.md) for setup, storage and
+network behavior. Docker inside a Kubernetes environment is unavailable.
+
 ## Agent-driven Kubernetes development
 
 Release qualification requires one two-phase local-k3d journey from the native
