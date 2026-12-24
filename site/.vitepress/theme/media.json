@@ -15,12 +15,6 @@
     "src": "/media/03-done-delete-it.mp4",
     "title": "Done? Delete it."
   },
-  "built": {
-    "kind": "video",
-    "src": "/media/04-built-for-your-project.mp4",
-    "captions": "/media/04-built-for-your-project.vtt",
-    "title": "Built for your project"
-  },
   "agents": {
     "kind": "video",
     "src": "/media/05-agents-that-talk.mp4",

@@ -1,9 +1,10 @@
 // Stages the VitePress source tree in site/.src before every dev or build run:
 // the site's own pages, the docs/ handbook copied byte for byte, the diagrams
 // and launch media from site/media, and the brand files served at fixed URLs.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mediaFiles } from './media-files.mjs'
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..')
 const repo = join(site, '..')
@@ -32,34 +33,23 @@ for (const [target, source] of Object.entries(brand)) {
 // checkout without it still builds; the deploy check refuses to ship without it.
 // worker.js needs the length of each media file to answer requests for part of
 // one, and reads it from media-sizes.json.
-const media = join(site, 'media')
 const sizes = {}
-if (existsSync(media)) {
-  const target = join(publicDir, 'media')
-  for (const file of walk(media)) {
-    let out = join(target, relative(media, file))
-    mkdirSync(dirname(out), { recursive: true })
-    if (file.endsWith('.srt')) {
-      out = out.replace(/\.srt$/, '.vtt')
-      writeFileSync(out, srtToVtt(readFileSync(file, 'utf8')))
-    } else {
-      if (statSync(file).size > MAX_ASSET_BYTES) {
-        throw new Error(`${relative(site, file)} is larger than 25 MiB, the per-file limit for Cloudflare static assets`)
-      }
-      copyFileSync(file, out)
+for (const path of mediaFiles) {
+  const file = join(site, path.replace(/\.vtt$/, '.srt'))
+  if (!existsSync(file)) continue
+  const out = join(publicDir, path)
+  mkdirSync(dirname(out), { recursive: true })
+  if (file.endsWith('.srt')) {
+    writeFileSync(out, srtToVtt(readFileSync(file, 'utf8')))
+  } else {
+    if (statSync(file).size > MAX_ASSET_BYTES) {
+      throw new Error(`${relative(site, file)} is larger than 25 MiB, the per-file limit for Cloudflare static assets`)
     }
-    sizes[`/${relative(publicDir, out).split(sep).join('/')}`] = statSync(out).size
+    copyFileSync(file, out)
   }
+  sizes[path] = statSync(out).size
 }
 writeFileSync(join(src, 'media-sizes.json'), `${JSON.stringify(sizes, null, 2)}\n`)
-
-function* walk(dir) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(path)
-    else yield path
-  }
-}
 
 function srtToVtt(srt) {
   const body = srt

@@ -37,8 +37,11 @@ Run it again after editing `docs/`; the theme and `pages/` reload by themselves.
 
 ## Deploy
 
-Who: the project owner. From where: the owner's own computer, logged in with
-`npx wrangler login` to the Cloudflare account that holds `spacesuit.dev`.
+The project owner runs `npx wrangler login` on their own computer and selects
+the Cloudflare account that holds `spacesuit.dev`. Keep account and zone IDs,
+tokens and other credentials out of `wrangler.jsonc` and site content. Git
+ignores the local `.wrangler/` directory, `.env` and `.dev.vars` files and their
+environment variants. Anything included in the built site is public.
 
 ```console
 cd site
@@ -69,5 +72,8 @@ side by side, from this repository's root:
 cp -r ../spacesuit-media/site/media/. site/media/
 ```
 
-The site builds without them, and both deploy commands refuse a build that
-misses one of them. Each file must stay under 25 MiB.
+The build copies only the files listed in `.vitepress/theme/media.json`, the
+launch poster and the four diagram variants. The [media list](scripts/media-files.mjs)
+is shared by the build and the check that runs before deployment. A checkout
+without the launch media still builds. Both deploy commands stop if a listed
+file is missing, the output contains extra media or any file exceeds 25 MiB.
