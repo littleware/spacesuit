@@ -7,7 +7,7 @@ status: review
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-12-23'
 level: acceptance
 verifies: [FR-PLATFORM-001-SCOPE, FR-PLATFORM-003-RELEASE, HLR-PLATFORM-007, IFC-PLATFORM-PUBLIC-CONTENT-001, NFR-PLATFORM-OPS-003, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 spec_refs: [SPEC-PLATFORM-001-RELEASE, SPEC-PLATFORM-002-DOCUMENTATION]
@@ -50,8 +50,8 @@ automated_by:
    advertise Matrix as v1 behavior. Exclude superseded profile,
    internal-cluster, Kubernetes-hosted-environment, and recursive-nesting
    claims.
-7. Compare the README, focused pages, and any future website records to the same
-   stable claim IDs; reject contradictory wording or broadened authority.
+7. Compare the README, focused pages, and website records to the same stable
+   claim IDs; reject contradictory wording or broadened authority.
 8. Wherever Mission Control or Radio is published, verify Mission Control is
    consistently presented as the owner-facing operating experience and Radio
    as its optional communication medium; reject any wording that turns Mission

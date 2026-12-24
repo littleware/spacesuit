@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-12-21'
+updated: '2026-12-23'
 implements:
 - FR-PLATFORM-001-SCOPE
 - FR-PLATFORM-002-PLATFORM
@@ -38,7 +38,8 @@ material. It must make the core benefit compelling and understandable, lead a
 developer to a real first session, and route every deeper decision to a focused
 page. It contains no project-maturity note or maturity legend. The
 public-content manifest keeps claims, ownership, evidence, examples, and visual
-assets coherent across the README, documentation, and any future website.
+assets coherent across the README, documentation, and the `spacesuit.dev`
+website.
 
 Spacesuit is positioned as the workspace coding agents work in, not another
 interface to work in: it equips the agent for the project, applies the access
@@ -67,7 +68,7 @@ The canonical relationship vocabulary is also fixed:
 - This vocabulary belongs in focused documentation and other contexts where it
   improves understanding. The root README need not introduce or feature it.
 
-README, documentation, social metadata, and any future website may compose
+README, documentation, social metadata, and the website may compose
 these elements for layout but may not paraphrase or replace them without a
 versioned public-content contract change.
 
@@ -180,6 +181,7 @@ adding public maturity annotations.
 | `docs/security/limitations.md`, `reporting.md` | WP-017 |
 | `docs/project/contributing.md`, `release-evidence.md` | WP-017 |
 | `docs/assets/PROVENANCE.md` and editable/exported asset trees | WP-000 initially; WP-017 becomes the sole release auditor |
+| The website: `site/pages/`, the home page component and `site/media/diagrams/` | WP-027 |
 
 Each package may change only the page paths it owns. A cross-cutting README or
 shared-asset effect is a typed claim delta in the package report. WP-017
@@ -260,8 +262,8 @@ the editable source.
    and alt behavior.
 6. Compare every release claim with the accepted requirement and gate evidence.
    The lack of a public maturity note never waives this internal check.
-7. Treat the README as the canonical product overview. A future website may be
-   more expansive, but it must consume the same claim and asset records.
+7. Treat the README as the canonical product overview. The website may be more
+   expansive, but it must consume the same claim and asset records.
 
 ## Data contracts
 

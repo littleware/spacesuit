@@ -1,5 +1,5 @@
-contractVersion: "3.0.0"
-contentRevision: sha256:426948ffcb0741cf38fc945607a4b8924b63733f69bb1232bfdba61103576f7d
+contractVersion: "3.1.0"
+contentRevision: sha256:9a12a4976a2caf1602f8b274bf6791252f7bf18b4bcff740eb2702f9a1da631c
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -296,6 +296,40 @@ pages:
     purpose: "Define responsible security reporting and redacted diagnostic evidence handling."
     ownerWorkPackage: "WP-017"
     parentPageId: "PAGE-DOCS-INDEX"
+  - pageId: "PAGE-SITE-HOME"
+    path: "site/.vitepress/theme/components/HomePage.vue"
+    kind: "website"
+    purpose: "Home page of spacesuit.dev: the headline, the launch film, each benefit with its video, screenshot or terminal text, the Docker and Kubernetes diagrams, planned harnesses and chat services, and common questions."
+    ownerWorkPackage: "WP-027"
+    parentPageId: "PAGE-ROOT-README"
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
+  - pageId: "PAGE-SITE-INSTALL"
+    path: "site/pages/install.md"
+    kind: "website"
+    purpose: "Short install page for macOS, Windows, the first project, and the owner's own Kubernetes cluster, with links to the full guides."
+    ownerWorkPackage: "WP-027"
+    parentPageId: "PAGE-SITE-HOME"
+    claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS"]
+  - pageId: "PAGE-SITE-NEWS"
+    path: "site/pages/news/index.md"
+    kind: "website"
+    purpose: "Index of launch notes and release notes."
+    ownerWorkPackage: "WP-027"
+    parentPageId: "PAGE-SITE-HOME"
+  - pageId: "PAGE-SITE-NEWS-LAUNCH"
+    path: "site/pages/news/launch.md"
+    kind: "website"
+    purpose: "Launch post: why Spacesuit exists, what it does today, how it works, and what comes next."
+    ownerWorkPackage: "WP-027"
+    parentPageId: "PAGE-SITE-NEWS"
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPEN-LOCAL-CORE", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
+  - pageId: "PAGE-SITE-SECURITY"
+    path: "site/pages/security.md"
+    kind: "website"
+    purpose: "Short summary of what Spacesuit enforces and what it does not promise, with links to the security pages."
+    ownerWorkPackage: "WP-027"
+    parentPageId: "PAGE-SITE-HOME"
+    claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-SLACK-PRIVACY-BOUNDARY"]
 claims:
   - claimId: "CLAIM-AGENT-COLLABORATION"
     ownerWorkPackage: "WP-022"
@@ -2676,3 +2710,71 @@ assets:
         digest: "sha256:01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-SITE-YOUR-COMPUTER-DARK"
+    purpose: "Spacesuit on the owner's computer, for the website's home page and launch post: the clients, Docker with the Runtime Controller and the optional Radio Hub, one container for each environment, and the enforcement outside it. Version for dark backgrounds."
+    ownerWorkPackage: "WP-027"
+    sourcePath: "site/media/diagrams/spacesuit-on-your-computer-dark.svg"
+    sourceDigest: "sha256:f00b91ef855af66a4baea3261aa8c315ea9a9482fa0e2c63c71f5e1875ab24db"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "On your computer: Codex Desktop, the Codex CLI and VS Code reach Docker on the same computer through the engine socket and SSH on loopback. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one container in a contained area whose access is set from outside; in strong mode a setup instance installs its rules and the native host controller passes only allowed servers, ports and protocols."
+    exports:
+      - path: "site/media/diagrams/spacesuit-on-your-computer-dark.svg"
+        format: "svg"
+        width: 1280
+        height: 800
+        digest: "sha256:f00b91ef855af66a4baea3261aa8c315ea9a9482fa0e2c63c71f5e1875ab24db"
+    renderContexts: ["dark", "wide"]
+    toolMetadata: "Original plain-text SVG geometry and text written by a drawing script in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-SITE-YOUR-COMPUTER-LIGHT"
+    purpose: "Spacesuit on the owner's computer, for the website's home page and launch post: the clients, Docker with the Runtime Controller and the optional Radio Hub, one container for each environment, and the enforcement outside it. Version for light backgrounds."
+    ownerWorkPackage: "WP-027"
+    sourcePath: "site/media/diagrams/spacesuit-on-your-computer-light.svg"
+    sourceDigest: "sha256:11367f332c46438f29a5b42878b5c254acbdafdbb2d07776367689f91eeacf42"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "On your computer: Codex Desktop, the Codex CLI and VS Code reach Docker on the same computer through the engine socket and SSH on loopback. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one container in a contained area whose access is set from outside; in strong mode a setup instance installs its rules and the native host controller passes only allowed servers, ports and protocols."
+    exports:
+      - path: "site/media/diagrams/spacesuit-on-your-computer-light.svg"
+        format: "svg"
+        width: 1280
+        height: 800
+        digest: "sha256:11367f332c46438f29a5b42878b5c254acbdafdbb2d07776367689f91eeacf42"
+    renderContexts: ["light", "wide"]
+    toolMetadata: "Original plain-text SVG geometry and text written by a drawing script in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-SITE-PRIVATE-CLOUD-DARK"
+    purpose: "Spacesuit on the owner's Kubernetes cluster, for the website's home page and launch post: the clients, the Runtime Controller and the optional Radio Hub, one Pod with its own disk for each environment, and the enforcement outside it. Version for dark backgrounds."
+    ownerWorkPackage: "WP-027"
+    sourcePath: "site/media/diagrams/spacesuit-private-cloud-dark.svg"
+    sourceDigest: "sha256:628b12f04cebb9fb3dacc4fd64a323616cea44458d13cbcae0ed4e812d58be3c"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Your private cloud: one setup command prepares your Kubernetes cluster, and your computer can then be off. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one Pod with its own disk in a contained area whose access is set from outside; a network engine on every node installs its rules, and in strong mode a policy Pod passes only allowed servers, ports and protocols."
+    exports:
+      - path: "site/media/diagrams/spacesuit-private-cloud-dark.svg"
+        format: "svg"
+        width: 1280
+        height: 800
+        digest: "sha256:628b12f04cebb9fb3dacc4fd64a323616cea44458d13cbcae0ed4e812d58be3c"
+    renderContexts: ["dark", "wide"]
+    toolMetadata: "Original plain-text SVG geometry and text written by a drawing script in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-SITE-PRIVATE-CLOUD-LIGHT"
+    purpose: "Spacesuit on the owner's Kubernetes cluster, for the website's home page and launch post: the clients, the Runtime Controller and the optional Radio Hub, one Pod with its own disk for each environment, and the enforcement outside it. Version for light backgrounds."
+    ownerWorkPackage: "WP-027"
+    sourcePath: "site/media/diagrams/spacesuit-private-cloud-light.svg"
+    sourceDigest: "sha256:15924009b2ea026986cea9b7cf1b2f0aa769cf2b1f1d422e88311413376ae7c9"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Your private cloud: one setup command prepares your Kubernetes cluster, and your computer can then be off. A Runtime Controller registers and launches environments and an optional Radio Hub connects to Slack. Each environment is one Pod with its own disk in a contained area whose access is set from outside; a network engine on every node installs its rules, and in strong mode a policy Pod passes only allowed servers, ports and protocols."
+    exports:
+      - path: "site/media/diagrams/spacesuit-private-cloud-light.svg"
+        format: "svg"
+        width: 1280
+        height: 800
+        digest: "sha256:15924009b2ea026986cea9b7cf1b2f0aa769cf2b1f1d422e88311413376ae7c9"
+    renderContexts: ["light", "wide"]
+    toolMetadata: "Original plain-text SVG geometry and text written by a drawing script in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
