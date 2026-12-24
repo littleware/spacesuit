@@ -105,8 +105,8 @@ def introduction(base):
         opening = f"**{tagline[1]}**\n\n" + opening
     text = (opening + " This open-source CLI creates a Linux environment for each project "
             "so you can build and test code without installing every toolchain on your computer."
-            "\n\nStart a fix in the Codex CLI, open the same files in VS Code and continue the "
-            "conversation from your phone. Your computer needs to stay on and connected."
+            "\n\nStart a fix in the Codex CLI, review the diff in VS Code and answer your "
+            "agent's next question in Slack from your phone."
             "\n\n### Why Spacesuit?\n\n" + "\n".join(bullets))
     return re.sub(r"\]\((?!https?://|#)", f"]({URL}/blob/{base}/", text)
 
@@ -120,11 +120,15 @@ def first_release(base, version, body):
 
 ### Supported platforms
 
-| Host | Container runtime | Direct download |
+| Host | Local runtime | Direct download |
 | --- | --- | --- |
 | macOS on Apple Silicon | OrbStack or Docker Desktop | `spacesuit-{version}-macos-arm64.dmg` |
 | macOS on Intel | OrbStack or Docker Desktop | `spacesuit-{version}-macos-x86_64.dmg` |
 | Windows 10 x64 | Docker Desktop | `spacesuit-{version}-windows-x86_64.zip` |
+
+For local Docker, keep your computer on and connected while your agent works.
+If you have a [Kubernetes cluster]({docs}/concepts/kubernetes.md) with Linux ARM64 or AMD64 nodes,
+you can run the environment there so work continues while your computer is off.
 
 ### Install on macOS
 
@@ -153,7 +157,7 @@ Open a new terminal to use the updated user `PATH`. [Windows guide]({docs}/getti
 
 ### Your first project
 
-Install Git and the official Codex CLI, then sign in to Codex.
+This example uses local Docker. Install Git and the official Codex CLI, then sign in to Codex.
 From a Git project with an `origin` remote, run these commands.
 
 ```sh

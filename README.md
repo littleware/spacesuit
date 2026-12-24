@@ -40,7 +40,7 @@ Spacesuit environment is ready.
 - **Pick up anywhere.** Keep working with the same agent from Codex Desktop,
   the Codex CLI, Codex Remote on your phone, or Slack on any device. Slack
   notifies you when an agent needs an answer or an approval, so you do not
-  have to keep checking. Your computer opens every connection, so you need no
+  have to keep checking. Spacesuit connects out to Slack, so you need no
   public endpoint, VPN, port forwarding, or Spacesuit cloud service.
 - **Choose what agents share.** Start a second task in the same environment
   to test an uncommitted fix against the services already running there.
@@ -63,9 +63,9 @@ Spacesuit environment is ready.
   container engines, devices, and external targets are available only when
   you allow them, and `spacesuit policy` shows exactly what the environment
   can reach.
-- **Done? Delete it.** Everything the agent installs, downloads, caches, and
-  writes inside the environment goes away with `spacesuit remove`. There are
-  no stray files to hunt down on your computer.
+- **Done? Delete it.** Use `spacesuit remove --dry-run` to see
+  [what stays and what goes](docs/operations/cleanup.md#reset-recreate-and-remove),
+  including data on separate volumes. Run `spacesuit remove` when you're ready.
 
 ## What carries across interfaces
 
@@ -76,8 +76,10 @@ Spacesuit environment is ready.
   Slack resume the same Codex thread. Slack does not rebuild it from chat
   history, and no client replays your prompts. Clients can take turns, but
   they are not guaranteed to stay connected at the same time.
-- **A reachable environment.** The computer that runs the environment must
-  stay on and online while you work from somewhere else.
+- **A reachable environment.** If you run Docker locally, keep your computer
+  on and connected. Host the environment on
+  [your own Kubernetes cluster](docs/concepts/kubernetes.md) to keep work
+  going while your computer is off.
 
 ## How Spacesuit works
 
