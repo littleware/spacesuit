@@ -104,7 +104,10 @@ its signer.
 5. Set the Azure entries above as environment secrets. GitHub exchanges
    its OIDC token through `azure/login` without an Azure client secret.
    The login step disables Azure CLI output to keep account details out
-   of the log.
+   of the log. The next step requests the Artifact Signing access token
+   while the GitHub assertion is still valid. The Azure CLI caches it on
+   the runner so signing can use it after compilation. No token is printed
+   or passed through workflow outputs.
 
 See Microsoft's [account setup](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
 and [signing integration](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations).
