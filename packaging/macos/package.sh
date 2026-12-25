@@ -221,14 +221,15 @@ chmod 0644 "$root/release-manifest.json"
 dmg="$output/$name.dmg"
 hdiutil create -quiet -volname Spacesuit -srcfolder "$root" -format UDZO "$dmg"
 
+# Reserve stdout for the package JSON and keep the submission ID out of the log.
 if [[ $unsigned_precheck == false ]]; then
   codesign --force --timestamp --sign "$signing_identity" "$dmg"
   codesign --verify --strict --verbose=2 "$dmg"
-  xcrun notarytool submit "$dmg" --keychain-profile "$notary_profile" --wait
+  xcrun notarytool submit "$dmg" --keychain-profile "$notary_profile" --wait >/dev/null
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
-fi
+fi >&2
 
 dmg_digest=$(shasum -a 256 "$dmg" | awk '{print $1}')
 printf '%s  %s\n' "$dmg_digest" "$(basename "$dmg")" >"$dmg.sha256"
