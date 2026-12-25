@@ -68,14 +68,8 @@ if ($env:SPACESUIT_COLLABORATION_BUNDLE) {
 python (Join-Path $repository 'packaging/collaboration/build_bundle.py') @bundleArguments | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The fixed Linux collaboration payload build failed.' }
 $notices = Join-Path $root 'THIRD_PARTY_NOTICES.txt'
-& $noticePath generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `
-    --config (Join-Path $repository 'release/about.toml') --output-file $notices `
-    (Join-Path $repository 'release/third-party-notices.hbs')
+python -B (Join-Path $repository 'release/notices.py') $noticePath $notices
 if ($LASTEXITCODE -ne 0) { throw 'Dependency notice generation failed.' }
-$noticeText = Get-Content -LiteralPath $notices -Raw -Encoding utf8
-if ([string]::IsNullOrWhiteSpace($noticeText) -or $noticeText.Contains('<copyright holders>')) {
-    throw 'Dependency notices are empty or contain unresolved copyright attributions.'
-}
 Copy-Item -LiteralPath $rustNotices -Destination (Join-Path $root 'RUST_LIBRARY_LICENSES.html')
 
 $priorSourceRevision = $env:SPACESUIT_SOURCE_REVISION

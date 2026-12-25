@@ -106,13 +106,8 @@ fi
 python3 "$repository/packaging/collaboration/build_bundle.py" "${bundle_arguments[@]}" >&2
 chmod 0644 "$payload/collaboration.bundle.json"
 
-"$notice_tool" generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \
-  --config "$repository/release/about.toml" --output-file "$root/THIRD_PARTY_NOTICES.txt" \
-  "$repository/release/third-party-notices.hbs" || fail 'dependency notice generation failed'
-[[ -s $root/THIRD_PARTY_NOTICES.txt ]] || fail 'dependency notices are empty'
-if grep -Fq '<copyright holders>' "$root/THIRD_PARTY_NOTICES.txt"; then
-  fail 'dependency notices contain unresolved copyright attributions'
-fi
+python3 -B "$repository/release/notices.py" "$notice_tool" "$root/THIRD_PARTY_NOTICES.txt" >&2 ||
+  fail 'dependency notice generation failed'
 cp "$rust_notices" "$root/RUST_LIBRARY_LICENSES.html"
 chmod 0644 "$root/THIRD_PARTY_NOTICES.txt" "$root/RUST_LIBRARY_LICENSES.html"
 

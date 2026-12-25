@@ -39,7 +39,10 @@ dependency inventory, actual license texts and source links, plus
 `RUST_LIBRARY_LICENSES.html` from the selected Rust toolchain. Both files are
 hashed in the release manifest. Notice generation may retrieve missing license
 files from the dependencies' recorded upstream commits; their configured
-hashes must match. Generated notice text remains in the package output.
+hashes must match. For temporary HTTP failures (429, 500, 502, 503 or 504),
+the packager retries notice generation after 5 seconds and then 15 seconds.
+Missing licenses, checksum mismatches and unresolved attributions block
+signing. Generated notice text remains in the package output.
 
 A release build requires a Developer ID Application identity and a notarytool
 keychain profile. The script signs both executables and the DMG, waits for
