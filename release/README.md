@@ -100,6 +100,10 @@ staged bytes. Reconcile an interrupted registry upload before retrying.
 The signed attestation covers the packages and `release.json`, which binds
 all OCI indices including the BuildKit SBOM and provenance manifests.
 Verification pins the repository, main source revision and candidate workflow.
+For each image the controller verifies the signed index and both platforms'
+inventories and provenance. It checks that the same index is available
+anonymously, then pulls AMD64 and ARM64 by their distinct manifest digests.
+This lets Docker's classic image store verify both platforms on one runner.
 
 Run `python3 -B -m unittest discover -s release -p 'test_*.py'` and workflow
 lint for release tooling changes. These checks cannot establish working

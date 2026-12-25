@@ -55,6 +55,72 @@ def freeze(root):
     return hashlib.sha256(sums.encode()).hexdigest()
 
 
+class ImageChecks(unittest.TestCase):
+    def setUp(self):
+        self.platforms = {"amd64": "sha256:" + "a" * 64, "arm64": "sha256:" + "b" * 64}
+        self.index = {"manifests": [
+            {"platform": {"os": "linux", "architecture": arch}, "digest": digest}
+            for arch, digest in self.platforms.items()
+        ] + [{"platform": {"os": "unknown", "architecture": "unknown"}, "digest": "sha256:" + "c" * 64}]}
+        self.raw = json.dumps(self.index).encode()
+        self.images = {"spacesuit-base": "sha256:" + hashlib.sha256(self.raw).hexdigest()}
+        self.reference = "ghcr.io/owner/spacesuit@"
+
+    def test_anonymous_downloads_use_each_signed_child_digest(self):
+        digest = self.images["spacesuit-base"]
+        pulls = {}
+
+        def command(*args, env=None):
+            if args[1] == "buildx":
+                if "--raw" in args:
+                    return self.raw
+                key = "SPDX" if "SBOM" in args[-1] else "SLSA"
+                return json.dumps({"linux/" + arch: {key: "present"} for arch in self.platforms}).encode()
+            self.assertEqual(list(Path(env["DOCKER_CONFIG"]).iterdir()), [])
+            if args[1] == "manifest":
+                self.assertEqual(args, ("docker", "manifest", "inspect", self.reference + digest))
+                return self.raw
+            self.assertEqual(args[:3], ("docker", "pull", "--platform"))
+            self.assertNotIn(args[3], pulls)
+            pulls[args[3]] = args[4]
+
+        with patch.object(publish, "command", side_effect=command), \
+                patch.object(publish, "package_versions", return_value=[{"name": digest}]):
+            verified = public.verify_images("owner/spacesuit", {"images": self.images}, "Organization")
+            public.verify_anonymous_images("owner/spacesuit", self.images, verified)
+        self.assertEqual(pulls, {"linux/" + a: self.reference + d for a, d in self.platforms.items()})
+
+    def test_incomplete_duplicate_or_invalid_descriptors_are_rejected(self):
+        amd, arm, _ = self.index["manifests"]
+        for manifests in ([amd], [amd, amd, arm], [amd, amd], [amd, arm | {"digest": amd["digest"]}],
+                          [amd, arm | {"digest": "latest"}], [amd, arm | {"digest": None}]):
+            with self.subTest(manifests=manifests), self.assertRaises(ValueError):
+                public.platform_digests({"manifests": manifests})
+
+    def test_registry_cannot_substitute_the_signed_index(self):
+        with patch.object(publish, "command", return_value=self.raw + b" "), \
+                patch.object(publish, "package_versions", return_value=[{"name": self.images["spacesuit-base"]}]):
+            with self.assertRaisesRegex(ValueError, "index bytes differ"):
+                public.verify_images("owner/spacesuit", {"images": self.images}, "Organization")
+
+    def test_index_must_be_accessible_without_credentials(self):
+        with patch.object(publish, "command", side_effect=ValueError("manifest unavailable")):
+            with self.assertRaisesRegex(ValueError, "Anonymous index lookup failed for spacesuit-base"):
+                public.verify_anonymous_images("owner/spacesuit", self.images, {"spacesuit-base": self.platforms})
+
+    def test_different_anonymous_platform_mapping_stops_before_pull(self):
+        self.index["manifests"][0]["digest"] = "sha256:" + "d" * 64
+        with patch.object(publish, "command", return_value=json.dumps(self.index)) as command:
+            with self.assertRaisesRegex(ValueError, "differ from the signed index"):
+                public.verify_anonymous_images("owner/spacesuit", self.images, {"spacesuit-base": self.platforms})
+            self.assertEqual(command.call_count, 1)
+
+    def test_anonymous_pull_failure_names_the_platform(self):
+        with patch.object(publish, "command", side_effect=[self.raw, b"", ValueError("pull failed")]):
+            with self.assertRaisesRegex(ValueError, "spacesuit-base on linux/arm64"):
+                public.verify_anonymous_images("owner/spacesuit", self.images, {"spacesuit-base": self.platforms})
+
+
 class PublicRelease(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
