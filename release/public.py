@@ -74,7 +74,19 @@ def image_reference(repository, component):
     return f"ghcr.io/{repository.split('/')[0].lower()}/{publish.COMPONENTS[component]}"
 
 
+def platform_digests(index):
+    linux = [m for m in index["manifests"] if m.get("platform", {}).get("os") == "linux"]
+    children = {m["platform"].get("architecture"): m.get("digest", "") for m in linux}
+    if len(linux) != 2 or set(children) != {"amd64", "arm64"}:
+        raise ValueError("Every image requires Linux AMD64 and ARM64")
+    if (any(not isinstance(d, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", d) for d in children.values())
+            or len(set(children.values())) != 2):
+        raise ValueError("Every image requires two distinct platform digests")
+    return children
+
+
 def verify_images(repository, metadata, owner_kind):
+    platforms = {}
     for component, digest in metadata["images"].items():
         versions = publish.package_versions(repository, component, visibility="public", owner_kind=owner_kind)
         if not any(version["name"] == digest for version in versions):
@@ -83,10 +95,7 @@ def verify_images(repository, metadata, owner_kind):
         raw = publish.command("docker", "buildx", "imagetools", "inspect", "--raw", reference)
         if "sha256:" + hashlib.sha256(raw.rstrip(b"\n")).hexdigest() != digest:
             raise ValueError("Registry index bytes differ from the frozen image")
-        manifests = json.loads(raw)["manifests"]
-        platforms = [m["platform"] for m in manifests if m.get("platform", {}).get("os") == "linux"]
-        if len(platforms) != 2 or {p["architecture"] for p in platforms} != {"amd64", "arm64"}:
-            raise ValueError("Every image requires Linux AMD64 and ARM64")
+        platforms[component] = platform_digests(json.loads(raw))
         # BuildKit's attached inventories and provenance are covered by the
         # signed release.json index digest, including the attestation manifests.
         for field, key in (("SBOM", "SPDX"), ("Provenance", "SLSA")):
@@ -94,16 +103,27 @@ def verify_images(repository, metadata, owner_kind):
                                               reference, "--format", "{{json ." + field + "}}"))
             if set(value) != {"linux/amd64", "linux/arm64"} or any(not item.get(key) for item in value.values()):
                 raise ValueError("Every image platform needs SBOM and provenance")
+    return platforms
 
 
-def verify_anonymous_images(repository, images):
+def verify_anonymous_images(repository, images, platforms):
     with tempfile.TemporaryDirectory() as config:
         environment = dict(os.environ, DOCKER_CONFIG=config)
         for component, digest in images.items():
-            reference = image_reference(repository, component) + "@" + digest
-            for architecture in ("amd64", "arm64"):
-                publish.command("docker", "pull", "--platform", "linux/" + architecture,
-                                reference, env=environment)
+            reference = image_reference(repository, component)
+            try:
+                raw = publish.command("docker", "manifest", "inspect", reference + "@" + digest, env=environment)
+            except ValueError as error:
+                raise ValueError(f"Anonymous index lookup failed for {component}") from error
+            if platform_digests(json.loads(raw)) != platforms[component]:
+                raise ValueError(f"Anonymous platform digests differ from the signed index for {component}")
+            # Docker's classic store can associate an index digest with only one local image.
+            for architecture, child in platforms[component].items():
+                try:
+                    publish.command("docker", "pull", "--platform", "linux/" + architecture,
+                                    reference + "@" + child, env=environment)
+                except ValueError as error:
+                    raise ValueError(f"Anonymous pull failed for {component} on linux/{architecture}") from error
 
 
 def verify_anonymous_assets(repository, tag, assets):
@@ -146,7 +166,7 @@ def publish_release(args, *, prepare=False, approved_release=None):
     owner_kind = repository["owner"]["type"]
     verify_candidate(args.repository, args.revision, metadata)
     verify_provenance(args.assets, args.repository, args.revision, assets)
-    verify_images(args.repository, metadata, owner_kind)
+    platforms = verify_images(args.repository, metadata, owner_kind)
     if not args.stage_only:
         publish.verify_tap(args.tap_run, args.tap_head, args.revision, repository=args.tap_repository, public=True)
         formula = publish.formula(args.tap_head, args.tap_repository)
@@ -189,7 +209,7 @@ def publish_release(args, *, prepare=False, approved_release=None):
                 and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r.get("tag_name", ""))
                 and tuple(map(int, r["tag_name"][1:].split("."))) > tuple(map(int, version.split(".")))
                 for r in releases)
-    verify_anonymous_images(args.repository, metadata["images"])
+    verify_anonymous_images(args.repository, metadata["images"], platforms)
     result = {"status": "checked", "version": version, "sourceRevision": args.revision,
               "candidateRun": args.candidate_run, "tapRun": args.tap_run}
     if prepare or approved_release is not None:
