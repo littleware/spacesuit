@@ -34,6 +34,17 @@ class ReleaseSecrets(unittest.TestCase):
         ):
             self.assert_secret(package["env"], name)
 
+    def test_windows_signing_token_is_cached_immediately_after_login(self):
+        steps = jobs("release-candidate.yml")["windows-signed"]["steps"]
+        login, = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("azure/login@")]
+        token = steps[login + 1]
+        self.assertNotIn("if", token)
+        self.assertFalse(token.get("continue-on-error", False))
+        self.assertEqual(token["run"].splitlines()[0].split(), [
+            "az", "account", "get-access-token", "--scope",
+            "https://codesigning.azure.net/.default", "--output", "none", "2>$null",
+        ])
+
     def test_mac_precheck_and_signing(self):
         job = jobs("release-candidate.yml")["macos-signed"]
         self.assertEqual(job["environment"], "release-signing")

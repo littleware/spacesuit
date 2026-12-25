@@ -924,6 +924,12 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # Compilation can outlast the GitHub assertion needed for this separate Azure scope.
+      - name: Cache the Artifact Signing access token before compilation
+        shell: pwsh
+        run: |
+          az account get-access-token --scope https://codesigning.azure.net/.default --output none 2>$null
+          if ($LASTEXITCODE -ne 0) { throw 'Azure could not issue the Artifact Signing access token.' }
       - name: Build, sign and exercise the Windows package
         shell: pwsh
         env:
