@@ -3,7 +3,7 @@ name: spacesuit-system
 services:
   radio-hub:
     container_name: spacesuit-radio-hub
-    image: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/littleware/spacesuit-radio-hub:latest}
+    image: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/spacesuitdev/spacesuit-radio-hub:latest}
     labels:
       dev.spacesuit.system-role: radio-hub
       dev.spacesuit.system-contract: "1"
@@ -39,7 +39,7 @@ services:
     profiles:
       - remote-lifecycle
     container_name: spacesuit-runtime-controller
-    image: ${SPACESUIT_RUNTIME_CONTROLLER_IMAGE:-ghcr.io/littleware/spacesuit-runtime-controller:latest}
+    image: ${SPACESUIT_RUNTIME_CONTROLLER_IMAGE:-ghcr.io/spacesuitdev/spacesuit-runtime-controller:latest}
     restart: unless-stopped
     read_only: true
     network_mode: bridge
@@ -50,7 +50,7 @@ services:
       - no-new-privileges:true
     environment:
       DOCKER_HOST: unix:///var/run/docker.sock
-      SPACESUIT_RADIO_HUB_IMAGE: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/littleware/spacesuit-radio-hub:latest}
+      SPACESUIT_RADIO_HUB_IMAGE: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/spacesuitdev/spacesuit-radio-hub:latest}
       SPACESUIT_CODEX_IMAGE_BUILDER_IMAGE: ${SPACESUIT_CODEX_IMAGE_BUILDER_IMAGE:-}
     command:
       - serve

@@ -3,9 +3,9 @@
 Result: complete; corrected self-host replay passed
 
 The retained native Windows packaging and Codex qualification was squash-merged
-as `4999610` through [PR 23](https://github.com/littleware/spacesuit/pull/23).
+as `4999610` through [PR 23](https://github.com/spacesuitdev/spacesuit/pull/23).
 The corrected usable-project and self-host replay was squash-merged as
-`2bde8d8` through [PR 52](https://github.com/littleware/spacesuit/pull/52).
+`2bde8d8` through [PR 52](https://github.com/spacesuitdev/spacesuit/pull/52).
 
 ## Corrected proof
 

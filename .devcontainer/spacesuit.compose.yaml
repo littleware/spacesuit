@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/spacesuitdev/spacesuit:latest}
     container_name: ${SPACESUIT_CONTAINER_NAME:?run spacesuit launch first}
     restart: "no"
     network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}

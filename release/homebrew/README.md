@@ -13,7 +13,7 @@ Mac architectures run. Select `homebrew_intel_only` when the same revision
 has been checked on a local Apple Silicon Mac. Keep that local result with
 the Intel run.
 
-Hosted checks use `littleware/homebrew-spacesuit`. If private repository
+Hosted checks use `spacesuitdev/homebrew-spacesuit`. If private repository
 policy allows deploy keys, a temporary read-only
 deploy key for that tap goes in the source repository's
 `HOMEBREW_PRECHECK_KEY` Actions secret for the check. Only the tap checkout

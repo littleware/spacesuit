@@ -33,7 +33,7 @@ first/repeated launch with environment, Radio and remote lifecycle Ready.
 Both matched candidate services are healthy; the repeated launch reused the
 same environment and app-server identities/generations. The earlier native
 installation-lock holder remains unidentified and is tracked separately in
-[issue #93](https://github.com/littleware/spacesuit/issues/93). The implementation
+[issue #93](https://github.com/spacesuitdev/spacesuit/issues/93). The implementation
 and required native launch check are ready for merge. Broader physical-platform
 qualification, disruptive native fault tests and aggregate G8R/G10/G9 acceptance
 remain separate.
@@ -523,7 +523,7 @@ remains unknown and could still involve changed behavior.
 
 The earlier draft hold required identification of a historical process that
 the available observations did not capture. That investigation remains open
-in [issue #93](https://github.com/littleware/spacesuit/issues/93), with a bounded
+in [issue #93](https://github.com/spacesuitdev/spacesuit/issues/93), with a bounded
 reproduction, evidence and correction plan; it is not an additional failed
 native-launch check. PR #86 is ready for merge on its passed implementation
 and native acceptance, without claiming that the contention is fixed or

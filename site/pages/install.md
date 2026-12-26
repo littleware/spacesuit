@@ -10,7 +10,7 @@ pageClass: ss-page
 
 # Install
 
-<p class="ss-lede">Spacesuit runs natively on macOS and Windows. Your project can run locally or on your own Kubernetes cluster. On a Mac, install it with Homebrew. On Windows, download it from the latest release.</p>
+<p class="ss-lede">Spacesuit runs natively on macOS and Windows. Your project can run locally or on your own Kubernetes cluster. Check the <a href="https://github.com/spacesuitdev/spacesuit/releases">release page</a> for a stable version before installing.</p>
 
 ## What you need
 
@@ -22,39 +22,39 @@ The [platform matrix](/docs/reference/platform-matrix.md) lists the host and run
 
 ## macOS
 
-Install it from the [Spacesuit tap](https://github.com/littleware/homebrew-spacesuit) with [Homebrew](https://brew.sh):
+Once the formula is available, install it from the [Spacesuit tap](https://github.com/spacesuitdev/homebrew-spacesuit) with [Homebrew](https://brew.sh):
 
 ```console
-brew install littleware/spacesuit/spacesuit
+brew install spacesuitdev/spacesuit/spacesuit
 spacesuit --version
 ```
 
 Homebrew picks the build for your Mac, Apple silicon or Intel, and installs the shell completions with it. It does not install a container runtime, so install and start OrbStack or Docker Desktop yourself.
 
-- **Update:** `brew upgrade littleware/spacesuit/spacesuit`
-- **Uninstall:** `brew uninstall littleware/spacesuit/spacesuit` removes the command and its completions. Your environments stay; run `spacesuit remove all` first to remove them too.
+- **Update:** `brew upgrade spacesuitdev/spacesuit/spacesuit`
+- **Uninstall:** `brew uninstall spacesuitdev/spacesuit/spacesuit` removes the command and its completions. Your environments stay; run `spacesuit remove all` first to remove them too.
 
-Every [release](https://github.com/littleware/spacesuit/releases/latest) also has a signed DMG for Apple silicon and one for Intel, if you would rather install without Homebrew. The [macOS guide](/docs/getting-started/macos.md) explains installing from one.
+Each [stable release](https://github.com/spacesuitdev/spacesuit/releases/latest) also has a signed DMG for Apple silicon and one for Intel, if you would rather install without Homebrew. The [macOS guide](/docs/getting-started/macos.md) explains installing from one.
 
 ## Windows
 
-1. Download `spacesuit-<version>-windows-x86_64.zip` and its `.sha256` file from the [latest release](https://github.com/littleware/spacesuit/releases/latest).
-2. Check the download against its `.sha256` file and the release signature. In the download folder, these two PowerShell lines print `True` when the checksum matches:
+1. Download `spacesuit-<version>-windows-x86_64.zip` and its `.sha256` file from the [latest stable release](https://github.com/spacesuitdev/spacesuit/releases/latest).
+2. Check the download against its `.sha256` file and the release signature. For example, run the following in PowerShell from the download folder. A matching checksum prints `True`.
 
    ```powershell
    $sum = (Get-Content .\spacesuit-*-windows-x86_64.zip.sha256).Split(' ')[0]
    (Get-FileHash .\spacesuit-*-windows-x86_64.zip).Hash -eq $sum
    ```
 
-3. Extract the ZIP and run setup in the extracted folder. It asks for no administrator rights and adds Spacesuit to your user `PATH`:
+3. Extract the ZIP. Open a terminal in the extracted folder and run the installer. It adds Spacesuit to your user `PATH` without administrator rights.
 
-   ```powershell
+   ```text
    .\spacesuit-setup.exe install
    ```
 
 4. Open a new terminal and check the installation:
 
-   ```powershell
+   ```text
    spacesuit --version
    ```
 

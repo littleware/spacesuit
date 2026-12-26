@@ -1,7 +1,7 @@
 # Intel Mac execution through Rosetta - 2026-11-01
 
 Owner-authorized WP-017 T009 follow-up to
-[Issue #224](https://github.com/littleware/spacesuit/issues/224).
+[Issue #224](https://github.com/spacesuitdev/spacesuit/issues/224).
 The source and Homebrew repositories remain private. Builds and checks run
 locally; no hosted workflow, registry publication, signing credential upload or
 visibility change is used. The accepted WP-026 Desktop/iPhone and runtime
@@ -38,7 +38,7 @@ full core run reproduced it even after a complete suite had passed. A
 deterministic regression proved that closing the operation's file descriptor
 left its advisory lock held while a duplicate descriptor remained alive.
 
-[PR #227](https://github.com/littleware/spacesuit/pull/227) adds a private lock
+[PR #227](https://github.com/spacesuitdev/spacesuit/pull/227) adds a private lock
 guard that explicitly unlocks when the owning operation exits, including early
 errors. Existing explicit unlock error handling and active-owner exclusion
 remain. There is no interface, acquisition-policy, dependency or runtime
@@ -107,7 +107,7 @@ The physical-precheck sequence exposed a second defect: after pouring a newly
 source-built private bottle, Homebrew loads its formula from the keg's `.brew`
 directory. The relative downloader import then looked for a helper inside the
 keg and prevented post-install registration. The helper belongs in the tap.
-[Tap PR #28](https://github.com/littleware/homebrew-spacesuit/pull/28) resolves it
+[Tap PR #28](https://github.com/spacesuitdev/homebrew-spacesuit/pull/28) resolves it
 through the existing tap path in both the served formula and renderer, without
 changing main's ARM64 version or bottle. A regression using Homebrew's real
 Formulary and a disposable keg failed before this correction and passed after
@@ -137,7 +137,7 @@ After removing the source installation and renewing the exact formula's trust,
 source and architecture, post-pour CLI/payload binding, valid and invalid
 configuration, completions and notices. The keg and command link were removed.
 
-The separate [Intel validation PR #27](https://github.com/littleware/homebrew-spacesuit/pull/27)
+The separate [Intel validation PR #27](https://github.com/spacesuitdev/homebrew-spacesuit/pull/27)
 stays draft, based on the independently mergeable tap repair. It does not
 replace main's current ARM64 bottle or claim a complete native release cohort.
 

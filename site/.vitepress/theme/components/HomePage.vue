@@ -92,7 +92,7 @@ function onDialogClick(event: MouseEvent) {
 }
 
 // Illustrative project files for the shopfront example.
-const dockerfile = `FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
+const dockerfile = `FROM ghcr.io/spacesuitdev/spacesuit@sha256:c6c329e95f3f5a0d765642dac2357b7902efaa9081d1cd6fdbeaa2ae4a2a069f
 
 USER root
 RUN apk add --no-cache nodejs-22 npm postgresql-17 chromium
@@ -179,7 +179,7 @@ function highlightYaml(text: string) {
                 Get started
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
               </a>
-              <a class="btn btn-ghost" href="https://github.com/littleware/spacesuit">View on GitHub</a>
+              <a class="btn btn-ghost" href="https://github.com/spacesuitdev/spacesuit">View on GitHub</a>
             </div>
             <dl class="stamp" aria-label="Project facts">
               <div><dt>License</dt><dd>Apache-2.0</dd></div>
@@ -674,7 +674,7 @@ capabilities.privilege.runtime.privileged <span class="t-d">requested=false effe
                 Get started
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
               </a>
-              <a class="btn btn-ghost" href="https://github.com/littleware/spacesuit">View on GitHub</a>
+              <a class="btn btn-ghost" href="https://github.com/spacesuitdev/spacesuit">View on GitHub</a>
             </div>
           </div>
         </div>

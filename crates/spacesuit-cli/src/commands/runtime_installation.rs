@@ -52,19 +52,19 @@ impl AddCommand {
             radio: self.radio,
             controller_image: image(
                 "SPACESUIT_RUNTIME_CONTROLLER_IMAGE",
-                "ghcr.io/littleware/spacesuit-runtime-controller:latest",
+                "ghcr.io/spacesuitdev/spacesuit-runtime-controller:latest",
             )?,
             engine_image: image(
                 "SPACESUIT_NETWORK_ENGINE_IMAGE",
-                "ghcr.io/littleware/spacesuit-network-engine:latest",
+                "ghcr.io/spacesuitdev/spacesuit-network-engine:latest",
             )?,
             hub_image: image(
                 "SPACESUIT_RADIO_HUB_IMAGE",
-                "ghcr.io/littleware/spacesuit-radio-hub:latest",
+                "ghcr.io/spacesuitdev/spacesuit-radio-hub:latest",
             )?,
             qualification_image: image(
                 "SPACESUIT_BASE_IMAGE",
-                "ghcr.io/littleware/spacesuit:latest",
+                "ghcr.io/spacesuitdev/spacesuit:latest",
             )?,
         };
         let store = OperationsStore::for_current_user()?;

@@ -5,7 +5,7 @@ import type MarkdownIt from 'markdown-it'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
-const GITHUB = 'https://github.com/littleware/spacesuit'
+const GITHUB = 'https://github.com/spacesuitdev/spacesuit'
 const SITE = 'https://spacesuit.dev'
 const HEADLINE = 'Equip your agents. Set the rules. Pick up anywhere.'
 const DESCRIPTION =

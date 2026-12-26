@@ -8,7 +8,7 @@ scans retain unresolved findings that continue to block release.
 
 - Product base: `1b609c4f2cbccb75aeeb7212dd4b46352f0422da`.
 - Product change: `87c0aa45082694e330a4d0d3a9e1c2cd0bd07de1`,
-  [PR 99](https://github.com/littleware/spacesuit/pull/99).
+  [PR 99](https://github.com/spacesuitdev/spacesuit/pull/99).
 - Squash merge: `ba44001c62c20d13a38b2686a0302ad80487b4f3`.
 - Three existing Dockerfiles changed, eight additions and two removals:
   available Debian 13 updates, removal of generated default SSH keys in the

@@ -53,7 +53,7 @@ FROM cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ec
 
 ARG TARGETARCH
 
-LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+LABEL org.opencontainers.image.source="https://github.com/spacesuitdev/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit development base"
 LABEL io.github.littleware.spacesuit.contract="1"
 

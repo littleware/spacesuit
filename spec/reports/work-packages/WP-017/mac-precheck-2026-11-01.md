@@ -1,10 +1,10 @@
 # Physical Mac release precheck - 2026-11-01
 
-WP-017 T009 execution for [Issue #224](https://github.com/littleware/spacesuit/issues/224).
+WP-017 T009 execution for [Issue #224](https://github.com/spacesuitdev/spacesuit/issues/224).
 Product source: `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`.
 Tap base: `5a7bff2a25ba79dceab274c6d8e08ef487c5ef1b`; corrected helper,
 template and tests: `e88d4a07ee63c7d2c548a7562d443332a82a350b`
-([tap PR #24](https://github.com/littleware/homebrew-spacesuit/pull/24), merged as
+([tap PR #24](https://github.com/spacesuitdev/homebrew-spacesuit/pull/24), merged as
 `51a51b288e4aaf57d61a2ccfdd38792d98dc6b09`).
 No production runtime behavior changed. A fresh repository, Apple credential
 upload and public publication remain future steps. The owner subsequently
@@ -151,7 +151,7 @@ upload occurred.
   `python3 -B release/stage.py --repository littleware/spacesuit --tag "$TAG" --revision "$SOURCE_REVISION" --assets "$ASSETS"`
   verifies uploaded metadata and actual downloaded bytes; checking retries
   upload nothing.
-- [Tap PR #25](https://github.com/littleware/homebrew-spacesuit/pull/25), merged as
+- [Tap PR #25](https://github.com/spacesuitdev/homebrew-spacesuit/pull/25), merged as
   `427e7b2ebf934010d735ab7cab4ab0fcc251d757`, adds private release rendering and
   a small Homebrew downloader that resolves an exact tag/filename to the
   authenticated asset API. Repository read access is sufficient. Two renderer
@@ -172,7 +172,7 @@ upload occurred.
   product/source/architecture, installed CLI/payload binding, valid and invalid
   configuration, completions and all notices. The keg and CLI link were removed,
   and every baseline Homebrew formula/version was preserved.
-- [Tap PR #26](https://github.com/littleware/homebrew-spacesuit/pull/26) merges the
+- [Tap PR #26](https://github.com/spacesuitdev/homebrew-spacesuit/pull/26) merges the
   verified formula and installation instructions as
   `ebf7385f3024ff8310ffc3afcb8a5348e38239aa`. The served version is
   `0.1.0-pre.0b74dbc78e78`, below the eventual stable release. This proves private

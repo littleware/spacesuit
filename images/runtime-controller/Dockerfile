@@ -72,7 +72,7 @@ COPY --from=build /notices/spacesuit/ /usr/share/licenses/spacesuit/
 RUN setcap cap_net_admin,cap_sys_admin+ep /usr/local/bin/spacesuit-runtime-controller \
     && setcap cap_net_admin+ep /usr/bin/nft
 USER 1000:1000
-LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+LABEL org.opencontainers.image.source="https://github.com/spacesuitdev/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit Namespace Network Engine"
 ENTRYPOINT ["/usr/local/bin/spacesuit-runtime-controller"]
 CMD ["network-engine", "serve"]
@@ -84,7 +84,7 @@ USER 0:0
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /notices/ /usr/share/licenses/
 
-LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+LABEL org.opencontainers.image.source="https://github.com/spacesuitdev/spacesuit"
 
 FROM runtime-base AS codex-image-builder
 COPY --from=build /build-output/spacesuit-codex-image-builder /usr/local/bin/spacesuit-codex-image-builder

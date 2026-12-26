@@ -17,19 +17,19 @@ structured inspection mismatch.
 
 The implementation is squash-merged as
 `8320d9a95400b950f97ab27e588446753a81c6f8` through
-[PR 18](https://github.com/littleware/spacesuit/pull/18).
+[PR 18](https://github.com/spacesuitdev/spacesuit/pull/18).
 The bounded G6 private-engine network-origin correction is squash-merged as
 `d415ee7f2bfa32df8d34a64cab490dff333380ca` through
-[PR 20](https://github.com/littleware/spacesuit/pull/20).
+[PR 20](https://github.com/spacesuitdev/spacesuit/pull/20).
 The ordinary CLI integration correction is squash-merged as
 `67359f3069b5c9faa5c6de9411bfe56f6c759967` through
-[PR 48](https://github.com/littleware/spacesuit/pull/48).
+[PR 48](https://github.com/spacesuitdev/spacesuit/pull/48).
 
 The final bounded correction applies the declared private-engine CPU, memory,
 process, and container writable-layer limits through that same production CLI
 path. It adds no process, service, store, dependency, or standalone runner. It
 is squash-merged as `053cc7107a1ec159e9ef6a5c6188c34fdb058842`
-through [PR 50](https://github.com/littleware/spacesuit/pull/50).
+through [PR 50](https://github.com/spacesuitdev/spacesuit/pull/50).
 
 The 2026-08-25 ordered replay found that those provider capabilities were not
 connected to the ordinary `spacesuit launch` and `spacesuit remove` commands.

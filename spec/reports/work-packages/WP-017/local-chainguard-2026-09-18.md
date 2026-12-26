@@ -2,7 +2,7 @@
 
 Status: partial; no G9 or final release verdict. Native Windows checks used
 merged source `48b25e095dde47927d35f8658810b09484747734` after
-[PR 101](https://github.com/littleware/spacesuit/pull/101). The owner directed
+[PR 101](https://github.com/spacesuitdev/spacesuit/pull/101). The owner directed
 continued use of local images and deferred registry-download and public
 distribution checks pending open-source registration. No registry login or
 visibility change is required for this local work.

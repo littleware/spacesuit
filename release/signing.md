@@ -37,7 +37,7 @@ event alone can leave a workflow waiting for manual approval.
 
 ### Tap access
 
-1. Install a dedicated GitHub App on **littleware/homebrew-spacesuit only**.
+1. Install a dedicated GitHub App on **spacesuitdev/homebrew-spacesuit only**.
    Grant Actions read/write and Contents read. In the source repository's
    `release-publication` environment set two secrets, `TAP_APP_CLIENT_ID`
    for the App client ID and `TAP_APP_PRIVATE_KEY` for the PEM private key.

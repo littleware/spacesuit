@@ -4,7 +4,7 @@ Result: complete after the bounded primary-runtime limit correction
 
 The reopened remote-workspace slice is squash-merged as
 `667f5d28efd4cb914d1e265c46d2e1411c6caa63` through
-[PR 44](https://github.com/littleware/spacesuit/pull/44). It retains the earlier
+[PR 44](https://github.com/spacesuitdev/spacesuit/pull/44). It retains the earlier
 local-only lifecycle and adds the missing real configured-remote path.
 
 The 2026-08-25 ordered product replay found that the compiled primary-runtime
@@ -12,14 +12,14 @@ CPU, memory, process, and container-storage limits were not passed to Docker.
 WP-005 owns that foundational primary-container realization; its earlier
 workspace result remains valid. The correction is squash-merged as
 `bb224608d246f7cae1e54568f28d0ebfb74dd200` through
-[PR 49](https://github.com/littleware/spacesuit/pull/49).
+[PR 49](https://github.com/spacesuitdev/spacesuit/pull/49).
 
 The WP-015/WP-020 self-host replay then exposed that replaceable-compute
 recovery still compared the durable checkout to its original commit and clean
 tree. That contradicted the accepted durability contract once the developer
 advanced `main` and an injected project file existed. The bounded correction
 is squash-merged as `d9a41dd` through
-[PR 53](https://github.com/littleware/spacesuit/pull/53).
+[PR 53](https://github.com/spacesuitdev/spacesuit/pull/53).
 
 ## Implemented
 

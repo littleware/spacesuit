@@ -144,7 +144,7 @@ worktree; branch integration remains pending
 
 The reopened WP-016 correction is squash-merged as
 `5e39275a2242592f9dd046bbb95e9ef26f614bf2` through
-[PR 47](https://github.com/littleware/spacesuit/pull/47).
+[PR 47](https://github.com/spacesuitdev/spacesuit/pull/47).
 
 ## Corrected usable-project operations
 

@@ -20,9 +20,9 @@ const columns = [
   {
     title: 'Project',
     links: [
-      { text: 'GitHub', href: 'https://github.com/littleware/spacesuit' },
+      { text: 'GitHub', href: 'https://github.com/spacesuitdev/spacesuit' },
       { text: 'News', href: '/news/' },
-      { text: 'License', href: 'https://github.com/littleware/spacesuit/blob/main/LICENSE' },
+      { text: 'License', href: 'https://github.com/spacesuitdev/spacesuit/blob/main/LICENSE' },
     ],
   },
   {

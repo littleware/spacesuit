@@ -169,7 +169,7 @@ Validation:
   files were moved to the Windows Recycle Bin after scope, file-type, and
   key-pair checks. Their original paths are absent. The earlier auth-noop
   fixture/key paths were already absent before this test.
-- PR https://github.com/littleware/spacesuit/pull/82 was squash-merged as
+- PR https://github.com/spacesuitdev/spacesuit/pull/82 was squash-merged as
   `5f617524ec3a1144aece9bc2c5a40345e1b59784`. The merged tree exactly matches
   packaged source `d6333a3ccc539c0f689ce5a3b98b697a7621ad07`.
 - Installed the verified payload as the repository-root `spacesuit.exe` using
@@ -244,7 +244,7 @@ Validation and live outcomes:
   environment's 0.153.2 app-server and completed one small synthetic model
   request without tools or file edits. `/quit` exited successfully. The
   pre-existing upstream bundled-bubblewrap notice is outside this correction.
-- PR https://github.com/littleware/spacesuit/pull/84 was squash-merged as
+- PR https://github.com/spacesuitdev/spacesuit/pull/84 was squash-merged as
   `88ae9678d6ac8c46912d451ffcf74b2b7d5cde55`. Its tree equals packaged source.
   The verified payload was atomically installed as repository-root
   `spacesuit.exe`; command resolution and version report that payload. The

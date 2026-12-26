@@ -4,7 +4,7 @@ Status: partial, release blocked. No G9 verdict or final publication is claimed.
 
 ## Candidate workflow correction
 
-[Product PR 98](https://github.com/littleware/spacesuit/pull/98) changed only
+[Product PR 98](https://github.com/spacesuitdev/spacesuit/pull/98) changed only
 `.github/workflows/release-candidate.yml` and the release-evidence guide. It
 was squash-merged as `e580bf1725432269f079ec3d80317b373f85f291` after validation.
 Validated workflow revision: `70d4b69c1a160400f74f07f440f3e4ec16671e87`, on

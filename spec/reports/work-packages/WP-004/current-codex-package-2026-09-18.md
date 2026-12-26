@@ -11,7 +11,7 @@ verdict.
 - Product change: `0b490bab65d69875b44b954a55dee249f41468cd`, only
   `images/base/Dockerfile`, 55 additions and
   two removals. No new first-party executable, service, store, or dependency.
-- Merged through [product PR 97](https://github.com/littleware/spacesuit/pull/97),
+- Merged through [product PR 97](https://github.com/spacesuitdev/spacesuit/pull/97),
   squash `1b609c4f2cbccb75aeeb7212dd4b46352f0422da`; branch commit signature
   verified by GitHub. Existing PR and squash-only rules were respected.
 - Latest private specification main at validation start:

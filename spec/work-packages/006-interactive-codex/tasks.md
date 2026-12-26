@@ -175,7 +175,7 @@ Completed 2026-09-09 through PR 83. Native startup, one diagnostic model
   - exact ownership checks remain enforced and unrelated uncertain operations remain unresolved.
 
 The dropped-capability process guard and ordinary busy-result handling are
-verified in [PR 143](https://github.com/littleware/spacesuit/pull/143). The
+verified in [PR 143](https://github.com/spacesuitdev/spacesuit/pull/143). The
 [live-process updater result](../../reports/work-packages/WP-006/result.md#live-process-updater-protection-2026-09-24)
 records initial/late deferral, stopped retry, retained-container update to
 0.157.0, a successful shell-tool result and exact cleanup. Final review

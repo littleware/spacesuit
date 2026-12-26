@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   draft:
-    if: github.repository == 'littleware/spacesuit' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: github.repository == 'spacesuitdev/spacesuit' && github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -66,7 +66,7 @@ jobs:
     needs: draft
     environment:
       name: release-publication
-      url: https://github.com/littleware/spacesuit/releases
+      url: https://github.com/spacesuitdev/spacesuit/releases
     runs-on: ubuntu-24.04
     timeout-minutes: 135
     permissions:
@@ -92,7 +92,7 @@ jobs:
         with:
           client-id: ${{ secrets.TAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
-          owner: littleware
+          owner: spacesuitdev
           repositories: homebrew-spacesuit
           permission-actions: write
           permission-contents: read
@@ -108,7 +108,7 @@ jobs:
         with:
           client-id: ${{ secrets.TAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
-          owner: littleware
+          owner: spacesuitdev
           repositories: homebrew-spacesuit
           permission-actions: read
           permission-contents: read

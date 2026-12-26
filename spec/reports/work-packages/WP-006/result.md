@@ -4,9 +4,9 @@ Result: complete
 
 WP-006 delivered the bounded production Codex transport in
 `6f9aaeeb0bbf14a057139e4b93662f6798c27de0` through
-[PR 11](https://github.com/littleware/spacesuit/pull/11), then closed the reopened
+[PR 11](https://github.com/spacesuitdev/spacesuit/pull/11), then closed the reopened
 VS Code Dev Containers gap in `0906dfc045c6d9fed4b92a0534a74ac70fa0b085`
-through [PR 45](https://github.com/littleware/spacesuit/pull/45).
+through [PR 45](https://github.com/spacesuitdev/spacesuit/pull/45).
 
 ## Implemented
 
@@ -112,7 +112,7 @@ retained evidence artifact.
 
 The correction was squash-merged as
 `3aeefaf027c1e727f9589bbee091ed1f18fae450` through
-[PR 55](https://github.com/littleware/spacesuit/pull/55).
+[PR 55](https://github.com/spacesuitdev/spacesuit/pull/55).
 
 ## 2026-09-09 native connection correction
 
@@ -170,7 +170,7 @@ Validation:
   the passing reconnect verdict uses the real saved diagnostic thread.
 
 The correction was squash-merged through
-[PR 83](https://github.com/littleware/spacesuit/pull/83) as
+[PR 83](https://github.com/spacesuitdev/spacesuit/pull/83) as
 `370955eaf2c6c6d9f468443c2d50677c6fe9e867`. Its tree matches the verified
 package source. The native executable was installed with SHA-256
 `cfdc37da774f7702d0b017f8062cade3cec80d578eec2cf16062fda71d9fb4df`; the
@@ -350,7 +350,7 @@ Ownership checks and the accepted container security policy are unchanged.
 
 Implementation: `71e4199119b73a8d4ebaadefa8139b0591130afc`, based on merged
 `3aac7abbdd18e3041fc28df26cb57cf1e06ee94b`, reviewed in
-[PR 143](https://github.com/littleware/spacesuit/pull/143). One existing provider
+[PR 143](https://github.com/spacesuitdev/spacesuit/pull/143). One existing provider
 Rust file and its adjacent tests change; no new dependency, service, store or
 public interface is introduced.
 

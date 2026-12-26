@@ -4,7 +4,7 @@ Result: current product correction implemented; full-workspace replay passed
 
 The implementation remains the previously squash-merged
 `21b319bece3e4d697dc62fadf2b354fda7d6ece9` from
-[PR 16](https://github.com/littleware/spacesuit/pull/16). The replay used current
+[PR 16](https://github.com/spacesuitdev/spacesuit/pull/16). The replay used current
 `main` at `5e39275a2242592f9dd046bbb95e9ef26f614bf2` after the corrected usable-
 project configuration, projections, authentication, and operations packages.
 

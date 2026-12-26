@@ -159,13 +159,13 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   and [conflicting-selection rejection before checkout/build]([historical workflow run]).
   The first run passed Rust checks and archive verification but failed exact
   PATH restoration. WP-015 repaired that installer defect in
-  [PR 154](https://github.com/littleware/spacesuit/pull/154). The conflicting
+  [PR 154](https://github.com/spacesuitdev/spacesuit/pull/154). The conflicting
   selection was rejected before checkout, with all build jobs skipped.
   [Repaired run 36211199404]([historical workflow run])
   passed on `95188c9ce30256db451846941431350c96766f27`: 1,029 Rust tests,
   archive verification, fresh/repeated install, CLI identity, uninstall and
   exact PATH restoration. It uploaded the explicitly unsigned ZIP.
-  [PR 155](https://github.com/littleware/spacesuit/pull/155) records its digests and
+  [PR 155](https://github.com/spacesuitdev/spacesuit/pull/155) records its digests and
   committed-source validation receipt; these checks do not qualify a release.
 
 ### T008 - Complete release dependency inventories and notices
@@ -202,7 +202,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   1. Prepare the manual publication workflow and its preflight against one frozen version/source. The owner deferred signing on September 25 until public release: continue internal unsigned checks and provider-independent preparation without a provider decision or account setup. Before public distribution, record the owner's signing-provider choice and complete that integration and credential setup.
   2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
   3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
-  4. Populate the owner-selected `littleware/homebrew-spacesuit` tap through pull requests and squash merges with a source-built formula and standard Homebrew bottle workflows. Verify fresh/repeated installation, CLI identity, actual configuration validation, notices, completions and removal on Apple Silicon and Intel hosted runners. Manually publish the successful reviewed PR's bottles and verify their actual downloads and installation. Preserve source-build support and independent repository history; keep existing repository visibility unchanged.
+  4. Populate the owner-selected `spacesuitdev/homebrew-spacesuit` tap through pull requests and squash merges with a source-built formula and standard Homebrew bottle workflows. Verify fresh/repeated installation, CLI identity, actual configuration validation, notices, completions and removal on Apple Silicon and Intel hosted runners. Manually publish the successful reviewed PR's bottles and verify their actual downloads and installation. Preserve source-build support and independent repository history; keep existing repository visibility unchanged.
      The September 26 direction supersedes the DMG formula delivery below;
      that earlier implementation and its results remain historical evidence.
      Prepare the formula and metadata checks in `release/homebrew/`; use the
@@ -220,10 +220,10 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.
 - Current preparation evidence: the unsigned Windows candidate and actual
   install/reinstall/uninstall checks pass in [run 36211199404]([historical workflow run])
-  ([PR 155](https://github.com/littleware/spacesuit/pull/155)). Both hosted Mac
+  ([PR 155](https://github.com/spacesuitdev/spacesuit/pull/155)). Both hosted Mac
   architectures pass native DMG and Homebrew install/reinstall/test/uninstall
   checks in [run 36212537892]([historical workflow run])
-  ([PR 156](https://github.com/littleware/spacesuit/pull/156)). These are unsigned,
+  ([PR 156](https://github.com/spacesuitdev/spacesuit/pull/156)). These are unsigned,
   nonpublishing results. The final publisher remains open; the signing deferral
   does not mark T009 complete.
 - Private delivery evidence: [run 36215957394]([historical workflow run])
@@ -234,7 +234,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   manifests are published in the private, non-latest
   test prerelease (`homebrew-test-5341907bde77`).
   Both downloaded release DMGs match their recorded SHA-256 values.
-  [Tap PR 5](https://github.com/littleware/homebrew-spacesuit/pull/5) merged the actual
+  [Tap PR 5](https://github.com/spacesuitdev/homebrew-spacesuit/pull/5) merged the actual
   formula at `afd04f37f05f43b85291365f07f65a974f22fb4b`; its bytes match the
   reviewed formula. Empty-cache installation through that actual private tap
   remains unproven on both hosted architectures until the runner has the

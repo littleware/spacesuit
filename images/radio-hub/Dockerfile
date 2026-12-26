@@ -39,7 +39,7 @@ COPY --from=build /notices/ /usr/share/licenses/
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
 RUN chmod 0755 /usr/share/licenses/os && install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
-LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+LABEL org.opencontainers.image.source="https://github.com/spacesuitdev/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit Radio Hub"
 
 USER 10001:10001

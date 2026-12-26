@@ -309,7 +309,7 @@ runtime behavior are unchanged; generated license text is not tracked.
   `27852f5e9e8fabe3a76873d10eba0bf41b448c0e` against merged base
   `faffdbdcbadabbe864bf7a5d46aee6f3630b1aaa`, exit 0 in 394,770 ms.
   The final committed-source receipt belongs to
-  [PR 144](https://github.com/littleware/spacesuit/pull/144).
+  [PR 144](https://github.com/spacesuitdev/spacesuit/pull/144).
 
 H remains open for image OS/upstream-binary notice and source review. The
 local development base, Hub and Controller contain 124, 26 and 7 OS package

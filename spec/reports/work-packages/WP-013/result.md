@@ -3,7 +3,7 @@
 Result: implementation complete; G8 contribution recorded; no owner verdict inferred
 
 WP-013 is squash-merged as `13fdc14` through
-[PR 22](https://github.com/littleware/spacesuit/pull/22).
+[PR 22](https://github.com/spacesuitdev/spacesuit/pull/22).
 
 The focused native Windows 10 x64 (10.0.19045) Docker Desktop test ran two independently
 owned environments with separate containers, workspace volumes, networks,
@@ -46,7 +46,7 @@ follow-up adds no runtime subsystem and does not change the already-passing
 two-environment Docker behavior.
 
 The correction is squash-merged as `3b827e5` through
-[PR 26](https://github.com/littleware/spacesuit/pull/26). Local Windows format,
+[PR 26](https://github.com/spacesuitdev/spacesuit/pull/26). Local Windows format,
 strict Clippy, and all-feature workspace tests passed (301 tests; nine explicit
 live-provider tests ignored). GitHub Actions run
 [32726114003]([historical workflow run])
@@ -67,7 +67,7 @@ Formatting, full workspace Clippy with warnings denied, 362 ordinary workspace
 tests, and focused specification tooling schema, trace, coverage, and interface checks
 passed. The two-line correction was squash-merged as
 `f289784e20e69123157eac68706da02d734e1783` through
-[PR 56](https://github.com/littleware/spacesuit/pull/56).
+[PR 56](https://github.com/spacesuitdev/spacesuit/pull/56).
 
 ## 2026-08-29 scope-aligned replay
 

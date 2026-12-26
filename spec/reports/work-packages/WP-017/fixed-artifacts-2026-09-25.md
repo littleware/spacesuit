@@ -3,7 +3,7 @@
 WP-017 checkpoints I/J, consuming WP-014/015 packaging and WP-016 SSH
 preparation. The fixed native source is merged
 `935a78753ba3439d23568f4fa6305d6b3ddf3b75` from
-[PR 149](https://github.com/littleware/spacesuit/pull/149). Its tree equals the
+[PR 149](https://github.com/spacesuitdev/spacesuit/pull/149). Its tree equals the
 tested PR tree. The existing [WP-016 result](../WP-016/ssh-preparation-2026-09-25.md)
 records the Windows Rust checks and SSH behavior. This report adds artifact
 checks and installation evidence; it does not change product code or accept G9.

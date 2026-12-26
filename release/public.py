@@ -262,7 +262,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("repository", "revision", "checksums-sha256"):
         parser.add_argument("--" + argument, required=True)
-    parser.add_argument("--tap-repository", default="littleware/homebrew-spacesuit")
+    parser.add_argument("--tap-repository", default=publish.TAP)
     parser.add_argument("--tap-head", default="")
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--candidate-run", type=int, required=True)

@@ -5,8 +5,8 @@ Status: complete after the 2026-08-24 usable-project correction.
 ## Product slice
 
 - Squash commit `55b8e02f267318cfc4ead61375955d5914f542a3` on `main`
-  from [PR 43](https://github.com/littleware/spacesuit/pull/43), closing
-  [issue 42](https://github.com/littleware/spacesuit/issues/42); corrective branch
+  from [PR 43](https://github.com/spacesuitdev/spacesuit/pull/43), closing
+  [issue 42](https://github.com/spacesuitdev/spacesuit/issues/42); corrective branch
   commit `ba04ac0a34a058a38f44091e3abbeb31f7d7edf8`.
 - A custom-build configuration now binds its selected source identity and
   context to the exact typed image-build plan.

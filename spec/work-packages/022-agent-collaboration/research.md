@@ -4,7 +4,7 @@
 
 The 2026-10-04 implementation request selects a private companion channel per
 project, one discovery lobby and separate peer discussion threads. Slack Lists
-are deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
+are deferred to [issue #173](https://github.com/spacesuitdev/spacesuit/issues/173).
 The selected notification is stock app-server `turn/start` with empty input and
 toolOutput. Before contract closure, exercise idle/active/approval-waiting input
 and authoritative archive/delete events in a disposable local fixture.

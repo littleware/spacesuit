@@ -8,7 +8,7 @@ complete configured project projection boundary while retaining the earlier
 authentication work merged through PR 13 and its macOS fixture correction in
 PR 14. The completed correction is squash-merged as
 `44a694da4511191ceab2d7fa97d77546185675db` through
-[PR 46](https://github.com/littleware/spacesuit/pull/46).
+[PR 46](https://github.com/spacesuitdev/spacesuit/pull/46).
 
 ## Implemented
 

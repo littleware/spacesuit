@@ -87,10 +87,11 @@ class Preparation(unittest.TestCase):
         self.assertIn("while your computer is off", platforms)
         for item in ("macOS on Apple Silicon", "macOS on Intel", "Windows 10 x64", "OrbStack", "Docker Desktop",
                      "spacesuit-2.3.4-macos-arm64.dmg", "spacesuit-2.3.4-macos-x86_64.dmg",
-                     "spacesuit-2.3.4-windows-x86_64.zip", "brew tap littleware/spacesuit",
-                     "brew install littleware/spacesuit/spacesuit", "./spacesuit-setup install",
-                     "Application Support/Spacesuit/bin", ".\\spacesuit-setup.exe install", "updated user `PATH`",
-                     "spacesuit doctor inspect\nspacesuit init\nspacesuit policy", "spacesuit launch --connect",
+                     "spacesuit-2.3.4-windows-x86_64.zip", "brew tap spacesuitdev/spacesuit",
+                     "brew install spacesuitdev/spacesuit/spacesuit", "./spacesuit-setup install",
+                     "Application Support/Spacesuit/bin", "Open a terminal in the extracted folder",
+                     ".\\spacesuit-setup.exe install", "updated user `PATH`",
+                     "```sh\nspacesuit init\nspacesuit policy\n```", "spacesuit launch --connect",
                      "host container engine", ".devcontainer/spacesuit.yaml"):
             self.assertIn(item, edited)
         for guide in ("macos", "windows", "first-project"):
