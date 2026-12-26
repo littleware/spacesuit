@@ -58,12 +58,21 @@ class ReleaseSecrets(unittest.TestCase):
                 self.assert_secret(step["env"], name)
 
     def test_tap_dispatch_and_verification(self):
-        job = jobs("public-release.yml")["publish"]
+        release = jobs("public-release.yml")
+        self.assertEqual(
+            release["draft"]["if"],
+            "github.repository == 'spacesuitdev/spacesuit' && github.ref == 'refs/heads/main' "
+            "&& !github.event.repository.private",
+        )
+        job = release["publish"]
         self.assertEqual(job["environment"]["name"], "release-publication")
         tokens = [s["with"] for s in job["steps"]
                   if s.get("uses", "").startswith("actions/create-github-app-token@")]
         self.assertEqual([t["permission-actions"] for t in tokens], ["write", "read"])
         for token in tokens:
+            self.assertEqual(token["owner"], "spacesuitdev")
+            self.assertEqual(token["repositories"], "homebrew-spacesuit")
+            self.assertEqual(token["permission-contents"], "read")
             self.assert_secret(token, "client-id", "TAP_APP_CLIENT_ID")
             self.assert_secret(token, "private-key", "TAP_APP_PRIVATE_KEY")
 

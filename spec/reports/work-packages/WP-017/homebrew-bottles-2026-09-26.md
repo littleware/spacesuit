@@ -10,7 +10,7 @@ remain private; the existing tap repository is unchanged.
 - Product/source: `0.1.0` at
   `5341907bde774c7f5f91b0763d4e916653b531e3`, immutable existing tag
   `homebrew-test-5341907bde77`; formula version `0.1.0-pre.5341907bde77`.
-- [Setup PR 1](https://github.com/littleware/homebrew-spacesuit/pull/1) merged as
+- [Setup PR 1](https://github.com/spacesuitdev/homebrew-spacesuit/pull/1) merged as
   GitHub-verified commit `1f1f9dbb47ea6eb70e27b769ed3e71919c80ca4f`.
   Both native setup checks passed in
   run 36253911981.
@@ -40,7 +40,7 @@ its merge job was skipped and the default branch remained unchanged:
 ## Formula qualification
 
 Source qualification run 36259012402
-passed on Apple Silicon and Intel for [formula PR 2](https://github.com/littleware/homebrew-spacesuit/pull/2)
+passed on Apple Silicon and Intel for [formula PR 2](https://github.com/spacesuitdev/homebrew-spacesuit/pull/2)
 head `2108de52919b9d9caa15fa71995664cb3dbeb25e`. Both jobs built the locked
 Spacesuit source, passed strict Homebrew audit, checked actual CLI identity and
 valid/invalid configuration behavior, installed completions and notices, created
@@ -56,7 +56,7 @@ then passed actual private-registry download, forced bottle installation,
 `poured_from_bottle` receipt verification, functional formula tests, reinstall,
 repeat tests and uninstall on both architectures using empty bottle caches.
 
-The publisher squash-merged [PR 10](https://github.com/littleware/homebrew-spacesuit/pull/10)
+The publisher squash-merged [PR 10](https://github.com/spacesuitdev/homebrew-spacesuit/pull/10)
 only after those checks. The tested metadata head was
 `cd7c412041b284b30879f35a5b9bb94d3e03944f`; merged main is GitHub-verified commit
 `73b1216a9167b027d802423f5803da0849a83f0a`. The formula is now on main with these

@@ -72,7 +72,7 @@ those bytes.
    checksum and image digests. Keep both main branches unchanged while
    review is pending. Reject the deployment to stop.
 3. One approval creates the tag and exposes a non-latest prerelease for
-   the [tap workflow](https://github.com/littleware/homebrew-spacesuit/blob/main/MAINTAINING.md).
+   the [tap workflow](https://github.com/spacesuitdev/homebrew-spacesuit/blob/main/MAINTAINING.md).
    It builds, attests and uploads both native Homebrew bottles, verifies
    anonymous installation and merges the tested metadata. The source checks
    the exact formula, downloads and images again, promotes the image aliases,
@@ -230,7 +230,7 @@ With GitHub CLI authentication already configured, verify an existing release
 against a flat directory containing its complete intended asset set:
 
 ```sh
-python3 -B release/stage.py --repository littleware/spacesuit --tag "$TAG" \
+python3 -B release/stage.py --repository spacesuitdev/spacesuit --tag "$TAG" \
   --revision "$SOURCE_REVISION" --assets "$ASSET_DIRECTORY"
 ```
 
@@ -294,7 +294,7 @@ temporary staging draft and its tag. Do not modify these assets during a run.
 
 Configure `HOMEBREW_TAP_TOKEN` in the Spacesuit repository's Actions secrets:
 fine-grained **Contents: Read-only** and **Actions: Read and write** on
-`littleware/homebrew-spacesuit`. It reads the private tap's formula/checks and can
+`spacesuitdev/homebrew-spacesuit`. It reads the private tap's formula/checks and can
 start that tap's existing publisher. The source workflow's own `GITHUB_TOKEN`
 handles Spacesuit releases and its private GHCR packages. Existing image
 packages must be private, belong to the selected account and exact component
@@ -327,7 +327,7 @@ Equivalent local command (requires Python 3.11+, GitHub CLI and Docker with its
 containerd image store, Buildx and private GHCR authentication):
 
 ```sh
-python3 -B release/publish.py --repository littleware/spacesuit \
+python3 -B release/publish.py --repository spacesuitdev/spacesuit \
   --staging-tag "$STAGING_TAG" --tag "$RELEASE_TAG" --revision "$SOURCE_REVISION" \
   --checksums-sha256 "$CHECKSUMS_SHA256" --tap-run "$TAP_RUN" --tap-head "$TAP_HEAD"
 # Add --execute only for deliberate private publication.

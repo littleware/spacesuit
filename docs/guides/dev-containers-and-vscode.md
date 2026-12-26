@@ -70,7 +70,7 @@ Reopen invokes ordinary launch validation even when the server is already presen
 ## Where project configuration lives
 
 `.devcontainer/spacesuit.compose.yaml` selects the project-agnostic
-`ghcr.io/littleware/spacesuit:latest` base and the optional project Dockerfile.
+`ghcr.io/spacesuitdev/spacesuit:latest` base and the optional project Dockerfile.
 That base owns Codex and generic utilities; the Dockerfile owns every language,
 compiler, Docker/Kubernetes client, and project tool. A built project image has
 one stable project-derived name shared by the default and all named sessions.

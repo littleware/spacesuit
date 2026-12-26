@@ -1,11 +1,11 @@
 ---
 name: spacesuit-release
-description: Preview, start, monitor or resume a Spacesuit release across littleware/spacesuit and its Homebrew tap. Use for version selection, first-release introductions and installation guides, subsequent release notes or delivery through one human publication review.
+description: Preview, start, monitor or resume a Spacesuit release across spacesuitdev/spacesuit and its Homebrew tap. Use for version selection, first-release introductions and installation guides, subsequent release notes or delivery through one human publication review.
 ---
 
 # Release Spacesuit
 
-Use `release/drive.py` from `littleware/spacesuit` with Python 3.11+, Git
+Use `release/drive.py` from `spacesuitdev/spacesuit` with Python 3.11+, Git
 and an authenticated GitHub CLI. If `python3` is older, use a compatible
 interpreter such as `python3.13` below. Resolve the skill directory through any
 symlink and locate the source checkout. Verify the remote before using it.
@@ -27,7 +27,7 @@ for setup or recovery. Use the source controller for both repositories.
   and expose temporary candidate images. Check authorization immediately
   before starting. Never change visibility, enable Actions, approve a
   deployment or bypass a protection. Only the owner approves publication.
-- Check `gh run list -R littleware/spacesuit -w public-release.yml -b main`
+- Check `gh run list -R spacesuitdev/spacesuit -w public-release.yml -b main`
   before a live start. If a run is active, follow that run. If the request
   is to recover a failed release, use the recovery path below.
 

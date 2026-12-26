@@ -122,7 +122,7 @@ Spacesuit never resets acknowledged files or session history to apply settings.
 `container` is optional. The `image` entry in
 `.devcontainer/spacesuit.compose.yaml` is the sole image selection for both
 Spacesuit and VS Code. Its normal fallback is the project-agnostic
-`ghcr.io/littleware/spacesuit:latest` base, which contains Codex and generic
+`ghcr.io/spacesuitdev/spacesuit:latest` base, which contains Codex and generic
 utilities but no language, compiler, Docker/Kubernetes client, or project
 toolchain. Ordinary launch inspects the local base, pulls it only when absent,
 resolves its immutable ID, and never builds. Set optional

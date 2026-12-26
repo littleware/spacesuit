@@ -9,17 +9,17 @@ G8R remains unaccepted; do not duplicate WP-021 qualification as separate work.
 Result: production first cut merged; G8R is not asserted
 
 WP-020's production first cut is squash-merged as `0c02b73` through
-[PR 25](https://github.com/littleware/spacesuit/pull/25). Its conversational
+[PR 25](https://github.com/spacesuitdev/spacesuit/pull/25). Its conversational
 Slack-control increment is squash-merged as `4546550` through
-[PR 30](https://github.com/littleware/spacesuit/pull/30). Its bounded provider-
+[PR 30](https://github.com/spacesuitdev/spacesuit/pull/30). Its bounded provider-
 retry correction is squash-merged as `5366b89` through
-[PR 33](https://github.com/littleware/spacesuit/pull/33). Its initial-connection
+[PR 33](https://github.com/spacesuitdev/spacesuit/pull/33). Its initial-connection
 recovery and provider-health correction is squash-merged as `9b33756` through
-[PR 34](https://github.com/littleware/spacesuit/pull/34). Its configuration-owned
+[PR 34](https://github.com/spacesuitdev/spacesuit/pull/34). Its configuration-owned
 credential-resolution correction is squash-merged as `3d251c8` through
-[PR 35](https://github.com/littleware/spacesuit/pull/35). Its accepted-plan
+[PR 35](https://github.com/spacesuitdev/spacesuit/pull/35). Its accepted-plan
 service-recovery correction is squash-merged as `effe32f` through
-[PR 54](https://github.com/littleware/spacesuit/pull/54).
+[PR 54](https://github.com/spacesuitdev/spacesuit/pull/54).
 
 ## Proven now
 

@@ -3,10 +3,10 @@
 Result: passed
 
 Merged as `7d6f4fb` through
-[PR 24](https://github.com/littleware/spacesuit/pull/24).
+[PR 24](https://github.com/spacesuitdev/spacesuit/pull/24).
 The accepted testcase's missing pointer to the existing focused Rust driver
 test was corrected without runtime changes in `3b11c65` through
-[PR 27](https://github.com/littleware/spacesuit/pull/27).
+[PR 27](https://github.com/spacesuitdev/spacesuit/pull/27).
 
 WP-019 proved the bounded direct-control architecture on native Windows x64
 (Windows 10 Pro 22H2 build `19045.6456`) with Docker Desktop's Linux engine. It

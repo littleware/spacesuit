@@ -92,7 +92,7 @@ def merge(plan, changes, check):
     # Dispatch checks directly. Bot-created pull_request events can require manual approval.
     check(branch, head)
     unchanged()
-    pulls = publish.api(root + "/pulls?state=open&base=main&head=littleware:" + branch)
+    pulls = publish.api(root + f"/pulls?state=open&base=main&head={SOURCE.split('/')[0]}:{branch}")
     if not pulls:
         pulls = [publish.api(root + "/pulls", method="POST", body={
             "head": branch, "base": "main", "title": title,

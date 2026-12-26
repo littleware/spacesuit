@@ -55,7 +55,7 @@ const COMPOSE_TEMPLATE: &str = r#"services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/spacesuitdev/spacesuit:latest}
     container_name: ${SPACESUIT_CONTAINER_NAME:?run spacesuit launch first}
     restart: "no"
     network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
@@ -68,7 +68,7 @@ const DOCKERFILE_TEMPLATE: &str = r#"# Optional project-image customization. Ord
 # named by spacesuit.compose.yaml and never builds. Set container.compose_build
 # in spacesuit.yaml to build this file only when the project image is missing,
 # or run `spacesuit launch --rebuild` after changing it.
-FROM ghcr.io/littleware/spacesuit:latest
+FROM ghcr.io/spacesuitdev/spacesuit:latest
 "#;
 
 const DOCKER_IGNORE_TEMPLATE: &str = "/spacesuit.yaml\n";

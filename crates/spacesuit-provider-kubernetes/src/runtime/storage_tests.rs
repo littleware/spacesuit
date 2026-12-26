@@ -619,7 +619,7 @@ fn controller_image_upgrade_preserves_retained_effects_and_refuses_stale_creatio
     let objects = stopped_objects(&fixture, &original);
     let (mut upgraded, writes) = provider_objects(objects);
     upgraded.deployment.images.controller = ImagePin::new(format!(
-        "ghcr.io/littleware/spacesuit-runtime-controller@sha256:{}",
+        "ghcr.io/spacesuitdev/spacesuit-runtime-controller@sha256:{}",
         "b".repeat(64)
     ))
     .unwrap();

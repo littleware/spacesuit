@@ -5,7 +5,7 @@ Result: complete
 WP-007 delivered the bounded noninteractive process and rendering boundary. The
 implementation is squash-merged as
 `fe95a247fd828e8f764cd68b4ef13dfa892ccf80` through
-[PR 12](https://github.com/littleware/spacesuit/pull/12).
+[PR 12](https://github.com/spacesuitdev/spacesuit/pull/12).
 
 ## Implemented
 

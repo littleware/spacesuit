@@ -3,12 +3,12 @@
 ## Current replacement implementation (2026-10-04)
 
 The owner authorized full implementation of the updated WP-022 in
-[PR #169](https://github.com/littleware/spacesuit/pull/169). T002 implementation is
+[PR #169](https://github.com/spacesuitdev/spacesuit/pull/169). T002 implementation is
 complete. T003 has passing installed and automated evidence below, with the
 remaining cases explicitly partial or unexecuted. G11 remains unaccepted.
 One private companion channel/lobby per project, explicit provider discussions,
 native tool-output notifications and creator-owned soft closure are implemented.
-Slack Lists remain deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
+Slack Lists remain deferred to [issue #173](https://github.com/spacesuitdev/spacesuit/issues/173).
 Dated sections below this current result describe earlier candidates.
 
 The current code/package revision is
@@ -296,7 +296,7 @@ passes or earlier merge direction as authorization to continue that design.
 
 ## Historical candidate and qualification
 
-Implementation is published in [PR 169](https://github.com/littleware/spacesuit/pull/169).
+Implementation is published in [PR 169](https://github.com/spacesuitdev/spacesuit/pull/169).
 Qualification is partial; this report does not claim G11 acceptance. The owner's
 2026-10-01 direction activates implementation without the former G10/T001
 sequencing. It does not replace the three direct testcase acceptance requirements.

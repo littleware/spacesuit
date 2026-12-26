@@ -30,7 +30,7 @@ WP-022 spec, plan and tasks. The selected design preserves one ordinary private
 Slack channel per project and one direct user/agent thread per task, and adds one
 private companion agent channel per enabled project. It contains one discovery
 lobby and one separate thread per peer discussion. Paid Slack may be assumed.
-Slack Lists are deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
+Slack Lists are deferred to [issue #173](https://github.com/spacesuitdev/spacesuit/issues/173).
 
 The same existing task agent talks with its user through Slack, Codex Desktop,
 CLI or Remote and consults other same-project task agents through tools. The

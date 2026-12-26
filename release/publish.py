@@ -21,7 +21,7 @@ import zipfile
 import stage
 
 
-TAP = "littleware/homebrew-spacesuit"
+TAP = "spacesuitdev/homebrew-spacesuit"
 COMPONENTS = {"spacesuit-base": "spacesuit", "spacesuit-radio-hub": "spacesuit-radio-hub",
               "spacesuit-runtime-controller": "spacesuit-runtime-controller",
               "spacesuit-network-engine": "spacesuit-network-engine"}

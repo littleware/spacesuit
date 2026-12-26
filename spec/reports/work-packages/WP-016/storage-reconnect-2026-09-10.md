@@ -112,7 +112,7 @@ passed from the clean committed revision. All four declared artifact hashes
 and the ZIP digest were independently verified. Archive SHA-256:
 `e0af5c5d3cb7f42aa46aa7fd925083f1e5d93bce48d1f91f86d5990ad45681d5`.
 
-[PR #85](https://github.com/littleware/spacesuit/pull/85) merged as
+[PR #85](https://github.com/spacesuitdev/spacesuit/pull/85) merged as
 `ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd`. Its complete source tree matches
 the tested and packaged commit. The existing local executable was atomically
 replaced with the verified payload; the previous executable was retained and

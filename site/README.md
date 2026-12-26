@@ -64,7 +64,7 @@ is undone with `npx wrangler rollback`.
 
 ## Launch media
 
-The videos and screenshots are kept in the private `littleware/spacesuit-media`
+The videos and screenshots are kept in the private `spacesuitdev/spacesuit-media`
 repository. Copy them in before deploying. With both repositories checked out
 side by side, from this repository's root:
 

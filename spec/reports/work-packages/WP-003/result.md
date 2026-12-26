@@ -5,7 +5,7 @@ Status: complete after the 2026-08-24 usable-project correction.
 ## Product slice
 
 - Squash commit `8ecd0b996baa78afff49c5463a58c644a95c220e` on `main`
-  from [PR 41](https://github.com/littleware/spacesuit/pull/41); corrective branch
+  from [PR 41](https://github.com/spacesuitdev/spacesuit/pull/41); corrective branch
   commit `3174ea0623304f1221d66bbd773c02df95edff87`.
 - `spacesuit init` deterministically previews and publishes the minimal
   project-local configuration, Compose descriptor, optional customization

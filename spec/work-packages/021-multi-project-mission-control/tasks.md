@@ -791,7 +791,7 @@ uncontended success as identification of this failure's owner.
 The subsequent instrumented run passed on the unchanged product candidate,
 including Controller installation and both launches. The original lock holder
 remains unidentified. The owner closed
-[issue #93](https://github.com/littleware/spacesuit/issues/93) because its cause
+[issue #93](https://github.com/spacesuitdev/spacesuit/issues/93) because its cause
 cannot be established retrospectively; no product correction is claimed. The
 [merge-readiness review](handoff.md#merge-readiness-review-2026-09-18) records
 the satisfied PR checks and the remaining release qualification separately.

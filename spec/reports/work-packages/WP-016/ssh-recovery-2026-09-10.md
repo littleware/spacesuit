@@ -112,7 +112,7 @@ Full committed-revision trusted validation passed at
 `56723135fb515ff13b8b1817f7c380fe8495b0bf`, the unchanged enforcement root
 above, and validator exit 0 in 242898 ms.
 
-[PR 88](https://github.com/littleware/spacesuit/pull/88) merged as
+[PR 88](https://github.com/spacesuitdev/spacesuit/pull/88) merged as
 `91bc9ce7b5a85a7ae88fea2d7918c1455c441723`. The merged tracked tree exactly
 matches the tested commit. The worktree is clean. No GitHub check was pending;
 the configured macOS and release qualification workflows were not dispatched.

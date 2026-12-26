@@ -37,7 +37,7 @@ the collaboration binding on both architectures. No Slack feature is excluded.
   `sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
 
 The runtime findings and physical Mac coverage are separately recorded as
-owner-completed in [PR #221](https://github.com/littleware/spacesuit/pull/221).
+owner-completed in [PR #221](https://github.com/spacesuitdev/spacesuit/pull/221).
 Sustained-use quotas and a separate aggregate owner verdict were removed by
 owner direction. These are not prerequisites for the pipeline work.
 

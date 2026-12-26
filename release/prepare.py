@@ -7,7 +7,7 @@ import tomllib
 import publish
 import stage
 
-SOURCE = "littleware/spacesuit"
+SOURCE = "spacesuitdev/spacesuit"
 URL = "https://github.com/" + SOURCE
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 FIRST_CODEX = "tags/rust-v0.179.0"
@@ -135,8 +135,8 @@ you can run the environment there so work continues while your computer is off.
 Start OrbStack or Docker Desktop. For the stable release, use Homebrew on either Mac architecture.
 
 ```sh
-brew tap littleware/spacesuit
-brew install littleware/spacesuit/spacesuit
+brew tap {SOURCE}
+brew install {SOURCE}/spacesuit
 ```
 
 For a standalone install, download the DMG for your Mac and verify its checksum and signature.
@@ -147,9 +147,9 @@ Add `~/Library/Application Support/Spacesuit/bin` to your `PATH`. [macOS guide](
 
 Start Docker Desktop in Linux container mode. Download the Windows ZIP from the release assets,
 verify its checksum, extract it and verify the installer signature.
-Open PowerShell in the extracted folder and run the installer.
+Open a terminal in the extracted folder and run the installer.
 
-```powershell
+```text
 .\\spacesuit-setup.exe install
 ```
 
@@ -161,7 +161,6 @@ This example uses local Docker. Install Git and the official Codex CLI, then sig
 From a Git project with an `origin` remote, run these commands.
 
 ```sh
-spacesuit doctor inspect
 spacesuit init
 spacesuit policy
 ```

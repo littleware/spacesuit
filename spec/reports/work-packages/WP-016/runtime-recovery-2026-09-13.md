@@ -182,5 +182,5 @@ Both normal generated SSH aliases passed again after the final executable
 replacement. The original immutable container IDs and running state were
 rechecked, and the selected command resolves to the updated executable.
 
-Publication: [PR #89](https://github.com/littleware/spacesuit/pull/89),
-[PR #90](https://github.com/littleware/spacesuit/pull/90).
+Publication: [PR #89](https://github.com/spacesuitdev/spacesuit/pull/89),
+[PR #90](https://github.com/spacesuitdev/spacesuit/pull/90).

@@ -101,7 +101,7 @@ customization remain in ordinary Docker and Dev Containers files.
 The generated `.devcontainer/spacesuit.yaml` is the project configuration. The
 checked [commented example](../../.devcontainer/spacesuit.example.yaml) is the
 complete option reference. The generated `.devcontainer/spacesuit.compose.yaml`
-uses `ghcr.io/littleware/spacesuit:latest` directly or builds the adjacent project
+uses `ghcr.io/spacesuitdev/spacesuit:latest` directly or builds the adjacent project
 Dockerfile into one stable project image shared by every named session. The
 selected image already contains the official Codex app-server. On macOS, use
 Docker's active context or `DOCKER_CONTEXT` to select OrbStack instead of

@@ -18,7 +18,7 @@ complete ownership transfer; specification validation remains an entry check.
 
 Owner scope correction, 2026-10-02: the subsequent prepared-launch optimization
 and editor-server prebuilding are deferred to
-[issue #170](https://github.com/littleware/spacesuit/issues/170), preserved on
+[issue #170](https://github.com/spacesuitdev/spacesuit/issues/170), preserved on
 `codex/launch-performance-follow-up`. Their experimental completion/performance
 contract is outside this PR. T004 continues from the published `8df9812`
 checkpoint: Slack work, phone continuation and VS Code Reopen are owner-confirmed;

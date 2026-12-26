@@ -3,7 +3,7 @@
 FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust-toolchain
 
 # Scanned Wolfi candidate; release aliases move only after WP-017 qualification.
-FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
+FROM ghcr.io/spacesuitdev/spacesuit@sha256:c6c329e95f3f5a0d765642dac2357b7902efaa9081d1cd6fdbeaa2ae4a2a069f
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -37,7 +37,7 @@ RUN apk add --no-cache \
 
 RUN ln -s /usr/bin/kubectl-1.36 /usr/local/bin/kubectl
 
-LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+LABEL org.opencontainers.image.source="https://github.com/spacesuitdev/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit project development environment"
 
 WORKDIR /workspace

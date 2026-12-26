@@ -91,7 +91,7 @@ the task's installation backup. Both canary SSH key pairs and configurations
 were ownership-verified and removed. Temporary fixtures were deleted by exact
 file selection and empty-directory removal.
 
-[PR 80](https://github.com/littleware/spacesuit/pull/80) merged on 2026-09-09 as
+[PR 80](https://github.com/spacesuitdev/spacesuit/pull/80) merged on 2026-09-09 as
 `dd3bb0dc62b8e1cb186d3d535d2bed5261ba277c`. Its tracked tree exactly matches the
 tested and installed revision `13b8a2b2026ffb8a388557d975dee1d8bda04dbf`.
 
@@ -163,7 +163,7 @@ synthetic fixture/configuration files remain under the task's
 `.known_hosts`) also remain for manual cleanup. No real account data or raw
 transcripts are retained, and none of these temporary files are committed.
 
-[PR 81](https://github.com/littleware/spacesuit/pull/81) merged on 2026-09-09 as
+[PR 81](https://github.com/spacesuitdev/spacesuit/pull/81) merged on 2026-09-09 as
 `30a7d2027ecf635f8112b5eb74a2474b3921ec34`. Its tracked tree exactly matches
 the tested revision `49cb1572f2ed68ea6bf2a5799ef82acd5fab1b4a`. The native CLI
 was atomically replaced with that verified package payload; its version and

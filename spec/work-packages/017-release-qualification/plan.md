@@ -244,7 +244,7 @@ no new runtime code, process, package format or dependency.
 
 ### Dedicated Homebrew tap and bottles — September 26
 
-The owner selects `littleware/homebrew-spacesuit` as the independent tap and
+The owner selects `spacesuitdev/homebrew-spacesuit` as the independent tap and
 requests alignment with a future official Homebrew formula. This supersedes
 the earlier DMG formula publication path. Keep prior results as historical
 evidence; do not import the old tap's history, helpers or unrelated contents.

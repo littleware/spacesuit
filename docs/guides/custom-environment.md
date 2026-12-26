@@ -8,7 +8,7 @@ or service language for users to maintain.
 ## Build the project image
 
 Spacesuit has one two-level environment image model. The maintained
-`ghcr.io/littleware/spacesuit` image is the project-agnostic base: it
+`ghcr.io/spacesuitdev/spacesuit` image is the project-agnostic base: it
 contains Codex and broadly useful generic utilities such as Git, GitHub CLI,
 SSH, curl, jq, ripgrep, file, diff, patch, and archive tools. It deliberately
 contains no language runtime, compiler, Docker or Kubernetes client, or
@@ -20,7 +20,7 @@ debuggers, browsers, infrastructure clients, and other stable tools in
 runtime and image contract are used in default-allow and default-deny modes:
 
 ```dockerfile
-FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
+FROM ghcr.io/spacesuitdev/spacesuit@sha256:c6c329e95f3f5a0d765642dac2357b7902efaa9081d1cd6fdbeaa2ae4a2a069f
 
 USER root
 
@@ -30,17 +30,14 @@ WORKDIR /workspace
 USER developer
 ```
 
-This example and Spacesuit's own Dockerfile pin the scanned multi-architecture
-Wolfi candidate. `latest` still selects the previous Debian image until release
-qualification permits promotion; an APK Dockerfile must use the Wolfi input.
-Candidate access requires the repository's existing GHCR authorization.
+This example and Spacesuit's own Dockerfile pin the same multi-architecture
+Wolfi image by digest. Both Linux AMD64 and ARM64 use that digest. For a
+different release, use the `spacesuit-base` digest in its `release.json`.
 
-The new base uses Wolfi's `apk` package manager. Before adopting
-this image in an existing project, replace Debian `apt`/`dpkg` commands and
-Debian-specific package sources with the corresponding Wolfi packages. Update
-and rebuild the project Dockerfile explicitly; running environments keep their
-existing immutable image until refreshed. Wolfi uses glibc and supports both
-Linux AMD64 and ARM64. There is no automatic package-manager translation.
+Wolfi uses glibc and the `apk` package manager. If your Dockerfile extends a
+Debian image, replace `apt` and `dpkg` commands and Debian package sources with
+their Wolfi equivalents. Rebuild the project image to apply the change.
+Running environments keep their current image until you refresh them.
 
 The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument.
 The adjacent `.devcontainer/spacesuit.compose.yaml` is the sole image authority
@@ -52,7 +49,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d}
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/spacesuitdev/spacesuit@sha256:c6c329e95f3f5a0d765642dac2357b7902efaa9081d1cd6fdbeaa2ae4a2a069f}
 ```
 
 The fallback after `:-` is the project-agnostic base. With

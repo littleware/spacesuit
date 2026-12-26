@@ -290,7 +290,7 @@ And no dependent package or contributed gate is unlocked
   runtime behavior, public interface or security policy.
 - T009 may wire release signing and final artifact verification into those
   same native assemblers and packaging-only checks. The owner's September 26
-  direction selects the separate `littleware/homebrew-spacesuit` tap, with a
+  direction selects the separate `spacesuitdev/homebrew-spacesuit` tap, with a
   source-built formula, standard Homebrew bottles, its build/publication
   workflows and installation/maintenance documentation. Update the tap through
   pull requests; retain its independent history and existing visibility.

@@ -65,7 +65,7 @@ pub(crate) const RADIO_HUB_RESTART_POLICY: &str = "unless-stopped";
 const RUNTIME_CONTROLLER_CONTAINER: &str = "spacesuit-runtime-controller";
 const REMOTE_LIFECYCLE_PROFILE: &str = "remote-lifecycle";
 const RADIO_HUB_IMAGE_ENV: &str = "SPACESUIT_RADIO_HUB_IMAGE";
-const DEFAULT_RADIO_HUB_IMAGE: &str = "ghcr.io/littleware/spacesuit-radio-hub:latest";
+const DEFAULT_RADIO_HUB_IMAGE: &str = "ghcr.io/spacesuitdev/spacesuit-radio-hub:latest";
 const RUNTIME_CONTROLLER_IMAGE_ENV: &str = "SPACESUIT_RUNTIME_CONTROLLER_IMAGE";
 const RUNTIME_CONTROLLER_PRODUCT_ENV: &str = "SPACESUIT_DOCKER_PRODUCT";
 const RUNTIME_CONTROLLER_CONTEXT_ENV: &str = "SPACESUIT_DOCKER_CONTEXT";
@@ -1594,7 +1594,7 @@ mod tests {
         assert!(validate_image_reference(None, "Runtime Controller").is_ok());
         assert!(
             validate_image_reference(
-                Some("ghcr.io/littleware/spacesuit-runtime-controller:latest"),
+                Some("ghcr.io/spacesuitdev/spacesuit-runtime-controller:latest"),
                 "Runtime Controller"
             )
             .is_ok()

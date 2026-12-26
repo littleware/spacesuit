@@ -21,7 +21,7 @@ The owner explicitly sets aside the subsequent launch optimization to prioritize
 merging PR #166. Preserve commits `e3a3e93`, `e915024` and `f74ecf3` on
 `codex/launch-performance-follow-up`; the branch is pushed at
 `f74ecf3ee6bb5a4f44ebdfb57c92aea7166c3e16`. Follow-up
-[issue #170](https://github.com/littleware/spacesuit/issues/170) owns the prepared
+[issue #170](https://github.com/spacesuitdev/spacesuit/issues/170) owns the prepared
 two-to-three-second target, asynchronous workspace completion experiments and
 editor-server prebuilding investigation. These are deferred from this PR, not
 passed acceptance. The local PR branch returns to its published checkpoint

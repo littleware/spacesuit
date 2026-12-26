@@ -83,20 +83,22 @@ Each project gets its own Linux container, built from the project's Dockerfile o
 
 ## Get started
 
+Once the [Homebrew formula](https://github.com/spacesuitdev/homebrew-spacesuit) is available, run these commands on your Mac from a Git project.
+
 ```console
-brew install littleware/spacesuit/spacesuit
+brew install spacesuitdev/spacesuit/spacesuit
 spacesuit init
 spacesuit policy
 spacesuit launch --connect
 ```
 
-On Windows, download Spacesuit from the [latest release](https://github.com/littleware/spacesuit/releases/latest). The [install guide](../install.md) covers both.
+On Windows, download Spacesuit from the [latest stable release](https://github.com/spacesuitdev/spacesuit/releases/latest). The [install guide](../install.md) covers both.
 
 ## What comes next
 
 Claude and Pi harnesses, so each environment can run the agent you choose. Discord, Matrix, Telegram and Teams alongside Slack. And more for agents that work together.
 
-Spacesuit is open source under the Apache License 2.0. Try it, and tell me what works and what breaks. Issues and ideas are welcome on [GitHub](https://github.com/littleware/spacesuit).
+Spacesuit is open source under the Apache License 2.0. Try it, and tell me what works and what breaks. Issues and ideas are welcome on [GitHub](https://github.com/spacesuitdev/spacesuit).
 
 <div class="ss-cta">
   <a class="primary" href="/install">Install Spacesuit</a>

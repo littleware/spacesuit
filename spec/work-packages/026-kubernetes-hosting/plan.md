@@ -106,7 +106,7 @@ identical tree to reviewed head `deb0ae2c67aa91f60bfa737f639b898f5e907a9b`.
 The corrected native ARM64 CLI and all four production images were rebuilt from
 that revision with official Codex 0.165.0 and current OS packages. Detailed
 immutable identities, commands, original failures, assertion-level evidence reuse
-and cleanup receipts stay in [harness PR #218](https://github.com/littleware/spacesuit/pull/218),
+and cleanup receipts stay in [harness PR #218](https://github.com/spacesuitdev/spacesuit/pull/218),
 targeting `feature/wp026-mac-validation-harness`; its fixture and workflow are
 excluded from main. This production follow-up changes only canonical status.
 

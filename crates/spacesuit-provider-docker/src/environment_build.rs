@@ -684,7 +684,7 @@ where
         }
     } else {
         let reference = compose_default_image_reference(project_root)?;
-        refresh_allowed = reference == "ghcr.io/littleware/spacesuit:latest";
+        refresh_allowed = reference == "ghcr.io/spacesuitdev/spacesuit:latest";
         DockerImageResolver::new(target.clone())
             .resolve_with_refresh(&reference, platform, false)?
     };

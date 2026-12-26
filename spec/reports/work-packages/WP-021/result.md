@@ -604,7 +604,7 @@ immediately following G check; installed Hub/Controller images remain in use.
 No owner workload was removed. The task's 173,159,119 bytes of disposable
 build files and its extra Slack browser tab are also removed.
 
-[PR 141](https://github.com/littleware/spacesuit/pull/141) merged as
+[PR 141](https://github.com/spacesuitdev/spacesuit/pull/141) merged as
 `2e555c4d062325e46d41375bf9006d1d35e6566f`. Final trusted validation of
 `7b508de1106f4f9d77bd04d1e03ae5ce09325704` against `ad093c6` passes
 with validator exit 0 in 385,103 ms and the unchanged enforcement root
@@ -1371,7 +1371,7 @@ feature workspace Clippy passed on Linux. This commit is pushed in PR #78.
 All remaining live cells stay open.
 
 The bounded recovery follow-up is open for review in
-[PR #78](https://github.com/littleware/spacesuit/pull/78). Its verified head is
+[PR #78](https://github.com/spacesuitdev/spacesuit/pull/78). Its verified head is
 `6a9518f2a9605f0e6a791679b99420fd6ccbfb43`; GitHub reports the open
 change as clean. This records review state, not a merge or gate acceptance.
 The additional combined live crash-injection script was rejected by policy

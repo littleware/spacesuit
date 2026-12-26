@@ -82,7 +82,7 @@ def drive(args):
     base = launch.main_sha(SOURCE)
     if ((args.command != "preview" and git("rev-parse", "HEAD").strip() != base)
             or (args.base and args.base != base)):
-        raise ValueError("Use the current littleware/spacesuit main and refresh the release preview")
+        raise ValueError(f"Use the current {SOURCE} main and refresh the release preview")
     inputs = {"expected_base": base}
     if args.command == "resume":
         number = args.candidate or release_info(base)["candidate"]

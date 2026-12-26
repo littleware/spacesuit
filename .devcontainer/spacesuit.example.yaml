@@ -33,7 +33,7 @@ project:
 workspace:
   mode: remote # remote | local-only
   repository:
-    url: git@github.com:littleware/spacesuit.git # HTTPS, ssh://, or scp-style SSH
+    url: git@github.com:spacesuitdev/spacesuit.git # HTTPS, ssh://, or scp-style SSH
     # Exact starting ref. Prefix with branch, tag, commit, remote-ref, or
     # pull-request. Invocation flags may override this for one launch.
     ref: branch:main

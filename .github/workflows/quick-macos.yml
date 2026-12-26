@@ -214,7 +214,7 @@ jobs:
       - name: Check out the reviewed tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: littleware/homebrew-spacesuit
+          repository: spacesuitdev/homebrew-spacesuit
           ref: ${{ inputs.tap_revision }}
           path: tap
           ssh-key: ${{ github.event.repository.private && secrets.HOMEBREW_PRECHECK_KEY || '' }}

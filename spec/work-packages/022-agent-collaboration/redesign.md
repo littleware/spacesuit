@@ -15,7 +15,7 @@ finish full validation before production work; G11 still needs installed proof.
 | A discussion thread | A question and its replies from the initiating task, addressed tasks and owner. |
 
 Paid Slack may be assumed. No task channels or ordinary Radio rewrite are
-selected. Slack Lists are future work in [issue #173](https://github.com/littleware/spacesuit/issues/173);
+selected. Slack Lists are future work in [issue #173](https://github.com/spacesuitdev/spacesuit/issues/173);
 they are not a dependency of WP-022.
 
 The same task agent conducts its direct user conversation through Slack, Desktop,
