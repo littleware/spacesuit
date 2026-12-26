@@ -20,7 +20,7 @@ spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 spacesuit-admission-supervisor = { path = "../spacesuit-admission-supervisor" }
 spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
-tokio = { version = "=1.53.4", features = ["rt-multi-thread", "io-util", "net", "sync", "time"] }
+tokio = { version = "=1.55.0", features = ["rt-multi-thread", "io-util", "net", "sync", "time"] }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
